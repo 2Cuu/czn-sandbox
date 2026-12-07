@@ -1,0 +1,56 @@
+CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.1.0)
+=======================================================
+
+Required Notice: Copyright (c) 2026 2Cuu
+
+What this is
+  CZN Sandbox is an unofficial, non-commercial, fan-made browser battle
+  simulator for CZN. It runs strictly locally inside your browser tab using
+  files from your own local PC installation, paired with a local WebGL2
+  renderer and client-side WebAudio playback.
+
+  Not affiliated with, sponsored by, or endorsed by the game's developers or
+  publishers. All game names, characters, art, audio, and data remain the
+  property of their respective copyright and trademark holders.
+
+License & Non-Commercial Use
+  Original CZN Sandbox code is licensed under the PolyForm Noncommercial
+  License 1.0.0 (SPDX: PolyForm-Noncommercial-1.0.0):
+    https://polyformproject.org/licenses/noncommercial/1.0.0
+
+  Personal, educational, research, and fan non-commercial use is permitted.
+  Commercial use, monetization, ad-supported hosting, paid access, or resale
+  is NOT permitted without separate written permission.
+
+  Bundled third-party open-source components remain under their respective
+  permissive licenses — see THIRD-PARTY-LICENSES.txt and licenses/.
+
+Privacy & Copyright
+  - Zero hosted game files: this site distributes no game art, audio, tables,
+    models, scripts, or copyrighted game assets.
+  - Zero uploads: your selected local folder is mounted read-only inside this
+    browser tab. Zero bytes of your local files ever leave your device.
+  - Strictly read-only: nothing is written to, patched in, or deleted from
+    your local installation.
+  - No telemetry or tracking: no analytics scripts, ads, or external API calls.
+  - Bug reports ("Copy Bug Report" in the Lab tab) are copied locally to your
+    clipboard only when you click the button, and automatically redact local
+    OS usernames and file paths before formatting.
+
+Compatibility
+  - Tested against PC Build 198. If you select a newer or older version, the
+    header badge warns upfront.
+  - Must be served over HTTPS (or localhost); opening index.html via file://
+    cannot register the local Service Worker router.
+  - Recommended desktop browsers: recent Chrome, Edge, Brave, Firefox, or Safari.
+  - Audio starts muted and decodes local audio banks lazily on demand.
+
+Takedown / Rights Holder Notice
+  This project is non-commercial and distributes no copyrighted game assets.
+  If you are a rights holder with concerns about any material included here,
+  please open an issue at https://github.com/2Cuu/czn-sandbox/issues and it
+  will be reviewed or removed promptly.
+
+Repository & Bug Reports
+  https://github.com/2Cuu/czn-sandbox
+  https://github.com/2Cuu/czn-sandbox/issues

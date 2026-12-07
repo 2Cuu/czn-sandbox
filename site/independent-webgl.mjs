@@ -1,0 +1,59 @@
+// Minimal WebGL scaffolding for the Rigby2D Spine adapter.
+const VERT=`attribute vec2 a_position; attribute vec4 a_color; attribute vec2 a_texCoords; attribute vec4 a_color2;
+uniform mat4 u_projTrans; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords;
+void main(){v_light=a_color;v_dark=a_color2;v_texCoords=a_texCoords;gl_Position=u_projTrans*vec4(a_position,0.0,1.0);}`;
+const FRAG=`precision mediump float; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords;uniform sampler2D u_texture;
+void main(){vec4 t=texture2D(u_texture,v_texCoords);float a=t.a*v_light.a;vec3 rgb=((t.a-1.0)*v_dark.a+1.0-t.rgb)*v_dark.rgb+t.rgb*v_light.rgb;gl_FragColor=vec4(rgb,a);}`;
+class Context {
+ constructor(gl){this.gl=gl;this.restorables=[];}
+ addRestorable(x){this.restorables.push(x)}
+ removeRestorable(x){let i=this.restorables.indexOf(x);if(i>=0)this.restorables.splice(i,1)}
+}
+class Matrix4 {
+ constructor(){this.values=new Float32Array(16);this.identity()}
+ identity(){this.values.fill(0);for(let i=0;i<4;i++)this.values[i*5]=1;return this}
+ set(v){this.values.set(v);return this}
+ ortho2d(x,y,w,h){this.identity();let v=this.values;v[0]=2/w;v[5]=2/h;v[10]=-1;v[12]=-1-2*x/w;v[13]=-1-2*y/h;return this}
+ multiply(o){let a=this.values,b=o.values,out=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)out[c*4+r]+=a[k*4+r]*b[c*4+k];this.values.set(out);return this}
+}
+class Shader {
+ static SAMPLER='u_texture';static MVP_MATRIX='u_projTrans';
+ static newTwoColoredTextured(ctx){return new Shader(ctx,VERT,FRAG)}
+ constructor(ctx,vert,frag){this.ctx=ctx;this.vert=vert;this.frag=frag;ctx.addRestorable(this);this.restore()}
+ restore(){let g=this.ctx.gl,v=null,f=null;function compile(type,source){let s=g.createShader(type);g.shaderSource(s,source);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS)){let m=g.getShaderInfoLog(s);g.deleteShader(s);throw Error('shader: '+m)}return s}try{v=compile(g.VERTEX_SHADER,this.vert);f=compile(g.FRAGMENT_SHADER,this.frag);let p=g.createProgram();g.attachShader(p,v);g.attachShader(p,f);g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS)){let m=g.getProgramInfoLog(p);g.deleteProgram(p);throw Error('program: '+m)}this.program=p;this.uniforms=new Map();this.attributes=new Map()}finally{if(v)g.deleteShader(v);if(f)g.deleteShader(f)}}
+ bind(){this.ctx.gl.useProgram(this.program)}
+ unbind(){this.ctx.gl.useProgram(null)}
+ location(n){if(!this.uniforms.has(n))this.uniforms.set(n,this.ctx.gl.getUniformLocation(this.program,n));return this.uniforms.get(n)}
+ setUniformi(n,v){this.ctx.gl.uniform1i(this.location(n),v)}
+ setUniform4f(n,a,b,c,d){this.ctx.gl.uniform4f(this.location(n),a,b,c,d)}
+ setUniform4x4f(n,v){this.ctx.gl.uniformMatrix4fv(this.location(n),false,v)}
+}
+class GLTexture {
+ constructor(ctx,image){this.ctx=ctx;this._image=image;this._compressed=Boolean(image&&image.__cznCompressed);this._usx=1;this._usy=1;ctx.addRestorable(this);this.restore()}
+ restore(){let g=this.ctx.gl;this.texture=g.createTexture();g.bindTexture(g.TEXTURE_2D,this.texture);if(this._image&&this._image.__cznCompressed){const im=this._image,sw=im.storageWidth||im.width,sh=im.storageHeight||im.height;this._compressed=true;this._usx=(im.width>0&&im.width<sw)?im.width/sw:1;this._usy=(im.height>0&&im.height<sh)?im.height/sh:1;g.compressedTexImage2D(g.TEXTURE_2D,0,im.internalFormat,sw,sh,0,im.bytes);}else{this._compressed=false;this._usx=1;this._usy=1;let old=g.getParameter(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL),flip=g.getParameter(g.UNPACK_FLIP_Y_WEBGL);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,false);const im=this._image;if(im&&im.data&&im.width>0&&im.height>0){const u8=im.data instanceof Uint8Array?im.data:new Uint8Array(im.data.buffer,im.data.byteOffset,im.data.byteLength);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,im.width,im.height,0,g.RGBA,g.UNSIGNED_BYTE,u8);}else if(im){g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,im);}g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,old);g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,flip);}this.setFilters(g.LINEAR,g.LINEAR);this.setWraps(g.CLAMP_TO_EDGE,g.CLAMP_TO_EDGE)}
+ bind(){let g=this.ctx.gl;g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,this.texture)}
+ setFilters(min,mag){let g=this.ctx.gl;this.bind();if(this._compressed&&(min===g.NEAREST_MIPMAP_NEAREST||min===g.LINEAR_MIPMAP_NEAREST||min===g.NEAREST_MIPMAP_LINEAR||min===g.LINEAR_MIPMAP_LINEAR))min=(min===g.NEAREST_MIPMAP_NEAREST||min===g.NEAREST_MIPMAP_LINEAR)?g.NEAREST:g.LINEAR;g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,min);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,mag)}
+ setWraps(s,t){let g=this.ctx.gl;this.bind();g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,s);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,t)}
+ dispose(){if(this.texture&&this.ctx&&this.ctx.gl){this.ctx.gl.deleteTexture(this.texture);this.texture=null;}if(this.ctx&&this.ctx.removeRestorable)this.ctx.removeRestorable(this);this._image=null;}
+}
+class PolygonBatcher {
+ constructor(ctx){this.ctx=ctx;this.vertices=new Float32Array(65535*12);this.indices=new Uint16Array(196605);ctx.addRestorable(this);this.restore()}
+ restore(){let g=this.ctx.gl;this.vbo=g.createBuffer();this.ibo=g.createBuffer();this.nv=0;this.ni=0;this.texture=null;this.src=g.ONE;this.dst=g.ONE_MINUS_SRC_ALPHA}
+ begin(shader){this.shader=shader;this.nv=this.ni=0;this.texture=null;let g=this.ctx.gl;g.enable(g.BLEND);g.disable(g.CULL_FACE);g.disable(g.DEPTH_TEST);g.blendFunc(this.src,this.dst)}
+ end(){this.flush()}
+ setBlendMode(src,dst){if(src!==this.src||dst!==this.dst){this.flush();this.src=src;this.dst=dst;this.ctx.gl.blendFunc(src,dst)}}
+ draw(texture,vertices,indices){let n=vertices.length/12;if(n>65535||indices.length>this.indices.length)throw Error('mesh exceeds buffer capacity');if(this.texture!==texture||this.nv+n>65535||this.ni+indices.length>this.indices.length){this.flush();this.texture=texture}const base=this.nv*12;this.vertices.set(vertices,base);const usx=texture._usx??1,usy=texture._usy??1;if(usx!==1||usy!==1){for(let i=0;i<n;i++){const k=base+i*12;this.vertices[k+6]*=usx;this.vertices[k+7]*=usy;}}for(let i=0;i<indices.length;i++)this.indices[this.ni+i]=indices[i]+this.nv;this.nv+=n;this.ni+=indices.length}
+ // Rigby app adapter fast path: write geometry directly into the batch buffer.
+ drawRigGeometry(texture,xy,uv,indices,lr,lg,lb,alpha,dark){
+  const n=xy.length/2;if(n>65535||indices.length>this.indices.length)throw Error('mesh exceeds buffer capacity');
+  if(this.texture!==texture||this.nv+n>65535||this.ni+indices.length>this.indices.length){this.flush();this.texture=texture}
+  const out=this.vertices,base=this.nv*12;
+  const dr=dark?dark[0]*alpha:0,dg=dark?dark[1]*alpha:0,db=dark?dark[2]*alpha:0,da=dark?1:0;
+  const usx=texture._usx??1,usy=texture._usy??1;
+  for(let i=0;i<n;i++){const j=i*2,k=base+i*12;out[k]=xy[j];out[k+1]=xy[j+1];out[k+2]=lr;out[k+3]=lg;out[k+4]=lb;out[k+5]=alpha;out[k+6]=uv[j]*usx;out[k+7]=uv[j+1]*usy;out[k+8]=dr;out[k+9]=dg;out[k+10]=db;out[k+11]=da}
+  for(let i=0;i<indices.length;i++)this.indices[this.ni+i]=indices[i]+this.nv;this.nv+=n;this.ni+=indices.length;
+ }
+ flush(){if(!this.ni)return;let g=this.ctx.gl;this.texture.bind();g.bindBuffer(g.ARRAY_BUFFER,this.vbo);g.bufferData(g.ARRAY_BUFFER,this.vertices.subarray(0,this.nv*12),g.DYNAMIC_DRAW);g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,this.ibo);g.bufferData(g.ELEMENT_ARRAY_BUFFER,this.indices.subarray(0,this.ni),g.DYNAMIC_DRAW);let attrs=[['a_position',2,0],['a_color',4,2],['a_texCoords',2,6],['a_color2',4,8]];for(let [name,size,offset] of attrs){let i=this.shader.attributes.get(name);if(i===undefined){i=g.getAttribLocation(this.shader.program,name);this.shader.attributes.set(name,i)}if(i>=0){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,size,g.FLOAT,false,48,offset*4)}}g.drawElements(g.TRIANGLES,this.ni,g.UNSIGNED_SHORT,0);this.nv=this.ni=0}
+}
+class Vector2{constructor(x=0,y=0){this.x=x;this.y=y}}
+export function installGraphics(){window.spine={BlendMode:{Normal:0,Additive:1,Multiply:2,Screen:3},Vector2,webgl:{ManagedWebGLRenderingContext:Context,Matrix4,Shader,GLTexture,PolygonBatcher}}}

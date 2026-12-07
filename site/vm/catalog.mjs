@@ -1,0 +1,347 @@
+// Lazy PLPcK table and localization catalog reader.
+// Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
+// so manifest.ssra and db/*.db are read once with zero Python overhead.
+
+import { deriveKey, isAlias, parseAlias, parseKV, parseTable } from './plpck.mjs?v=0.1.0';
+
+const td = new TextDecoder('utf-8');
+const TEXT_TABLES = {
+  en: 'text/en/text.db',
+  ko: 'text/ko/text.db',
+  ja: 'text/ja/text.db',
+  'zh-tw': 'text/zh-tw/text.db',
+};
+
+export function lst(v) {
+  if (v === null || v === undefined) return [];
+  if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(x => x && x !== 'none');
+  let s = String(v).trim();
+  if (!s || s === 'none' || s === '[]' || s === 'null') return [];
+  if (s.startsWith('[')) s = s.slice(1);
+  if (s.endsWith(']')) s = s.slice(0, -1);
+  const out = [];
+  for (const part of s.split(',')) {
+    const t = part.trim().replace(/^['"]|['"]$/g, '');
+    if (t && t !== 'none' && t !== 'null') out.push(t);
+  }
+  return out;
+}
+
+export function num(v, d = 0) {
+  if (v === null || v === undefined || v === '' || v === 'none') return d;
+  const f = Number(v);
+  return Number.isFinite(f) ? f : d;
+}
+
+export function intNum(v, d = 0) {
+  const f = num(v, d);
+  return Number.isFinite(f) ? Math.trunc(f) : d;
+}
+
+export function jsRound(v) {
+  return Math.floor(v + 0.5);
+}
+
+export function gameRound(v) {
+  return Math.floor(v + 1e-8 + 0.5);
+}
+
+export function cmpStr(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function round2(v) {
+  return Math.round(v * 100) / 100;
+}
+
+export function round4(v) {
+  return Math.round(v * 10000) / 10000;
+}
+
+export function titleCase(s) {
+  return String(s || '').replace(/\w\S*/g, w => w[0].toUpperCase() + w.slice(1).toLowerCase());
+}
+
+export function stripGlossary(s) {
+  return String(s || '').replace(/\$([^$#]*?)(?:#\d+)?\$/g, '$1').replaceAll('$', '');
+}
+
+function globToRegex(pat) {
+  let re = '^';
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i];
+    if (c === '*') re += '.*';
+    else if (c === '?') re += '.';
+    else if ('\\^$+.()|{}[]'.includes(c)) re += '\\' + c;
+    else re += c;
+  }
+  return new RegExp(re + '$');
+}
+
+export class Catalog {
+  constructor(archive, opts = {}) {
+    this.archive = archive;
+    this._key = opts.masterKey || null;
+    this._paths = new Map();
+    this._suffixIndex = null;
+    this._kind = new Map();       // name -> 'table' | 'alias' | 'error'
+    this._aliases = new Map();    // name -> [[member, filter], ...]
+    this._tables = new Map();     // name -> { columns, rows, rowObjs, byId, colIdx }
+    this._membersCache = new Map();
+    this._tableNamesCache = new Map();
+    this._text = new Map();       // lang -> Map<string, string>
+    this._jsonCache = new Map();
+    this.extras = Object.create(null);
+
+    if (opts.textMap instanceof Map && opts.textMap.size > 0) {
+      this._text.set('en', opts.textMap);
+    }
+
+    for (const [p, e] of archive.entries) {
+      if (p.startsWith('db/') && p.endsWith('.db') && archive.streams.has(e.group)) {
+        this._paths.set(p.slice(3, -3), p);
+      }
+    }
+    this.build = archive.build || 0;
+  }
+
+  get dataId() {
+    return `ssra-${this.build}`;
+  }
+
+  exists(path) {
+    if (!path) return false;
+    const e = this.archive.entries.get(path);
+    return Boolean(e && this.archive.streams.has(e.group));
+  }
+
+  raw(path) {
+    if (!this.exists(path)) return null;
+    return this.archive.readSync(path);
+  }
+
+  json(path) {
+    if (this._jsonCache.has(path)) return this._jsonCache.get(path);
+    const bytes = this.raw(path);
+    if (!bytes) { this._jsonCache.set(path, null); return null; }
+    try {
+      let s = td.decode(bytes);
+      if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
+      const val = JSON.parse(s);
+      if (this._jsonCache.size > 2048) this._jsonCache.clear();
+      this._jsonCache.set(path, val);
+      return val;
+    } catch (_) {
+      this._jsonCache.set(path, null);
+      return null;
+    }
+  }
+
+  _dbKey() {
+    if (this._key) return this._key;
+    if (this.exists(TEXT_TABLES.en)) {
+      this._key = deriveKey(this.archive.readSync(TEXT_TABLES.en));
+      return this._key;
+    }
+    let best = null, bestLen = -1;
+    for (const p of this._paths.values()) {
+      const len = this.archive.entries.get(p).length;
+      if (len > bestLen) { bestLen = len; best = p; }
+    }
+    if (!best) throw new Error('No DB tables found in archive');
+    this._key = deriveKey(this.archive.readSync(best));
+    return this._key;
+  }
+
+  _load(name) {
+    const k = this._kind.get(name);
+    if (k !== undefined) return k;
+    const p = this._paths.get(name);
+    if (!p) return null;
+    try {
+      const raw = this.archive.readSync(p);
+      if (isAlias(raw)) {
+        this._aliases.set(name, parseAlias(raw).members);
+        this._kind.set(name, 'alias');
+        return 'alias';
+      }
+      const { columns, rows } = parseTable(raw, this._dbKey());
+      const ic = columns.includes('id') ? columns.indexOf('id') : 0;
+      const byId = new Map();
+      const rowObjs = new Array(rows.length);
+      for (let i = 0; i < rows.length; i++) {
+        const vals = rows[i];
+        const o = {};
+        for (let c = 0; c < columns.length; c++) {
+          o[columns[c]] = vals[c] ?? '';
+        }
+        rowObjs[i] = o;
+        if (vals.length) {
+          const idv = String(vals[ic] ?? '');
+          if (!byId.has(idv)) byId.set(idv, o);
+        }
+      }
+      this._tables.set(name, { columns, rowObjs, byId, colIdx: new Map() });
+      this._kind.set(name, 'table');
+      return 'table';
+    } catch (_) {
+      this._kind.set(name, 'error');
+      return 'error';
+    }
+  }
+
+  _getSuffixIndex() {
+    if (this._suffixIndex) return this._suffixIndex;
+    const tmp = new Map();
+    for (const n of this._paths.keys()) {
+      const at = n.lastIndexOf('@');
+      if (at >= 0) {
+        const suf = n.slice(at + 1);
+        let arr = tmp.get(suf);
+        if (!arr) { arr = []; tmp.set(suf, arr); }
+        arr.push(n);
+      }
+    }
+    for (const arr of tmp.values()) arr.sort();
+    this._suffixIndex = tmp;
+    return tmp;
+  }
+
+  tableNames(pattern = null) {
+    const ck = pattern ?? '__ALL__';
+    const hit = this._tableNamesCache.get(ck);
+    if (hit) return hit.slice();
+    let cands;
+    if (pattern && pattern.startsWith('*@') && !/[*?[@]/.test(pattern.slice(2))) {
+      cands = this._getSuffixIndex().get(pattern.slice(2)) || [];
+    } else if (!pattern) {
+      cands = Array.from(this._paths.keys()).sort();
+    } else if (/[*?\[]/.test(pattern)) {
+      const re = globToRegex(pattern);
+      cands = Array.from(this._paths.keys()).filter(n => re.test(n)).sort();
+    } else {
+      cands = Array.from(this._paths.keys()).filter(n => n.includes(pattern)).sort();
+    }
+    const res = cands.filter(n => this._load(n) === 'table');
+    this._tableNamesCache.set(ck, res);
+    return res.slice();
+  }
+
+  _members(name) {
+    const hit = this._membersCache.get(name);
+    if (hit) return hit;
+    const kind = this._load(name);
+    let res = null;
+    if (kind === 'table') {
+      res = [name];
+    } else if (kind === 'alias') {
+      const out = [];
+      for (const [m] of this._aliases.get(name)) {
+        const mk = this._load(m);
+        if (mk === 'alias' && m !== name) out.push(...this._members(m));
+        else if (mk === 'table') out.push(m);
+      }
+      res = out;
+    } else {
+      const cands = (this._getSuffixIndex().get(name) || []).filter(n => this._load(n) === 'table');
+      if (cands.length === 1) res = cands;
+      else res = [];
+    }
+    this._membersCache.set(name, res);
+    return res;
+  }
+
+  hasTable(name) {
+    return this._members(name).length > 0;
+  }
+
+  row(name, rowId) {
+    if (rowId === null || rowId === undefined || rowId === '') return null;
+    const key = String(rowId);
+    for (const m of this._members(name)) {
+      const t = this._tables.get(m);
+      if (t) {
+        const r = t.byId.get(key);
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+
+  rows(name, where = null) {
+    const members = this._members(name);
+    if (!members.length) return [];
+    if (!where) {
+      if (members.length === 1) return this._tables.get(members[0]).rowObjs;
+      const out = [];
+      for (const m of members) {
+        const arr = this._tables.get(m).rowObjs;
+        for (let i = 0; i < arr.length; i++) out.push(arr[i]);
+      }
+      return out;
+    }
+    const entries = Object.entries(where);
+    if (entries.length === 1) {
+      const [col, val] = entries[0];
+      const sval = String(val);
+      const out = [];
+      for (const m of members) {
+        const t = this._tables.get(m);
+        let idx = t.colIdx.get(col);
+        if (!idx) {
+          idx = new Map();
+          for (const r of t.rowObjs) {
+            const rv = String(r[col] ?? '');
+            let bucket = idx.get(rv);
+            if (!bucket) { bucket = []; idx.set(rv, bucket); }
+            bucket.push(r);
+          }
+          t.colIdx.set(col, idx);
+        }
+        const bucket = idx.get(sval);
+        if (bucket) for (let i = 0; i < bucket.length; i++) out.push(bucket[i]);
+      }
+      return out;
+    }
+    const out = [];
+    for (const m of members) {
+      for (const r of this._tables.get(m).rowObjs) {
+        let ok = true;
+        for (const [k, v] of entries) {
+          if (String(r[k] ?? '') !== String(v)) { ok = false; break; }
+        }
+        if (ok) out.push(r);
+      }
+    }
+    return out;
+  }
+
+  _texts(lang = 'en') {
+    let map = this._text.get(lang);
+    if (map) return map;
+    const p = TEXT_TABLES[lang];
+    if (p && this.exists(p)) {
+      try {
+        map = parseKV(this.archive.readSync(p), this._dbKey(), 'id', 'text');
+      } catch (_) {
+        map = new Map();
+      }
+    } else {
+      map = new Map();
+    }
+    this._text.set(lang, map);
+    return map;
+  }
+
+  text(textId, lang = 'en') {
+    if (!textId) return null;
+    const d = this._texts(lang);
+    const id = String(textId);
+    let r = d.get(id);
+    if (r === undefined) {
+      const lo = id.toLowerCase();
+      if (lo !== id) r = d.get(lo);
+    }
+    return r === undefined ? null : r;
+  }
+}

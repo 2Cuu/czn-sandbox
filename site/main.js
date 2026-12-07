@@ -1,0 +1,585 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const metaBuild=document.querySelector?.('meta[name="czn-build"]')?.content || '';
+let worker, next=1, started=false, pickerOpen=false, warmReg=null, warmEngine=null, warmDone=false, swBypassed=false, bootT0=0, lastPct=0, appReveal=null, revealTimer=null;
+const waiting=new Map(), slowActions=new Set();
+const ACTION_NOTICE_MS=15000;
+const APP_READY_FALLBACK_MS=90000;
+
+function setHidden(el, hide){ if(el) el.hidden=!!hide; }
+function setClass(el, cls, on){ if(el && el.classList) el.classList.toggle(cls, !!on); }
+function setText(id, text){ const el=$(id); if(el) el.textContent=text; }
+
+function clearSlow(p,id){
+  if(p.timer)clearTimeout(p.timer);
+  slowActions.delete(id);
+  if(!slowActions.size)setHidden($('slowNotice'),true);
+}
+if($('slowWait')) $('slowWait').onclick=()=>{setHidden($('slowNotice'),true);};
+if($('slowReload')) $('slowReload').onclick=()=>{if(confirm('Reload and end the current battle? You will need to select the game folder again.'))location.reload();};
+
+function bootLog(msg){
+  const el=$('bootLog');
+  if(!el) return;
+  const elapsed=bootT0 ? ((Date.now()-bootT0)/1000).toFixed(1) : '0.0';
+  el.textContent+=(el.textContent?'\n':'')+`[${elapsed}s] ${msg}`;
+  if(typeof el.scrollTop==='number') el.scrollTop=el.scrollHeight;
+}
+
+function setStep(idx, state, statText){
+  const row=$('stepRow'+idx), stat=$('stepStat'+idx), dot=$('railDot'+idx);
+  setClass(row,'active',state==='active');
+  setClass(row,'done',state==='done');
+  if(stat && statText!==undefined) stat.textContent=statText;
+  setClass(dot,'active',state==='active');
+  setClass(dot,'done',state==='done');
+}
+
+function setBootProgress(pct, kicker, title, sub){
+  lastPct=Math.max(lastPct, Math.min(100, pct));
+  setText('bootPct', lastPct+'%');
+  const bar=$('bootBar');
+  if(bar && bar.style) bar.style.width=lastPct+'%';
+  if(kicker) setText('bootKicker', kicker);
+  if(title) setText('bootTitle', title);
+  if(sub) setText('bootSub', sub);
+}
+
+function resetBootUI(){
+  bootT0=Date.now();
+  lastPct=0;
+  appReveal=null;
+  const log=$('bootLog');
+  if(log) log.textContent='';
+  for(let i=0;i<4;i++) setStep(i,'pending','pending');
+  setBootProgress(0,'STEP 01 / 04','Preparing local environment','Starting local routing…');
+}
+
+function showLoadingMode(on){
+  setHidden($('setup'),false);
+  setHidden($('premountView'),on);
+  setHidden($('loadingView'),!on);
+}
+
+function showStatus(text, busy=false) {
+  setHidden($('setup'),false);
+  if(busy){
+    showLoadingMode(true);
+    setText('bootTitle', text);
+    setText('bootSub', text);
+    bootLog(text);
+  } else {
+    showLoadingMode(false);
+    const st=$('status');
+    if(st){
+      st.textContent=text;
+      st.hidden=!text;
+      setClass(st,'is-error',/unable to start|stopped|unavailable/i.test(text));
+    }
+  }
+  const btn=$('chooseBtn');
+  if(btn) btn.disabled=!!busy || location.protocol==='file:';
+  const frame=$('lab');
+  try { if(frame && frame.contentWindow && typeof frame.contentWindow.cznSetupStatus==='function') { frame.contentWindow.cznSetupStatus(text,busy); } } catch(_) {}
+}
+
+function setEngineBadge(ready, failed=false){
+  const el=$('engineState');
+  if(!el) return;
+  el.textContent=ready ? 'ENGINE: READY' : failed ? 'ENGINE: STANDBY' : 'ENGINE: WARMING';
+  setClass(el,'ready',ready);
+}
+
+function handleWorkerProgress(phase, detail){
+  if(phase==='warm_done'){
+    warmDone=true;
+    setEngineBadge(true);
+  }
+  if(!started) return;
+  if(detail) bootLog(detail);
+  if(phase==='wasm'){
+    setStep(0,'done','ok');
+    setStep(1,'active','wasm…');
+    setBootProgress(30,'STEP 02 / 04','Loading WebAssembly decoders',detail);
+  } else if(phase==='warm_done'){
+    setStep(1,'done','ok');
+    setBootProgress(45,'STEP 02 / 04','WebAssembly runtime ready',detail);
+  } else if(phase==='mount'){
+    setStep(1,'done','ok');
+    setStep(2,'active','mounting…');
+    setBootProgress(52,'STEP 03 / 04','Mounting local game files',detail);
+  } else if(phase==='catalog'){
+    setStep(2,'active','indexing…');
+    setBootProgress(60,'STEP 03 / 04','Indexing game catalog',detail);
+  } else if(phase && phase.startsWith('gamecore_')){
+    setStep(2,'active','loading…');
+    setBootProgress(64,'STEP 03 / 04','Loading simulation engine',detail);
+  } else if(phase==='state'){
+    setStep(2,'active','state…');
+    setBootProgress(66,'STEP 03 / 04','Preparing battle engine',detail);
+  } else if(phase==='init_done'){
+    setStep(2,'done','ok');
+    setBootProgress(70,'STEP 04 / 04','Loading battle stage',detail);
+  }
+}
+
+function resetRevealWatchdog(){
+  clearRevealTimer();
+  if(appReveal) revealTimer=setTimeout(()=>{ if(appReveal) appReveal(); }, APP_READY_FALLBACK_MS);
+}
+
+function handleAppBootProgress(phase, detail, ratio){
+  if(!started) return;
+  resetRevealWatchdog();
+  if(detail && (phase!=='motions' || ratio==null || ratio===0 || ratio>=1)) bootLog(detail);
+  if(phase==='art'){
+    setStep(3,'active','renderer…');
+    setBootProgress(76,'STEP 04 / 04','Initializing WebGL & HUD',detail);
+  } else if(phase==='scene'){
+    setStep(3,'active','stage…');
+    setBootProgress(79,'STEP 04 / 04','Loading battle arena',detail);
+  } else if(phase==='units'){
+    setStep(3,'active','rigs…');
+    setBootProgress(82,'STEP 04 / 04','Loading combatant & enemy rigs',detail);
+  } else if(phase==='motions'){
+    const r = (typeof ratio === 'number' && ratio >= 0 && ratio <= 1) ? ratio : 0.5;
+    const pct = Math.round(83 + r * 11);
+    const stat = (typeof ratio === 'number' && ratio >= 0 && ratio <= 1) ? Math.round(r * 100) + '%' : 'animations…';
+    setStep(3,'active',stat);
+    setBootProgress(pct,'STEP 04 / 04','Preloading all field animations',detail);
+  } else if(phase==='standby'){
+    setStep(3,'active','effects…');
+    setBootProgress(95,'STEP 04 / 04','Preloading standby, cut-ins & effects',detail);
+  } else if(phase==='meta'){
+    setStep(3,'active','roster…');
+    setBootProgress(98,'STEP 04 / 04','Finalizing roster & HUD',detail);
+  } else if(phase==='ready'){
+    if(appReveal) appReveal();
+  }
+}
+
+if($('toggleLogBtn')){
+  $('toggleLogBtn').onclick=()=>{
+    const log=$('bootLog');
+    if(!log) return;
+    const nextHidden=!log.hidden;
+    log.hidden=nextHidden;
+    $('toggleLogBtn').textContent=nextHidden ? 'Show log' : 'Hide log';
+  };
+}
+
+async function clearBrowserCaches(all=false) {
+  try {
+    if (typeof caches !== 'undefined') {
+      const keep=metaBuild ? 'czn-static-'+metaBuild : '';
+      const keys=await caches.keys();
+      await Promise.all(keys.filter(k=>all || !keep || k!==keep).map(k=>caches.delete(k)));
+    }
+  } catch(_) {}
+}
+try { sessionStorage.removeItem('czn.sw_reload'); } catch(_) {}
+const updateReady=(async()=>{
+  if(location.protocol==='file:') return false;
+  let remote='';
+  try {
+    const ac=typeof AbortController!=='undefined' ? new AbortController() : null;
+    const vt=ac ? setTimeout(()=>ac.abort(), 3500) : null;
+    const [, r]=await Promise.all([
+      clearBrowserCaches(false),
+      fetch('version.json?_='+Date.now(),{cache:'no-store',signal:ac?.signal}).catch(()=>null).finally(()=>{ if(vt) clearTimeout(vt); }),
+    ]);
+    if(r && r.ok) {
+      const info=await r.json();
+      remote=String(info?.version || '');
+    }
+  } catch(_) {}
+  if(remote && metaBuild && remote!==metaBuild) {
+    if(pickerOpen || started) {
+      setHidden($('updateNotice'), false);
+      return false;
+    }
+    let seen='';
+    try { seen=sessionStorage.getItem('czn.reloaded') || ''; } catch(_) {}
+    if(seen!==remote) {
+      try { sessionStorage.setItem('czn.reloaded', remote); } catch(_) {}
+      showStatus('Updating to newest version…', true);
+      await clearBrowserCaches(true);
+      try {
+        if('serviceWorker' in navigator) {
+          const regs=await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r=>r.unregister()));
+        }
+      } catch(_) {}
+      if(pickerOpen || started) {
+        setHidden($('updateNotice'), false);
+        return false;
+      }
+      const stale=['','index.html','main.js','style.css','app.html','app.html?setup=1','worker.js','asset_worker.js','independent-webgl.mjs','rigby-adapter.mjs','sw.js','browser-setup.js','relay.js','vm/gamecore_bridge.mjs','vm/db.mjs','vm/action_types.mjs','vm/replay.mjs','vm/vm.mjs','vm/ssra.mjs','vm/plpck.mjs','vm/scsp.mjs','vm/plist.mjs','vm/csb.mjs','vm/catalog.mjs','vm/domain_core.mjs','vm/stages.mjs','vm/roster.mjs','vm/scene.mjs','vm/describe.mjs','vm/setup_spec.mjs','vm/deckcode.mjs','vm/api.mjs','vm/audio.mjs','vm/ro_table.json','vm/vorbis_setup.bin','vm/czn_decoder.wasm'];
+      await Promise.allSettled(stale.map(u=>fetch(u,{cache:'reload'})));
+      if(pickerOpen || started) {
+        setHidden($('updateNotice'), false);
+        return false;
+      }
+      location.reload();
+      return true;
+    }
+  }
+  try {
+    const prev=localStorage.getItem('czn.build') || '';
+    if(metaBuild && prev && prev!==metaBuild) {
+      if('serviceWorker' in navigator) {
+        const regs=await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r=>r.update().catch(()=>{})));
+      }
+      // Outer launcher covers the screen until folder selection; avoid loading app.html?setup=1 twice.
+    }
+    if(metaBuild) localStorage.setItem('czn.build', metaBuild);
+    sessionStorage.removeItem('czn.reloaded');
+  } catch(_) {}
+  return false;
+})();
+if(location.protocol==='file:') showStatus('Open CZN Sandbox through HTTPS, not directly from a file.');
+if($('folder')) $('folder').addEventListener('cancel',()=>{ pickerOpen=false; });
+window.addEventListener('focus',()=>{ setTimeout(()=>{ if(!started) pickerOpen=false; }, 1000); });
+window.chooseGameFolder=()=>{
+  if(location.protocol==='file:') { showStatus('Open CZN Sandbox through HTTPS, not directly from a file.'); return; }
+  startWorkerPrewarm();
+  if(!started && $('folder')) {
+    pickerOpen=true;
+    $('folder').value='';
+    $('folder').click();
+  }
+};
+if($('chooseBtn')) $('chooseBtn').onclick=()=>window.chooseGameFolder();
+
+function call(type,extra={}) {
+  return new Promise((resolve,reject)=>{
+    const id=next++, p={resolve,reject}; waiting.set(id,p);
+    // A warning for battle and preview calculations, not a timeout: the simulation is never interrupted without the user choosing reload.
+    if(type==='request' && /(?:^|\/)api\/(?:action|new|undo|preview)(?:\?|$)/.test(extra.url || ''))
+      p.timer=setTimeout(()=>{if(waiting.has(id)){slowActions.add(id);setHidden($('slowNotice'),false);}},ACTION_NOTICE_MS);
+    try { worker.postMessage({id,type,...extra}); } catch(e) { waiting.delete(id);clearSlow(p,id);reject(e); }
+  });
+}
+const assetPool=[];
+let assetSeq=1, assetPoolGen=0;
+function canUseAssetPool(method, url){
+  const m=(method||'GET').toUpperCase();
+  if(m==='GET') return url.startsWith('/api/art/img?') || url.startsWith('/api/art/spine?') || url.startsWith('/api/art/data?') || url.startsWith('/api/art/shader?') || url.startsWith('/api/art/font?');
+  if(m==='POST') return url.startsWith('/api/art/data-batch');
+  return false;
+}
+function callAssetPool(method, url, body){
+  if(!assetPool.length) return Promise.resolve({fallback:true});
+  // Least-loaded worker selection
+  let best=assetPool[0];
+  for(let i=1;i<assetPool.length;i++) if(assetPool[i].inflight<best.inflight) best=assetPool[i];
+  const id=assetSeq++;
+  best.inflight++;
+  return new Promise(resolve=>{
+    best.wait.set(id, resolve);
+    try{ best.w.postMessage({id, type:'request', method, url, body}); }
+    catch(_){ best.wait.delete(id); best.inflight--; resolve({fallback:true}); }
+  });
+}
+function stopAssetPool(){
+  assetPoolGen++;
+  for(const slot of assetPool){
+    try{ slot.w.terminate(); }catch(_){}
+    for(const fn of slot.wait.values()) fn({fallback:true});
+    slot.wait.clear();
+    slot.inflight=0;
+  }
+  assetPool.length=0;
+}
+function clearRevealTimer(){
+  if(revealTimer){ clearTimeout(revealTimer); revealTimer=null; }
+}
+function resetWorkerSession(reason='Worker reset'){
+  if(worker){ try{ worker.terminate(); }catch(_){} worker=null; }
+  for(const [id,p] of waiting){ clearSlow(p,id); p.reject(Error(reason)); }
+  waiting.clear();
+  warmEngine=null; warmDone=false; started=false; appReveal=null;
+  clearRevealTimer();
+  stopAssetPool();
+}
+async function startAssetPool(selected){
+  stopAssetPool();
+  const gen=assetPoolGen;
+  try{
+    const mf=selected.find(f=>f.name==='manifest.ssra');
+    if(!mf) return;
+    const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
+    const [manifestBuf, wasmBuf]=await Promise.all([
+      mf.data.arrayBuffer(),
+      fetch('vm/czn_decoder.wasm'+qs,{cache:metaBuild?'default':'no-store'}).then(r=>r.ok?r.arrayBuffer():Promise.reject(r.status)),
+    ]);
+    if(gen!==assetPoolGen) return;
+    const manifestBytes=new Uint8Array(manifestBuf);
+    const wasmMod=await WebAssembly.compile(wasmBuf);
+    if(gen!==assetPoolGen) return;
+    const chunkFiles=[];
+    for(const f of selected){
+      if(f.name.startsWith('chunks/') && /\.ssrc$/i.test(f.name)){
+        chunkFiles.push([f.name.slice(7), f.data]);
+      }
+    }
+    const count=Math.min(4, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+    await Promise.all(Array.from({length:count}, async ()=>{
+      if(gen!==assetPoolGen) return;
+      const w=new Worker('asset_worker.js'+qs,{type:'module'});
+      const slot={w, inflight:0, wait:new Map()};
+      w.onmessage=({data})=>{
+        const fn=slot.wait.get(data?.id);
+        if(!fn) return;
+        slot.wait.delete(data.id);
+        slot.inflight=Math.max(0, slot.inflight-1);
+        fn(data.value || {fallback:true});
+      };
+      w.onerror=()=>{
+        const idx=assetPool.indexOf(slot);
+        if(idx>=0) assetPool.splice(idx,1);
+        for(const fn of slot.wait.values()) fn({fallback:true});
+        slot.wait.clear();
+        slot.inflight=0;
+      };
+      const initId=assetSeq++;
+      const ok=await new Promise(resolve=>{
+        slot.wait.set(initId, v=>resolve(Boolean(v&&v.ok)));
+        try{ w.postMessage({id:initId, type:'init', manifestBytes, chunkFiles, wasmMod}); }
+        catch(_){ slot.wait.delete(initId); resolve(false); }
+      });
+      if(ok && gen===assetPoolGen) assetPool.push(slot); else try{ w.terminate(); }catch(_){}
+    }));
+    if(gen!==assetPoolGen) return;
+    window.__cznAssetPoolStats={workers:assetPool.length,hits:0,fallbacks:0};
+    if(assetPool.length) bootLog(`Started ${assetPool.length} parallel WASM/SSRA asset workers`);
+  }catch(err){
+    console.warn('[assetPool] disabled, using primary worker:', err);
+  }
+}
+function connectWorker() {
+  if(worker) return;
+  const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
+  worker=new Worker('worker.js'+qs,{type:'module'});
+  worker.onmessage=({data})=>{
+    if(data && data.progress){ handleWorkerProgress(data.phase, data.detail); return; }
+    const p=waiting.get(data.id);if(!p)return;waiting.delete(data.id);clearSlow(p,data.id);
+    data.error?p.reject(Error(data.error)):p.resolve(data.value);
+  };
+  worker.onerror=e=>{
+    const msg=e?.message || 'Worker terminated unexpectedly';
+    const wasStarted=started;
+    resetWorkerSession(msg);
+    setEngineBadge(false, true);
+    if(wasStarted){
+      if($('crashMsg')) $('crashMsg').textContent=`The browser engine stopped (${msg}). Restart the VM engine or reload the page.`;
+      setHidden($('crashNotice'), false);
+      showStatus(`The browser engine stopped (${msg}). Use Restart VM below or select your folder again.`);
+    }
+  };
+}
+function startWorkerPrewarm(){
+  if(location.protocol==='file:' || typeof Worker==='undefined' || typeof fetch!=='function' || worker || warmEngine) return;
+  setEngineBadge(false, false);
+  connectWorker();
+  warmEngine=call('warmup').then(()=>{ warmDone=true; setEngineBadge(true); }).catch(()=>{
+    if(worker) worker.terminate();
+    worker=null; warmEngine=null; warmDone=false;
+    setEngineBadge(false, true);
+  });
+}
+function startPrewarm(){
+  // Avoid downloading the WASM/runtime bundle for passive landing bounces on GitHub Pages.
+  // Warm lazily when the user interacts with the folder picker or drags a folder.
+  if($('chooseBtn')){
+    const kick=()=>startWorkerPrewarm();
+    $('chooseBtn').addEventListener('pointerdown',kick,{once:true,passive:true});
+    $('chooseBtn').addEventListener('focus',kick,{once:true,passive:true});
+  }
+  window.addEventListener('dragenter',()=>startWorkerPrewarm(),{once:true,passive:true});
+  if(location.protocol==='file:' || typeof Worker==='undefined') return;
+  if('serviceWorker' in navigator && typeof navigator.serviceWorker.register==='function' && !warmReg){
+    warmReg=(async ()=>{
+      try{
+        const existing=await navigator.serviceWorker.getRegistration('./').catch(()=>null);
+        if(existing && existing.active && !navigator.serviceWorker.controller) swBypassed=true;
+        const reg=await navigator.serviceWorker.register('sw.js',{scope:'./',updateViaCache:'none'});
+        reg.addEventListener('updatefound',()=>{
+          const nw=reg.installing;
+          if(!nw) return;
+          nw.addEventListener('statechange',()=>{
+            if(nw.state==='installed' && navigator.serviceWorker.controller && started){
+              setHidden($('updateNotice'), false);
+            }
+          });
+        });
+        reg.update().catch(()=>{});
+        return reg;
+      }catch(_){ warmReg=null; return null; }
+    })();
+  }
+}
+updateReady.then(reloading=>{ if(!reloading) startPrewarm(); });
+window.addEventListener('message',async e=>{
+  const lab=$('lab');
+  if(e.origin!==location.origin || !lab || e.source!==lab.contentWindow)return;
+  if(e.data?.kind==='czn-boot-progress'){
+    handleAppBootProgress(e.data.phase, e.data.detail, e.data.ratio);
+    return;
+  }
+  if(e.data?.kind==='czn-change-folder'){
+    if(confirm('Changing the game folder reloads the page and ends the current battle. Continue?'))location.reload();
+    return;
+  }
+  if(e.data?.kind!=='czn-local-request'||!e.ports[0])return;
+  const port=e.ports[0];
+  let reqUrl=e.data.path;
+  try{
+    let r=null;
+    if(assetPool.length && canUseAssetPool(e.data.method, reqUrl)){
+      r=await callAssetPool(e.data.method, reqUrl, e.data.body);
+      if(r && r.fallback){ if(window.__cznAssetPoolStats) window.__cznAssetPoolStats.fallbacks++; r=null; } else if(r && window.__cznAssetPoolStats){ window.__cznAssetPoolStats.hits++; }
+    }
+    if(!r){
+      if(reqUrl.includes('f=gpu')){
+        reqUrl=reqUrl.replace(/([?&])f=gpu(&|$)/,'$1f=rgba$2').replace(/([?&])ext=[^&]*(&?)/,(m,p,t)=>t?p:'');
+      }
+      r=await call('request',{url:reqUrl,method:e.data.method,body:e.data.body});
+    }
+    port.postMessage(r,r&&r.body&&r.body.buffer?[r.body.buffer]:[]);
+  }
+  catch(err){port.postMessage({error:String(err)});}finally{port.close();}
+});
+$('folder').onchange=async()=>{
+  pickerOpen=false;
+  const files=Array.from($('folder').files);
+  if(!files.length)return;
+  const manifests=files.filter(f=>/(^|\/)manifest\.ssra$/i.test(f.webkitRelativePath));
+  if(manifests.length>1){
+    const dirs=manifests.slice(0,3).map(f=>f.webkitRelativePath.replace(/\/manifest\.ssra$/i,'')).join(', ');
+    showStatus(`Found ${manifests.length} manifest.ssra files (${dirs}). Please select the specific gameres folder directly.`);
+    $('folder').value=''; return;
+  }
+  if(manifests.length===0){
+    const hasSsrc=files.some(f=>/\.ssrc$/i.test(f.name || f.webkitRelativePath));
+    const hint=hasSsrc
+      ? 'You selected the chunks/ subfolder. Go one level up and select its parent gameres/ folder (which contains manifest.ssra).'
+      : `No manifest.ssra found in the selected folder (${files.length} files scanned). Select your local CZN install folder or its gameres folder.`;
+    showStatus(hint);
+    $('folder').value=''; return;
+  }
+  const prefix=manifests[0].webkitRelativePath.replace(/manifest\.ssra$/i,'');
+  const selected=files.filter(f=>f.webkitRelativePath.startsWith(prefix)).map(f=>({name:f.webkitRelativePath.slice(prefix.length),data:f}));
+  const chunkCount=selected.filter(f=>f.name.startsWith('chunks/') && /\.ssrc$/i.test(f.name)).length;
+  if(chunkCount===0){
+    showStatus('Found manifest.ssra, but its chunks/ folder contains no .ssrc archive files. Make sure the full gameres folder is present and try again.');
+    $('folder').value=''; return;
+  }
+  lastSelectedFiles=selected;
+  started=true;
+  resetBootUI();
+  showLoadingMode(true);
+  setStep(0,'active','starting…');
+  setBootProgress(10,'STEP 01 / 04','Starting local routing',`Selected ${selected.length} files from local folder`);
+  bootLog(`Verified manifest.ssra + chunks/ (${selected.length} files)`);
+  try {
+    // Overlap optional SW activation, parallel WASM asset worker pool startup, and primary worker init.
+    // If the service worker is bypassed (e.g. Ctrl+Shift+R hard reload, private browsing, or disabled SW),
+    // relay.js routes <img>, CSS background/mask images, and @font-face directly over MessageChannel blob URLs
+    // without blocking or reloading the page.
+    connectWorker();
+    const assetPoolP=startAssetPool(selected);
+    const initP=call('init',{files:selected});
+    let useSw=false;
+    if('serviceWorker' in navigator && typeof navigator.serviceWorker.register==='function'){
+      try{
+        const hadWarmReg=Boolean(warmReg);
+        const reg=hadWarmReg
+          ? await Promise.race([warmReg, new Promise(r=>setTimeout(()=>r(null),1500))])
+          : await Promise.race([navigator.serviceWorker.register('sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>null), new Promise(r=>setTimeout(()=>r(null),1500))]);
+        if(reg && !hadWarmReg) reg.update().catch(()=>{});
+        if(navigator.serviceWorker.controller && !swBypassed){
+          useSw=true;
+        } else if(reg && !swBypassed && (reg.installing || reg.waiting)){
+          await new Promise(resolve=>{
+            const t=setTimeout(resolve,1500);
+            navigator.serviceWorker.addEventListener('controllerchange',()=>{clearTimeout(t);resolve();},{once:true});
+          });
+          useSw=Boolean(navigator.serviceWorker.controller && !swBypassed);
+        }
+      }catch(_){ useSw=false; }
+    }
+    setStep(0,'done','ok');
+    bootLog(useSw ? 'Local service worker routing active' : 'Direct browser channel routing active');
+    if(warmDone){
+      setStep(1,'done','ok');
+      setBootProgress(48,'STEP 03 / 04','Mounting local game files','Preparing read-only archive handle…');
+      bootLog('WebAssembly runtime already warm');
+    } else {
+      setStep(1,'active','loading…');
+      setBootProgress(22,'STEP 02 / 04','Starting WebAssembly runtime','Warming runtime & parallel asset pool…');
+    }
+    setStep(2,'active','mounting…');
+    const [result]=await Promise.all([initP, assetPoolP]);
+    if(result.status!==200)throw Error(new TextDecoder().decode(result.body));
+    setStep(2,'done','ok');
+    setStep(3,'active','frame…');
+    setBootProgress(72,'STEP 04 / 04','Loading battle stage','Starting WebGL renderer & scene…');
+    bootLog('Mounting battle UI frame (waiting for stage & Turn-1 animations)');
+    const old=$('lab'),fresh=document.createElement('iframe');
+    const qParts=[];
+    if(metaBuild) qParts.push('v='+encodeURIComponent(metaBuild));
+    if(!useSw) qParts.push('nosw=1');
+    fresh.id='lab';fresh.title='CZN Sandbox';fresh.src='app.html'+(qParts.length?'?'+qParts.join('&'):'');
+    let revealed=false;
+    appReveal=()=>{
+      if(revealed) return;
+      revealed=true;
+      appReveal=null;
+      clearRevealTimer();
+      setStep(3,'done','ok');
+      setBootProgress(100,'READY','Workspace ready','Entering battle sandbox…');
+      setHidden($('setup'),true);
+      const notifyRevealed=()=>{
+        try {
+          const f=$('lab');
+          if(f && f.contentWindow) f.contentWindow.postMessage({kind:'czn-boot-revealed'}, location.origin);
+        } catch(_) {}
+      };
+      if(typeof requestAnimationFrame==='function') requestAnimationFrame(()=>requestAnimationFrame(notifyRevealed));
+      else setTimeout(notifyRevealed, 50);
+    };
+    resetRevealWatchdog();
+    fresh.onload=()=>{
+      if(!revealed){
+        setStep(3,'active','renderer…');
+        setBootProgress(76,'STEP 04 / 04','Loading battle stage','Initializing graphics & battle scene…');
+      }
+    };
+    old.replaceWith(fresh);
+  } catch(e) {
+    resetWorkerSession(e?.message || 'Initialization failed');
+    $('folder').value='';
+    setEngineBadge(false, true);
+    showStatus('Unable to start: '+e.message);
+  }
+};
+
+let lastSelectedFiles=null;
+if($('updateReload')) $('updateReload').onclick=()=>location.reload();
+if($('updateLater')) $('updateLater').onclick=()=>setHidden($('updateNotice'), true);
+if($('crashReload')) $('crashReload').onclick=()=>location.reload();
+if($('crashRestart')) $('crashRestart').onclick=()=>{
+  setHidden($('crashNotice'), true);
+  resetWorkerSession('Engine restarted');
+  setHidden($('setup'), false);
+  showLoadingMode(false);
+  startWorkerPrewarm();
+  if(lastSelectedFiles){
+    showStatus('VM engine restarted. Select your game folder to start a fresh battle session.', false);
+  }
+};
+if($('chooseBtn') && $('folder') && !('webkitdirectory' in $('folder'))){
+  showStatus('Your browser does not support folder selection (webkitdirectory). Please use a recent Chromium, Firefox, or Safari desktop browser.');
+}

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="czn-build" content="0.1.0">
+<title>CZN Sandbox — Browser Battle Simulator</title>
+<meta name="description" content="Unofficial, non-commercial, client-side browser battle simulator for CZN. Runs strictly locally in your browser with zero hosted game files.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=0.1.0">
+</head>
+<body>
+  <main id="setup">
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="czn-rail" aria-hidden="true">
+      <div class="czn-rail-line"></div>
+      <div class="czn-rail-dot active" id="railDot0"></div>
+      <div class="czn-rail-dot" id="railDot1"></div>
+      <div class="czn-rail-dot" id="railDot2"></div>
+      <div class="czn-rail-dot" id="railDot3"></div>
+      <div class="czn-rail-line"></div>
+    </div>
+
+    <header class="app-header">
+      <div class="wordmark">
+        <span class="wm-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/>
+            <line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/>
+          </svg>
+        </span>
+        <span class="wm-text">C<span class="z-acc">Z</span>N</span>
+        <span class="wm-sep">/</span>
+        <span class="wm-sub">SANDBOX</span>
+      </div>
+      <div class="header-meta">
+        <span class="hm-item"><span class="hm-dot"></span>LOCAL · READ-ONLY</span>
+        <span class="hm-item hm-engine" id="engineState">ENGINE: STANDBY</span>
+      </div>
+    </header>
+
+    <div class="app-main">
+      <!-- Pre-mount folder selection view -->
+      <section class="launch-grid" id="premountView">
+        <div class="launch-primary">
+          <div class="kicker-line">
+            <span class="kicker-bar"></span>
+            <span>Browser Battle Simulator</span>
+          </div>
+          <h1 class="h1-main">Connect your local game folder.</h1>
+          <p class="lead-copy">
+            This non-commercial fan tool contains no game assets or copyrighted files. Select your own local <strong>CZN</strong> installation or its <code>gameres</code> folder to run simulations directly on your device.
+          </p>
+
+          <p id="status" class="status-banner" role="status" aria-live="polite" hidden></p>
+
+          <div class="action-stack">
+            <div class="cta-row">
+              <button class="btn-czn-primary" id="chooseBtn" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+                Select Game Folder
+              </button>
+            </div>
+
+            <div class="path-strip">
+              <div class="path-label">
+                <span>Folder selection tip</span>
+                <span class="path-hint">Selecting <code>gameres</code> directly scans faster</span>
+              </div>
+              <div class="path-row">
+                <code class="path-code">&lt;your CZN install folder&gt;/…/gameres/</code>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="spec-col">
+          <div class="spec-section">
+            <div class="spec-head">
+              <span>Expected Directory</span>
+              <span>Read-Only</span>
+            </div>
+            <div class="tree-box">
+              <div class="tree-line root"><span>&lt;CZN install&gt;/</span><span class="t-note">← select root</span></div>
+              <div class="tree-line"><span>└── …/</span><span class="t-note"></span></div>
+              <div class="tree-line subroot"><span>&nbsp;&nbsp;&nbsp;&nbsp;└── gameres/</span><span class="t-note">← or here</span></div>
+              <div class="tree-line"><span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├── manifest.ssra</span><span class="t-note">archive index</span></div>
+              <div class="tree-line"><span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└── chunks/</span><span class="t-note">local data</span></div>
+            </div>
+          </div>
+
+          <div class="spec-section">
+            <div class="spec-head"><span>How It Runs</span></div>
+            <div class="kv-list">
+              <div class="kv-row">
+                <div class="kv-k">Permission</div>
+                <div class="kv-v"><strong>Read-only.</strong> Nothing is written to or modified in your game install.</div>
+              </div>
+              <div class="kv-row">
+                <div class="kv-k">Uploads</div>
+                <div class="kv-v"><strong>0 bytes.</strong> Game files stay strictly on your device inside this tab.</div>
+              </div>
+              <div class="kv-row">
+                <div class="kv-k">Runtime</div>
+                <div class="kv-v">100% client-side <strong>JS/WASM</strong> sandbox &amp; local <strong>WebGL</strong> renderer.</div>
+              </div>
+              <div class="kv-row">
+                <div class="kv-k">Compatibility</div>
+                <div class="kv-v">Tested against PC <strong>Build 198</strong>. Other versions warn upfront.</div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- Live loading view -->
+      <section class="boot-wrap" id="loadingView" hidden aria-live="polite">
+        <div class="boot-top">
+          <div class="boot-left">
+            <div class="boot-wire" aria-hidden="true">
+              <svg width="42" height="42" viewBox="0 0 42 42" fill="none" stroke="rgba(255,255,255,0.72)" stroke-width="1.15">
+                <polygon points="21,3 36,12 36,30 21,39 6,30 6,12"/>
+                <polygon points="21,10 31,27 11,27" stroke="rgba(242,116,31,0.88)"/>
+                <line x1="21" y1="3" x2="21" y2="10"/>
+                <line x1="36" y1="30" x2="31" y2="27"/>
+                <line x1="6" y1="30" x2="11" y2="27"/>
+              </svg>
+            </div>
+            <div>
+              <div class="boot-stage-label" id="bootKicker">STEP 01 / 04</div>
+              <div class="boot-title" id="bootTitle">Preparing local environment</div>
+            </div>
+          </div>
+          <div class="boot-pct" id="bootPct">0%</div>
+        </div>
+
+        <div class="czn-bar"><div class="czn-bar-fill" id="bootBar"></div></div>
+        <div class="boot-sub" id="bootSub">Starting local routing…</div>
+
+        <div class="boot-table">
+          <div class="boot-row" id="stepRow0"><span class="br-idx">01</span><span>Local routing (Service Worker)</span><span class="br-stat" id="stepStat0">pending</span></div>
+          <div class="boot-row" id="stepRow1"><span class="br-idx">02</span><span>WebAssembly &amp; simulation runtime</span><span class="br-stat" id="stepStat1">pending</span></div>
+          <div class="boot-row" id="stepRow2"><span class="br-idx">03</span><span>Mount gameres &amp; index catalog</span><span class="br-stat" id="stepStat2">pending</span></div>
+          <div class="boot-row" id="stepRow3"><span class="br-idx">04</span><span>Load stage, units &amp; field animations</span><span class="br-stat" id="stepStat3">pending</span></div>
+        </div>
+
+        <div class="boot-foot">
+          <button class="text-link-btn" id="toggleLogBtn" type="button">Show log</button>
+          <span>Zero network uploads · Local tab only</span>
+        </div>
+        <pre class="boot-log" id="bootLog" hidden></pre>
+      </section>
+    </div>
+
+    <footer class="app-footer">
+      <span>Unofficial, non-commercial fan tool · 100% client-side · Not affiliated with or endorsed by the game’s owners</span>
+      <span class="footer-links">
+        <span class="build-badge" title="CZN Sandbox v0.1.0 · Tested with PC Build 198">v<span id="footerBuild">0.1.0</span></span>
+        <span class="fl-sep">·</span>
+        <a href="https://github.com/2Cuu/czn-sandbox" target="_blank" rel="noopener">GitHub</a>
+        <span class="fl-sep">·</span>
+        <a href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener">Report a Bug</a>
+        <span class="fl-sep">·</span>
+        <a href="NOTES.txt" target="_blank" rel="noopener">Notes &amp; Privacy</a>
+        <span class="fl-sep">·</span>
+        <a href="THIRD-PARTY-LICENSES.txt" target="_blank" rel="noopener">Licenses</a>
+      </span>
+    </footer>
+  </main>
+
+  <aside id="slowNotice" hidden role="status" aria-live="polite">
+    <p>This battle calculation is taking longer than expected. You can keep waiting, or reload to stop it. Reloading ends the current battle.</p>
+    <div class="slow-actions">
+      <button id="slowWait" type="button">Keep waiting</button>
+      <button id="slowReload" type="button">Reload</button>
+    </div>
+  </aside>
+
+  <aside id="updateNotice" class="float-notice" hidden role="status" aria-live="polite">
+    <p>A newer version of CZN Sandbox is ready. Reload when convenient to apply it (reloading ends the current battle).</p>
+    <div class="slow-actions">
+      <button id="updateReload" class="btn-accent" type="button">Reload to update</button>
+      <button id="updateLater" type="button">Later</button>
+    </div>
+  </aside>
+
+  <aside id="crashNotice" class="float-notice float-notice-warn" hidden role="alert">
+    <p id="crashMsg">The browser engine stopped unexpectedly. Restart the VM engine or reload the page.</p>
+    <div class="slow-actions">
+      <button id="crashRestart" class="btn-accent" type="button">Restart VM</button>
+      <button id="crashReload" type="button">Reload page</button>
+    </div>
+  </aside>
+
+  <input type="file" id="folder" webkitdirectory multiple hidden>
+  <iframe id="lab" title="CZN Sandbox" src="about:blank"></iframe>
+  <script src="main.js?v=0.1.0"></script>
+</body>
+</html>

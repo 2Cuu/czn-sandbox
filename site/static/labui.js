@@ -1,0 +1,516 @@
+"use strict";
+// Sandbox / Lab tab enemy/status override & card-fetcher UI helpers.
+let LAB_STATUSES = null;
+let LAB_STATUSES_P = null;
+
+function updateLabMonPlaceholders(s){
+  const st = s || S;
+  const lm = $("#labMon");
+  if(!st || !lm) return;
+  const m = (st.monsters || []).find(x => x.uid === lm.value);
+  const fmtPh = v => { const n = Number(v); return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : String(v); };
+  const setPh = (id, v, fb) => { const el = $(id); if(el) el.placeholder = (m && v != null) ? fmtPh(v) : fb; };
+  setPh("#labMonHp", m && m.hp, "HP");
+  setPh("#labMonSh", m && m.shield, "0");
+  setPh("#labMonTen", m && m.tenacity, "0");
+  setPh("#labMonCd", m && typeof m.countdown === "number" && m.countdown >= 0 ? m.countdown : null, "—");
+}
+
+function applyLabMon(){
+  const target = $("#labMon") && $("#labMon").value; if(!target) return;
+  const payload = {type: "lab_mon", target};
+  const hp = $("#labMonHp").value, sh = $("#labMonSh").value, ten = $("#labMonTen").value, cd = $("#labMonCd").value;
+  if(hp !== "" && Number.isFinite(+hp)) payload.hp = +hp;
+  if(sh !== "" && Number.isFinite(+sh)) payload.shield = +sh;
+  if(ten !== "" && Number.isFinite(+ten)) payload.tenacity = +ten;
+  if(cd !== "" && Number.isFinite(+cd)) payload.countdown = +cd;
+  if(Object.keys(payload).length <= 2) return;
+  act(payload);
+}
+
+function _parseLabCsId(raw){
+  const s = String(raw || "").trim();
+  if(!s) return "";
+  // Accept "cs00_0004 — Vulnerable" or "Vulnerable [cs00_0004]" or raw cs_id
+  const br = s.match(/\[([A-Za-z0-9_]+)\]\s*$/);
+  if(br) return br[1];
+  const sp = s.split(/\s+[—–-]\s+/)[0].trim();
+  if(LAB_STATUSES && !LAB_STATUSES.some(x => x.id === sp)){
+    const byName = LAB_STATUSES.find(x => x.name.toLowerCase() === s.toLowerCase());
+    if(byName) return byName.id;
+  }
+  return sp;
+}
+
+const LAB_SIGNED_CS = new Set(["cs00_0001", "cs00_0057", "cs00_0008", "cs00_0058", "cs00_0012", "cs00_0059"]);
+const LAB_TURN_CS = new Set(["cs00_0057", "cs00_0058", "cs00_0059"]);
+
+function _syncLabCsChips(){
+  const box = $("#labCsPresets"); if(!box) return;
+  const rawV = Number($("#labCsVal")?.value);
+  const neg = Number.isFinite(rawV) && rawV < 0;
+  for(const b of box.querySelectorAll("[data-cs]")){
+    const cid = b.dataset.cs;
+    if(!LAB_SIGNED_CS.has(cid)) continue;
+    const nm = b.dataset.name || cid;
+    b.textContent = `${neg ? "−" : "+"} ${nm}`;
+    b.classList.toggle("deb", neg);
+    b.classList.toggle("buf", !neg);
+    b.title = neg
+      ? `Apply ${Math.trunc(rawV)} ${nm} (${cid}) to selected target (game caps still apply)`
+      : `Apply +stack of ${nm} (${cid}) to selected target (negative values allowed; game caps still apply)`;
+  }
+}
+
+function applyLabCs(modeOrRemove, overrideId){
+  const target = $("#labCsWho") && $("#labCsWho").value;
+  const cs_id = overrideId || _parseLabCsId($("#labCsId") && $("#labCsId").value);
+  if(!target || !cs_id) return;
+  const mode = modeOrRemove === true || modeOrRemove === "remove" ? "remove" : (modeOrRemove === "set" ? "set" : "add");
+  const rawStr = $("#labCsVal")?.value;
+  const parsed = rawStr === "" || rawStr == null ? 1 : Number(rawStr);
+  const allowNeg = LAB_SIGNED_CS.has(cs_id);
+  if(mode === "remove"){
+    act({type: "lab_cs", target, cs_id, value: 1, remove: true});
+    return;
+  }
+  let val = Number.isFinite(parsed) ? Math.trunc(parsed) : 1;
+  if(val === 0){
+    if(mode === "set") act({type: "lab_cs", target, cs_id, value: 0, mode: "set", remove: true});
+    return;
+  }
+  if(val < 0 && !allowNeg) val = Math.max(1, Math.abs(val));
+  const payload = {type: "lab_cs", target, cs_id, value: val, remove: false};
+  if(mode === "set") payload.mode = "set";
+  act(payload);
+}
+
+function quickLabCs(csId){
+  const inp = $("#labCsId");
+  if(inp) inp.value = csId;
+  applyLabCs("add", csId);
+}
+
+function ensureLabStatuses(){
+  if(LAB_STATUSES !== null) return Promise.resolve(LAB_STATUSES);
+  if(LAB_STATUSES_P) return LAB_STATUSES_P;
+  LAB_STATUSES_P = fetch("api/statuses")
+    .then(r => r.ok ? r.json() : [])
+    .then(rows => {
+      LAB_STATUSES = Array.isArray(rows) ? rows : [];
+      const dl = $("#labCsList");
+      if(dl){
+        // Keep datalist snappy: cap at 450 distinct named entries (all common statuses + first unique skills)
+        const seenNm = new Set();
+        const opts = [];
+        for(const x of LAB_STATUSES){
+          if(!x || !x.id) continue;
+          const k = x.common ? x.id : x.name.toLowerCase();
+          if(!x.common && seenNm.has(k)) continue;
+          seenNm.add(k);
+          const lbl = LAB_TURN_CS.has(x.id) ? `${x.name} (1-turn)` : x.name;
+          opts.push(`<option value="${esc(x.id)}">${esc(lbl)}</option>`);
+          if(opts.length >= 450) break;
+        }
+        dl.innerHTML = opts.join("");
+      }
+      const box = $("#labCsPresets");
+      if(box && LAB_STATUSES.length){
+        const wants = ["Morale", "Fortitude", "Resolve", "Vulnerable", "Weaken", "Impair", "Mark", "Agony", "Vulnerability", "Evasion"];
+        const chips = [];
+        const picked = new Set();
+        const addChip = (hit) => {
+          if(!hit || picked.has(hit.name.toLowerCase())) return;
+          picked.add(hit.name.toLowerCase());
+          const isDebuff = /DEBUFF/i.test(hit.kind);
+          chips.push(`<button type="button" class="lab-st-chip ${isDebuff ? "deb" : "buf"}" data-cs="${esc(hit.id)}" data-name="${esc(hit.name)}" title="Apply +stack of ${esc(hit.name)} (${esc(hit.id)}) to selected target">+ ${esc(hit.name)}</button>`);
+        };
+        for(const w of wants){
+          const wl = w.toLowerCase();
+          const hit = LAB_STATUSES.find(x => x.id.startsWith("cs00_") && x.name.toLowerCase() === wl)
+            || LAB_STATUSES.find(x => x.common && x.name.toLowerCase() === wl)
+            || LAB_STATUSES.find(x => x.name.toLowerCase() === wl);
+          if(hit) addChip(hit);
+          if(chips.length >= 6) break;
+        }
+        box.innerHTML = chips.join("");
+        for(const b of box.querySelectorAll("[data-cs]")) b.onclick = () => quickLabCs(b.dataset.cs);
+        _syncLabCsChips();
+      }
+      return LAB_STATUSES;
+    })
+    .catch(() => { LAB_STATUSES_P = null; return []; });
+  return LAB_STATUSES_P;
+}
+
+let LAB_CARDS = [];
+let LAB_CARDS_KEY = "";
+let LAB_CARDS_SEQ = 0;
+function labOwnerKey(m){ return `${m.uid}|${m.char_id ?? ""}|${m.name ?? ""}`; }
+function filterLabCards(){
+  const q = (($("#labCardFilter") && $("#labCardFilter").value) || "").trim().toLowerCase();
+  const selEl = $("#labCard"); if(!selEl) return;
+  const cur = selEl.value;
+  const filtered = q ? LAB_CARDS.filter(c => (c.name + " " + c.id).toLowerCase().includes(q)) : LAB_CARDS;
+  selEl.innerHTML = filtered.map(c => `<option value="${c.id}">${esc(c.name)} (${+c.cost === -1 ? "X" : +c.cost < 0 ? "—" : c.cost}) · ${c.id}</option>`).join("");
+  if(cur && filtered.some(c => c.id === cur)) selEl.value = cur;
+}
+
+function renderLab(s){
+  $("#cov").innerHTML = s.unsupported.length ? s.unsupported.map(u => `<div style="color:var(--warn)">• ${esc(u)}</div>`).join("") : "All effects used so far are modelled";
+  $("#replay").value = JSON.stringify(s.replay, null, 1);
+  const own = $("#labOwner"); const cur = own.value;
+  const mems = s.members || [];
+  own.innerHTML = mems.map(m => `<option value="${m.uid}" data-key="${esc(labOwnerKey(m))}">${esc(m.name)}</option>`).join("");
+  { const sw = $("#labStressWho"), cw = sw.value; sw.innerHTML = s.members.map(m => `<option value="${m.uid}">${esc(m.name)}</option>`).join(""); if(cw && s.members.some(m => m.uid === cw)) sw.value = cw; }
+  if($("#labMon")){
+    const lm = $("#labMon"), cm = lm.value;
+    const mons = s.monsters || [];
+    lm.innerHTML = mons.length
+      ? mons.map(m => `<option value="${m.uid}">${esc(m.name)} (${Number(m.hp||0).toLocaleString()}/${Number(m.max_hp||0).toLocaleString()})</option>`).join("")
+      : `<option value="">No enemies</option>`;
+    if(cm && mons.some(m => m.uid === cm)) lm.value = cm;
+    updateLabMonPlaceholders(s);
+  }
+  if($("#labCsWho")){
+    const lc = $("#labCsWho"), cc = lc.value;
+    const opts = [{uid: "party", name: "Party"}, ...(s.members || []), ...(s.monsters || [])];
+    lc.innerHTML = opts.map(u => `<option value="${u.uid}">${esc(u.name)}</option>`).join("");
+    if(cc && opts.some(u => u.uid === cc)) lc.value = cc;
+  }
+  if($("#labCritLive") && s.crit_mode){
+    const cl = $("#labCritLive");
+    if([...cl.options].some(o => o.value === s.crit_mode)) cl.value = s.crit_mode;
+  }
+  if($("#labImmortal")) $("#labImmortal").checked = !!s.immortal;
+  if(cur && mems.some(m => m.uid === cur)) own.value = cur;
+  const selOpt = own.selectedOptions && own.selectedOptions[0];
+  const ownerKey = selOpt ? (selOpt.dataset.key || own.value) : "";
+  if(!ownerKey){
+    LAB_CARDS_SEQ++;
+    LAB_CARDS = [];
+    LAB_CARDS_KEY = "";
+    if($("#labCard")) $("#labCard").innerHTML = "";
+  }else if(ownerKey !== LAB_CARDS_KEY){
+    loadCards(ownerKey);
+  }
+  if(typeof syncCompareUI === "function") syncCompareUI(s);
+  if(LAB_STATUSES === null) ensureLabStatuses();
+}
+
+async function loadCards(expectedKey){
+  const own = $("#labOwner"), cardSel = $("#labCard");
+  const o = own ? own.value : "";
+  if(!o){
+    LAB_CARDS_SEQ++;
+    LAB_CARDS = [];
+    LAB_CARDS_KEY = "";
+    if(cardSel) cardSel.innerHTML = "";
+    return;
+  }
+  const selOpt = own.selectedOptions && own.selectedOptions[0];
+  const key = expectedKey || (selOpt && selOpt.dataset.key) || o;
+  const seq = ++LAB_CARDS_SEQ;
+  LAB_CARDS_KEY = key;
+  LAB_CARDS = [];
+  if(cardSel) cardSel.innerHTML = `<option value="">Loading…</option>`;
+  try{
+    const r = await fetch("api/cards?owner=" + encodeURIComponent(o));
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const cards = await r.json();
+    if(seq !== LAB_CARDS_SEQ || own.value !== o) return;
+    LAB_CARDS = Array.isArray(cards) ? cards : [];
+    filterLabCards();
+  }catch(e){
+    if(seq !== LAB_CARDS_SEQ) return;
+    LAB_CARDS = [];
+    LAB_CARDS_KEY = "";
+    if(cardSel) cardSel.innerHTML = "";
+    $("#err").textContent = "Could not load character cards: " + (e.message || e);
+  }
+}
+
+function giveCard(){ if(!$("#labCard").value) return; act({type:"fetch", card_id:$("#labCard").value, owner:$("#labOwner").value}); }
+
+async function copyReplay(btn){
+  const ta = $("#replay"); if(!ta) return;
+  const ok = await _writeClipboardText(ta.value);
+  if(!btn) return;
+  const old = btn.dataset.orig || btn.textContent;
+  btn.dataset.orig = old;
+  btn.textContent = ok ? "Copied" : "Copy failed";
+  clearTimeout(btn._ct);
+  btn._ct = setTimeout(() => { btn.textContent = old; }, 1200);
+}
+
+async function _writeClipboardText(text){
+  if(navigator.clipboard && typeof navigator.clipboard.writeText === "function"){
+    try{
+      await navigator.clipboard.writeText(text);
+      return true;
+    }catch(_){}
+  }
+  try{
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return !!ok;
+  }catch(_){
+    return false;
+  }
+}
+
+function _detectWebGLRenderer(){
+  let gl = null;
+  try{
+    const c = document.createElement("canvas");
+    gl = c.getContext("webgl2") || c.getContext("webgl");
+    if(!gl) return "unavailable";
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "") : String(gl.getParameter(gl.RENDERER) || "");
+  }catch(_){
+    return "unknown";
+  }finally{
+    try{ gl?.getExtension("WEBGL_lose_context")?.loseContext(); }catch(_){}
+  }
+}
+
+function _scrubLocalPaths(val){
+  if(typeof val === "string"){
+    return val
+      .replace(/([A-Za-z]:\\Users\\)[^\\\s"'`]+/g, "$1<redacted>")
+      .replace(/([A-Za-z]:\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
+      .replace(/(\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
+      .replace(/(\/home\/)[^\/\s"'`]+/g, "$1<redacted>")
+      .replace(/file:\/\/\/[^\s"'`)]+/g, "file:///<redacted>");
+  }
+  if(Array.isArray(val)) return val.map(_scrubLocalPaths);
+  if(val && typeof val === "object"){
+    const out = {};
+    for(const [k, v] of Object.entries(val)) out[k] = _scrubLocalPaths(v);
+    return out;
+  }
+  return val;
+}
+
+async function copyBugReport(btn){
+  const statusEl = $("#labReportSt");
+  const oldLabel = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; btn.textContent = "Collecting…"; }
+  if(statusEl) statusEl.textContent = "";
+  try{
+    const noteEl = $("#labReportNote");
+    const userNote = noteEl ? noteEl.value.trim() : "";
+    const metaBuild = document.querySelector('meta[name="czn-build"]')?.content
+      || document.getElementById("czn-vm-badge")?.textContent
+      || "unknown";
+    let versionInfo = null;
+    try{
+      const vr = await fetch("version.json", {cache: "no-store"});
+      if(vr.ok) versionInfo = await vr.json();
+    }catch(_){}
+    let vmStatus = null;
+    try{
+      const sr = await fetch("api/vm/status", {cache: "no-store"});
+      if(sr.ok) vmStatus = await sr.json();
+    }catch(_){}
+    let statsSnap = null;
+    try{
+      const ac = new AbortController();
+      const tm = setTimeout(() => ac.abort(), 2000);
+      const stR = await fetch("api/stats", {signal: ac.signal});
+      clearTimeout(tm);
+      if(stR.ok) statsSnap = await stR.json();
+    }catch(_){}
+
+    const st = (typeof S === "object" && S) ? S : {};
+    const rep = st.replay || {};
+    const cfg = rep.config || {};
+    const acts = Array.isArray(rep.actions) ? rep.actions : [];
+    const buildVer = (versionInfo && versionInfo.version) || metaBuild;
+    const swActive = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+
+    const summarizeSt = (list) => (list || []).map(x => ({
+      id: x.cs_id,
+      name: x.name,
+      value: x.value,
+    }));
+
+    const summary = {
+      report_schema: "czn-sandbox-bug-report/v1",
+      generated_at_utc: new Date().toISOString(),
+      build: {
+        site_version: buildVer,
+        gamecore_build: vmStatus?.build ?? null,
+        expected_build: vmStatus?.expectedBuild ?? null,
+        build_mismatch: vmStatus?.buildMismatch ?? null,
+        decoded_modules: vmStatus?.decodedModules ?? null,
+        condition_user_stacks: vmStatus?.conditionUserStacks ?? null,
+        vm_ready: vmStatus?.ready ?? null,
+        data_id: rep.data_id ?? null,
+        sw_controlled: swActive,
+        vm_diagnostics: vmStatus?.diagnostics ?? null,
+      },
+      environment: {
+        url: location.origin + location.pathname,
+        user_agent: navigator.userAgent,
+        platform: navigator.platform || "",
+        language: navigator.language || "",
+        viewport: `${window.innerWidth}x${window.innerHeight}`,
+        dpr: window.devicePixelRatio || 1,
+        webgl: _detectWebGLRenderer(),
+      },
+      battle: {
+        node: cfg.node || null,
+        seed: cfg.seed ?? null,
+        turn: st.turn ?? null,
+        wave: st.wave ?? null,
+        result: st.result ?? null,
+        crit_mode: st.crit_mode ?? cfg.crit_mode ?? null,
+        ap: st.ap ?? null,
+        ep: st.ep ?? null,
+        stress_on: st.stress_on ?? null,
+        rage_on: st.rage_on ?? null,
+        dummy: st.dummy ?? null,
+        active_error: st.error || ($("#err") ? $("#err").textContent.trim() : "") || null,
+        pending: st.pending ? {
+          kind: st.pending.kind,
+          ui: st.pending.ui,
+          skill_type: st.pending.skill_type,
+          count: st.pending.count,
+          min: st.pending.min,
+          options_count: (st.pending.options || []).length,
+        } : null,
+        party: st.party ? {
+          hp: st.party.hp,
+          max_hp: st.party.max_hp,
+          shield: st.party.shield,
+          def: st.party.def,
+          statuses: summarizeSt(st.party.statuses),
+        } : null,
+        members: (st.members || []).map((m, i) => {
+          const tc = (cfg.team && cfg.team[i]) || {};
+          return {
+            uid: m.uid,
+            char_id: m.char_id,
+            name: m.name,
+            level: tc.level ?? null,
+            limit: tc.limit ?? m.limit ?? 0,
+            partner: tc.partner || null,
+            atk: m.atk,
+            def: m.def,
+            cri: m.cri,
+            cri_dmg: m.cri_dmg,
+            stress: m.stress,
+            statuses: summarizeSt(m.statuses),
+          };
+        }),
+        enemies: (st.monsters || []).map(mo => ({
+          uid: mo.uid,
+          monster_id: mo.monster_id,
+          name: mo.name,
+          hp: mo.hp,
+          max_hp: mo.max_hp,
+          shield: mo.shield,
+          atk: mo.atk,
+          def: mo.def,
+          tenacity: mo.tenacity,
+          tenacity_max: mo.tenacity_max,
+          countdown: mo.countdown,
+          statuses: summarizeSt(mo.statuses),
+        })),
+        hand: (st.hand || []).map(h => ({
+          uid: h.uid,
+          card_id: h.card_id,
+          name: h.name,
+          owner: h.owner,
+          cost: h.cost,
+          playable: !!h.playable,
+        })),
+        piles: st.piles || null,
+        totals: st.totals || null,
+        actions_count: acts.length,
+        unsupported: Array.isArray(st.unsupported) ? st.unsupported.slice(0, 30) : [],
+      },
+      last_compare: window.__cznLastCompare || null,
+      stats_summary: statsSnap ? {
+        source: statsSnap.source,
+        turn: statsSnap.turn,
+        party_hp: `${statsSnap.party?.hp}/${statsSnap.party?.max_hp}`,
+        incoming_buffs: statsSnap.party?.incoming?.buffs || [],
+        members: (statsSnap.members || []).map(m => ({
+          name: m.name,
+          limit: m.limit,
+          atk: m.atk,
+          def: m.def,
+          hp: m.hp,
+          crit: m.crit,
+          crit_dmg: m.crit_dmg,
+          damage: m.damage,
+          vs_card: m.vs_card,
+        })),
+      } : null,
+      recent_log: (st.log || []).filter(e => e && !(e.data && e.data.log_hidden) && String(e.text || "").trim()).slice(-60).map(e => `[T${e.turn ?? "?"} ${e.kind || ""}] ${e.text || ""}`),
+      console_errors: Array.isArray(window.__cznErrLog) ? window.__cznErrLog.slice(-50) : [],
+      replay: {
+        data_id: rep.data_id ?? null,
+        config: cfg,
+        actions: acts,
+      },
+    };
+
+    const teamLine = (summary.battle.members || [])
+      .map(m => `${m.name} Lv${m.level ?? "?"} E${m.limit ?? 0}${m.partner && m.partner.id ? ` (+P:${m.partner.id} Lv${m.partner.level ?? "?"} E${m.partner.limit ?? 0})` : ""}`)
+      .join(", ") || "none";
+    const errCount = summary.console_errors.length;
+    const md = [
+      `## CZN Sandbox Bug Report`,
+      `- **Build:** \`${buildVer}\` (Game build \`${vmStatus?.build ?? "?"}\`, data \`${rep.data_id ?? "?"}\`)`,
+      `- **Stage:** \`${cfg.node || "none"}\` · **Seed:** \`${cfg.seed ?? "?"}\` · **Turn:** ${st.turn ?? "?"} · **Actions:** ${acts.length} · **Crit mode:** \`${summary.battle.crit_mode || "?"}\``,
+      `- **Party HP:** ${st.party ? `${st.party.hp} / ${st.party.max_hp} (Shield ${st.party.shield || 0})` : "n/a"}`,
+      `- **Team:** ${teamLine}`,
+      `- **Errors captured:** ${errCount}${summary.battle.active_error ? ` · **Active error:** ${_scrubLocalPaths(String(summary.battle.active_error))}` : ""}`,
+      userNote ? `- **Description:** ${_scrubLocalPaths(userNote)}` : `- **Description:** _(describe what happened vs expected)_`,
+      ``,
+      `<details><summary>Diagnostic JSON (config, replay, live stats, recent log, errors)</summary>`,
+      ``,
+      "```json",
+      JSON.stringify(_scrubLocalPaths(summary), null, 2),
+      "```",
+      `</details>`,
+    ].join("\n");
+
+    const kb = (new Blob([md]).size / 1024).toFixed(1);
+    const copied = await _writeClipboardText(md);
+    if(copied){
+      if(btn) btn.textContent = `Copied (${kb} KB)`;
+      if(statusEl) statusEl.innerHTML = `Copied ${kb} KB (${acts.length} actions, ${summary.recent_log.length} log lines, ${errCount} errors). Paste into a <a href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener">GitHub issue</a>.`;
+    } else {
+      // Fallback: place in the hidden/revealed textarea inside #labReportFallback so user can Ctrl+C
+      let fb = $("#labReportFallback");
+      if(!fb && btn && btn.closest(".lab-sec")){
+        fb = document.createElement("textarea");
+        fb.id = "labReportFallback";
+        fb.readOnly = true;
+        fb.style.cssText = "width:100%;height:110px;margin-top:6px;font-family:var(--mono,monospace);font-size:10.5px";
+        btn.closest(".lab-sec").appendChild(fb);
+      }
+      if(fb){ fb.value = md; fb.style.display = "block"; fb.focus(); fb.select(); }
+      if(btn) btn.textContent = "Select & Copy ↓";
+      if(statusEl) statusEl.innerHTML = `Clipboard blocked by browser — report (${kb} KB) selected below, press Ctrl+C and paste into a <a href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener">GitHub issue</a>.`;
+    }
+    setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);
+  }catch(e){
+    if(btn) btn.textContent = "Copy failed";
+    if(statusEl) statusEl.textContent = `Could not build report: ${e?.message || e}`;
+    setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
