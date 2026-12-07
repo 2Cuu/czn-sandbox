@@ -380,6 +380,10 @@ const FX = (() => {
         await this.addSpine({source:this.name, format:"spine", loop:this.o.loop ? 1 : 0}, 0);
         return;
       }
+      const activePrims = cfx.primitive.filter(d => !(d.disable === true || d.disable === "True"));
+      // Only promote spine primitives without explicit loop flags when a looping .cfx has no explicit looping spine
+      // (so mixed intro+loop effects like 3000535_shield play their one-shot intro once while looping their idle layer).
+      this._hasExplicitSpineLoop = activePrims.some(d => d.format !== "particle" && (String(d.loop) === "1" || d.loop === true || d.loop === "True"));
       await Promise.all(cfx.primitive.map((d, i) => d.disable === true || d.disable === "True" ? null :
         d.format === "particle" ? this.addParticle(d, i) : this.addSpine(d, i)));
     }
@@ -408,7 +412,8 @@ const FX = (() => {
         if(this.o.innerTarget){ a.innerTarget = this.o.innerTarget; a.alphaThreshold = this.o.alphaThreshold ?? 0.08; }
         const seq = String(d.ani || "").split(",").map(s => s.trim()).filter(s => s && a.data.findAnimation(s));
         const first = a.data.findAnimation("animation") ? "animation" : (a.data.animations[0] && a.data.animations[0].name);
-        const loop = this.o.loop || String(d.loop) === "1";
+        const explicitLoop = String(d.loop) === "1" || d.loop === true || d.loop === "True";
+        const loop = explicitLoop || (!!this.o.loop && !this._hasExplicitSpineLoop);
         const pr = {kind:"spine", d, a, i, seq:seq.length ? seq : (first ? [first] : []), loop, delay:num(d.delay, 0),
                     life:num(d.lifeTime, 0), sc:parseVec(d.scale, 1), op:num(d.opacity, 1), started:false, done:false};
         a.state.timeScale = num(d.timeScale, 1);

@@ -43,6 +43,100 @@ function _walkCtx(c, depth) {
   return c;
 }
 
+const JIT_THRESHOLD = 6;
+const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const TYPEOF_KINDS = ["number", "string", "symbol", "boolean", "bigint", "undefined", "function", "object"];
+const SAFE_BUILTINS = new Set([
+  "Object", "Array", "Math", "Number", "String", "Boolean", "Map", "Set", "WeakMap", "WeakSet",
+  "JSON", "Symbol", "RegExp", "Date", "Error", "TypeError", "RangeError", "ReferenceError",
+  "SyntaxError", "Promise", "Reflect", "Proxy", "BigInt", "Function",
+  "parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity", "undefined",
+  "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+  "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "ArrayBuffer", "DataView",
+  "encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent",
+]);
+const _hasOwn = Object.prototype.hasOwnProperty;
+const _objToString = Object.prototype.toString;
+const _CLONE_BAIL = Symbol("CLONE_BAIL");
+
+function _fastClone(v, depth) {
+  if (v === null || typeof v !== "object") {
+    if (typeof v === "function" || typeof v === "symbol") throw _CLONE_BAIL;
+    return v;
+  }
+  if (depth > 48) throw _CLONE_BAIL;
+  if (Array.isArray(v)) {
+    const len = v.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) {
+      if (i in v) {
+        const el = v[i];
+        out[i] = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
+          ? _fastClone(el, depth + 1)
+          : el;
+      }
+    }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) {
+    if (_objToString.call(v) !== "[object Object]") return structuredClone(v);
+  }
+  const out = proto === null ? Object.create(null) : {};
+  const keys = Object.keys(v);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const el = v[k];
+    const cv = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
+      ? _fastClone(el, depth + 1)
+      : el;
+    if (k === "__proto__") {
+      Object.defineProperty(out, k, { value: cv, writable: true, enumerable: true, configurable: true });
+    } else {
+      out[k] = cv;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fast deep clone matching HTML `structuredClone` for primitives, arrays, plain objects,
+ * and plain user class instances (whose prototype `structuredClone` strips to `{}`),
+ * falling back to native `structuredClone` from the root for cyclic graphs, Map/Set/Date/RegExp/TypedArrays,
+ * exotic host objects, or non-cloneable values.
+ */
+export function fastClone(v) {
+  if (v === null || typeof v !== "object") {
+    return (typeof v === "function" || typeof v === "symbol") ? structuredClone(v) : v;
+  }
+  try {
+    return _fastClone(v, 0);
+  } catch (err) {
+    if (err === _CLONE_BAIL) return structuredClone(v);
+    throw err;
+  }
+}
+
+function _argsToArray(a) {
+  const n = a.length;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = a[i];
+  return out;
+}
+
+function _regexFlags(fb) {
+  let flags = "";
+  if (fb & 1) flags += "g";
+  if (fb & 2) flags += "i";
+  if (fb & 4) flags += "m";
+  if (fb & 8) flags += "y";
+  if (fb & 16) flags += "u";
+  if (fb & 32) flags += "s";
+  if (fb & 128) flags += "d";
+  if (fb & 256) flags += "v";
+  return flags;
+}
+
 export class GamecoreVM {
   constructor({ loadIR, roTable, roOffset = 0, globals = {}, virtualModules = {} }) {
     this.loadIR = loadIR;
@@ -51,6 +145,7 @@ export class GamecoreVM {
     this.globals = { ...globals };
     this.virtualModules = virtualModules;
     this.modules = new Map();
+    this._jitDisabled = false;
   }
 
   resolveRo(c, o) {
@@ -385,7 +480,7 @@ export class GamecoreVM {
     }
   }
 
-  prepareFn(fn) {
+  prepareFn(fn, layout = null) {
     if (fn._prepared) return;
     const insList = fn.ins;
     const offMap = new Map();
@@ -466,29 +561,138 @@ export class GamecoreVM {
           cpCache[i] = NOT_CACHED;
       }
     }
+    let usesArgs = false;
+    const fp = layout ? layout.first_param : -1000000;
+    const arity = Math.max(0, (fn.params || 1) - 1);
+    for (let i = 0; i < insList.length; i++) {
+      const ins = insList[i];
+      const op = ins._op;
+      if (op === "CreateRestParameter" || op === "CreateUnmappedArguments" ||
+          op === "ConstructForwardAllArgs" || op === "FindNonDefaultConstructorOrConstruct") {
+        usesArgs = true;
+        break;
+      }
+      if (layout && ins.a) {
+        const a = ins.a;
+        for (let k = 0; k < a.length; k++) {
+          const t = a[k][0];
+          if (t === "reg") {
+            const idx = a[k][1];
+            if (idx <= fp && (fp - idx) > arity) { usesArgs = true; break; }
+          } else if (t === "rlist") {
+            const first = a[k][1], cnt = a[k][2];
+            if (cnt > 0 && first <= fp && (fp - first) > arity) { usesArgs = true; break; }
+          }
+        }
+        if (usesArgs) break;
+      }
+    }
     fn._offMap = offMap;
     fn._zeroIp = offMap.get(0);
     fn._cpCache = cpCache;
     fn._isAsync = isAsync;
+    fn._usesArgs = usesArgs;
+    fn._arity = arity;
+    fn._hits = 0;
+    fn._allocs = 0;
+    fn._jit = null;
+    fn._jitFactory = null;
+    fn._noJit = isAsync;
     fn._prepared = true;
   }
 
   createClosure(mod, sfiId, outerCtx) {
     const fn = mod.fnMap.get(sfiId);
     if (!fn) throw new Error(`Missing SFI #${sfiId} in ${mod.path}`);
-    if (!fn._prepared) this.prepareFn(fn);
+    if (!fn._prepared) this.prepareFn(fn, mod.ir.layout);
     const vm = this;
-    const isAsync = fn._isAsync;
-    const wrapped = isAsync
-      ? function (...args) {
-          return vm.runAsync(mod, fn, this, args, outerCtx, wrapped, new.target);
+    if (fn._isAsync) {
+      const wrapped = function (...args) {
+        return vm.runAsync(mod, fn, this, args, outerCtx, wrapped, new.target);
+      };
+      if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
+      if (fn._arity > 0) Object.defineProperty(wrapped, "length", { value: fn._arity, configurable: true });
+      wrapped.__sfi = fn;
+      wrapped.__mod = mod;
+      return wrapped;
+    }
+    const jf = fn._jitFactory;
+    if (jf !== null) return jf(outerCtx);
+    fn._allocs++;
+    let wrapped;
+    const arity = fn._arity;
+    if (fn._usesArgs) {
+      wrapped = function () {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, _argsToArray(arguments));
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+      if (arity > 0) Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
+    } else if (arity === 0) {
+      wrapped = function () {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else if (arity === 1) {
+      wrapped = function (a0) {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, a0);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else if (arity === 2) {
+      wrapped = function (a0, a1) {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else if (arity === 3) {
+      wrapped = function (a0, a1, a2) {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else if (arity === 4) {
+      wrapped = function (a0, a1, a2, a3) {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2, a3);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else if (arity === 5) {
+      wrapped = function (a0, a1, a2, a3, a4) {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2, a3, a4);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else if (arity === 6) {
+      wrapped = function (a0, a1, a2, a3, a4, a5) {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2, a3, a4, a5);
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+    } else {
+      wrapped = function () {
+        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+        const j = fn._jit;
+        if (j !== null) {
+          const a = new Array(arity + 2);
+          a[0] = outerCtx; a[1] = wrapped;
+          for (let i = 0; i < arity; i++) a[i + 2] = arguments[i];
+          return j.apply(this, a);
         }
-      : function (...args) {
-          return vm.runBytecode(mod, fn, this, args, outerCtx, wrapped, 0, null, 0, new.target);
-        };
+        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+      };
+      Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
+    }
     if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
-    const arity = fn.params - 1;
-    if (arity > 0) Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
     wrapped.__sfi = fn;
     wrapped.__mod = mod;
     return wrapped;
@@ -613,7 +817,7 @@ export class GamecoreVM {
     const ctxIdx = layout.context_index;
     const cloIdx = layout.closure_index;
 
-    if (!fn._prepared) this.prepareFn(fn);
+    if (!fn._prepared) this.prepareFn(fn, layout);
     const offMap = fn._offMap;
     const cpCache = fn._cpCache;
 
@@ -1171,6 +1375,852 @@ export class GamecoreVM {
         }
         ip = best._handlerIp;
       }
+    }
+  }
+
+  _runCtor(mod, fn, thisArg, argObj, outerCtx, closureFn, newTarget) {
+    return this.runBytecode(mod, fn, thisArg, _argsToArray(argObj), outerCtx, closureFn, 0, null, 0, newTarget);
+  }
+
+  _runWarm(mod, fn, thisArg, argObj, outerCtx, closureFn) {
+    if (!fn._noJit && !this._jitDisabled && ++fn._hits >= JIT_THRESHOLD) {
+      const jit = this.compileFn(mod, fn);
+      if (jit) {
+        if (fn._usesArgs) return jit.call(thisArg, outerCtx, closureFn, _argsToArray(argObj));
+        switch (argObj.length) {
+          case 0: return jit.call(thisArg, outerCtx, closureFn);
+          case 1: return jit.call(thisArg, outerCtx, closureFn, argObj[0]);
+          case 2: return jit.call(thisArg, outerCtx, closureFn, argObj[0], argObj[1]);
+          case 3: return jit.call(thisArg, outerCtx, closureFn, argObj[0], argObj[1], argObj[2]);
+          case 4: return jit.call(thisArg, outerCtx, closureFn, argObj[0], argObj[1], argObj[2], argObj[3]);
+          default: {
+            const a = new Array(fn._arity + 2);
+            a[0] = outerCtx; a[1] = closureFn;
+            for (let i = 0; i < fn._arity; i++) a[i + 2] = argObj[i];
+            return jit.apply(thisArg, a);
+          }
+        }
+      }
+    }
+    return this.runBytecode(mod, fn, thisArg, _argsToArray(argObj), outerCtx, closureFn, 0, null, 0, undefined);
+  }
+
+  _checkLoop(mod, fn, totalSteps, chunkSize, off, loopState, acc) {
+    const nextTotal = totalSteps + chunkSize;
+    const ins = fn.ins[fn._offMap.get(off)] || { o: off, op: "JumpLoop" };
+    if (this.onLoopBudget) {
+      const grant = this.onLoopBudget(mod.path, fn.name, nextTotal, ins, loopState);
+      if (grant && grant.ok) return [nextTotal, grant.state, grant.next || chunkSize];
+      const err = new Error(grant?.reason || `Infinite loop guard in ${mod.path}::${fn.name} @${off} (${ins.op}) acc=${String(acc)?.slice(0, 40)}`);
+      err.isInfiniteLoop = true;
+      throw err;
+    }
+    const err = new Error(`Infinite loop guard in ${mod.path}::${fn.name} @${off} (${ins.op}) acc=${String(acc)?.slice(0, 40)}`);
+    err.isInfiniteLoop = true;
+    throw err;
+  }
+
+  _ldMod(mod, cellIdx) {
+    const box = mod.cells.get(cellIdx);
+    return box ? box.v : undefined;
+  }
+
+  _stMod(mod, cellIdx, val) {
+    let box = mod.cells.get(cellIdx);
+    if (!box) { box = { v: HOLE }; mod.cells.set(cellIdx, box); }
+    box.v = val;
+  }
+
+  _callSpread(fnVal, recv, headArgs, spread) {
+    if (spread != null) headArgs.push(...spread);
+    return fnVal.apply(recv, headArgs);
+  }
+
+  _callRuntime(mod, cp, rtName, rtArgs) {
+    if (rtName === "DefineClass") return this.defineClass(mod, cp, rtArgs);
+    if (rtName === "ThrowIteratorResultNotAnObject") throw new TypeError("Iterator result is not an object");
+    if (rtName === "NewTypeError") return new TypeError(String(rtArgs[0] ?? ""));
+    if (rtName === "CreatePrivateNameSymbol" || rtName === "CreatePrivateBrandSymbol") return Symbol(String(rtArgs[0] ?? "private"));
+    throw new Error(`Unhandled CallRuntime: ${rtName}`);
+  }
+
+  _callJSRuntime(jsRtIdx, jArgs) {
+    if (jsRtIdx === 8) return Reflect.apply(jArgs[0], jArgs[1], jArgs[2]);
+    if (jsRtIdx === 9) {
+      return jArgs.length >= 3
+        ? Reflect.construct(jArgs[0], jArgs[1], jArgs[2])
+        : Reflect.construct(jArgs[0], jArgs[1]);
+    }
+    throw new Error(`Unhandled CallJSRuntime: ${jsRtIdx}`);
+  }
+
+  _copyData(dst, src) {
+    if (src != null) Object.assign(dst, src);
+    return dst;
+  }
+
+  _copyDataExcl(src, exclList) {
+    const excluded = new Set(exclList.map((x) => (typeof x === "symbol" ? x : String(x))));
+    const dst = {};
+    if (src != null) {
+      for (const k of Object.keys(src)) {
+        if (!excluded.has(k)) dst[k] = src[k];
+      }
+    }
+    return dst;
+  }
+
+  _compileLitVal(v, extra) {
+    if (v === undefined) return "undefined";
+    if (v === null) return "null";
+    if (v === true) return "true";
+    if (v === false) return "false";
+    if (v === HOLE) return "_H";
+    const t = typeof v;
+    if (t === "number") {
+      if (Number.isNaN(v)) return "NaN";
+      if (v === Infinity) return "Infinity";
+      if (v === -Infinity) return "(-Infinity)";
+      if (Object.is(v, -0)) return "(-0)";
+      return v < 0 ? `(${v})` : String(v);
+    }
+    if (t === "string") return JSON.stringify(v);
+    if (t === "bigint") return v < 0n ? `(${v}n)` : `${v}n`;
+    const idx = extra.length;
+    extra.push(v);
+    return `_k[${idx}]`;
+  }
+
+  _compileBpNode(c, mode, extra, depth = 0) {
+    if (depth > 8) return null;
+    if (c === null || c === undefined) return "undefined";
+    if (mode === "obj_bp") {
+      if (c.t !== "obj_bp") return null;
+      const v = c.v || [];
+      const items = [];
+      for (let i = 2; i + 1 < v.length; i += 2) {
+        let k;
+        try { k = this.materializeConst(v[i]); } catch { return null; }
+        if (typeof k !== "string" && typeof k !== "number") return null;
+        const ks = String(k);
+        if (ks === "__proto__") return null;
+        const rawV = v[i + 1];
+        const ve = (rawV && rawV.t === "arr_bp")
+          ? this._compileBpNode(rawV, "arr_bp", extra, depth + 1)
+          : this._compileBpNode(rawV, "val_obj", extra, depth + 1);
+        if (ve === null) return null;
+        items.push(`${IDENT_RE.test(ks) ? ks : JSON.stringify(ks)}:${ve}`);
+      }
+      return `{${items.join(",")}}`;
+    }
+    if (mode === "arr_bp") {
+      if (c.t === "obj" && c.slots) {
+        const sl2 = c.slots.find((s) => s.i === 2);
+        if (sl2) return this._compileBpNode(sl2.v, "arr_elems", extra, depth + 1);
+      }
+      if (c.t === "arr_bp" && c.elems) return this._compileBpNode(c.elems, "arr_elems", extra, depth + 1);
+      if (c.t === "arr_bp" && Array.isArray(c.v)) {
+        if (c.v.length > 0 && (c.v[0]?.t === "fixed_arr" || c.v[0]?.t === "dbl_arr" || c.v[0]?.t === "arr")) {
+          return this._compileBpNode(c.v[0], "arr_elems", extra, depth + 1);
+        }
+        return this._compileArrList(c.v, false, extra, depth + 1);
+      }
+      return this._compileBpNode(c, "arr_elems", extra, depth + 1);
+    }
+    if (mode === "arr_elems") {
+      if (c.t === "arr_bp") return this._compileBpNode(c, "arr_bp", extra, depth + 1);
+      if (c.t === "arr" || c.t === "fixed_arr") return this._compileArrList(c.v, false, extra, depth + 1);
+      if (c.t === "dbl_arr") return this._compileArrList(c.v, true, extra, depth + 1);
+      if (c.t === "root" && (c.name === "EmptyArrayBoilerplateDescription" || c.name === "EmptyFixedArray")) return "[]";
+      return null;
+    }
+    switch (c.t) {
+      case "smi":
+      case "num":
+      case "str":
+      case "bool":
+        return this._compileLitVal(c.v, extra);
+      case "nan": return "NaN";
+      case "inf": return c.neg ? "(-Infinity)" : "Infinity";
+      case "undef": return "undefined";
+      case "null": return "null";
+      case "hole":
+      case "uninit":
+        return mode === "val_obj" ? "undefined" : "_H";
+      case "ro": {
+        try {
+          const rv = this.resolveRo(c.c, c.o);
+          if (rv !== null && (typeof rv === "object" || typeof rv === "function")) return null;
+          return this._compileLitVal(rv, extra);
+        } catch { return null; }
+      }
+      case "obj_bp": return this._compileBpNode(c, "obj_bp", extra, depth + 1);
+      case "arr":
+      case "fixed_arr": return this._compileArrList(c.v, false, extra, depth + 1);
+      case "dbl_arr": return this._compileArrList(c.v, true, extra, depth + 1);
+      case "root":
+        if (c.name === "EmptyObjectBoilerplateDescription") return "{}";
+        if (c.name === "EmptyArrayBoilerplateDescription" || c.name === "EmptyFixedArray") return "[]";
+        if (c.name === "TheHoleValue" || c.name === "UninitializedValue") return mode === "val_obj" ? "undefined" : "_H";
+        if (c.name === "UndefinedValue") return "undefined";
+        if (c.name === "NullValue") return "null";
+        if (c.name === "TrueValue") return "true";
+        if (c.name === "FalseValue") return "false";
+        return null;
+      default: return null;
+    }
+  }
+
+  _compileArrList(list, dblHoleAsUndef, extra, depth) {
+    const items = [];
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i];
+      if (x && (x.t === "hole" || x.t === "uninit" || (x.t === "root" && (x.name === "TheHoleValue" || x.name === "UninitializedValue")))) {
+        items.push(dblHoleAsUndef ? "undefined" : "");
+      } else {
+        const ve = this._compileBpNode(x, "val_arr", extra, depth + 1);
+        if (ve === null) return null;
+        items.push(ve === "_H" ? (dblHoleAsUndef ? "undefined" : "") : ve);
+      }
+    }
+    return (items.length > 0 && items[items.length - 1] === "") ? `[${items.join(",")},]` : `[${items.join(",")}]`;
+  }
+
+  /**
+   * Lazily compile a hot synchronous V8 Ignition function to native JS via `new Function`.
+   * Preserves exact register, context, module-cell, exception-handler, and loop-guard semantics;
+   * gracefully falls back to `runBytecode` on async/generator/unsupported functions or strict CSP.
+   */
+  compileFn(mod, fn) {
+    if (this._jitDisabled || fn._noJit || fn._isAsync) return null;
+    if (fn._jit) return fn._jit;
+    const layout = mod.ir.layout;
+    if (!fn._prepared) this.prepareFn(fn, layout);
+    const insList = fn.ins;
+    const cp = fn.cp;
+    const cpCache = fn._cpCache;
+    const handlers = fn.handlers || [];
+    const firstParam = layout.first_param;
+    const ctxIdx = layout.context_index;
+    const cloIdx = layout.closure_index;
+    const zeroIp = fn._zeroIp;
+    const arity = fn._arity;
+    const usesArgs = fn._usesArgs;
+
+    if (zeroIp === undefined || insList.length === 0) {
+      fn._noJit = true;
+      return null;
+    }
+
+    const bail = () => { fn._noJit = true; return null; };
+
+    const leaders = new Set([zeroIp]);
+    let hasBackEdge = false;
+    let usesPendingMsg = false;
+    const usedRegs = new Set();
+    const regLimit = fn.regs + 4;
+
+    const cellMap = new Map();
+    const cellArr = [];
+    const bindCell = (cellIdx) => {
+      if (cellMap.has(cellIdx)) return cellMap.get(cellIdx);
+      const box = mod.cells.get(cellIdx);
+      if (!box) return null;
+      const nm = `_m${cellArr.length}`;
+      cellArr.push(box);
+      cellMap.set(cellIdx, nm);
+      return nm;
+    };
+
+    for (let h = 0; h < handlers.length; h++) {
+      const hip = handlers[h]._handlerIp;
+      if (hip === undefined) return bail();
+      leaders.add(hip);
+      if (handlers[h].data >= 0 && handlers[h].data < regLimit) usedRegs.add(handlers[h].data);
+    }
+
+    for (let i = 0; i < insList.length; i++) {
+      const ins = insList[i];
+      const op = ins._op;
+      const a = ins.a;
+      if (op === "SuspendGenerator" || op === "ResumeGenerator" || op === "SwitchOnGeneratorState") return bail();
+      if (op === "CallRuntime" && a[0][2] === "DeclareModuleExports") return bail();
+      if (op === "InvokeIntrinsic") {
+        const intr = ins._intr;
+        if (intr !== "CopyDataProperties" && intr !== "CopyDataPropertiesWithExcludedPropertiesOnStack") return bail();
+      }
+      if (op === "SetPendingMessage") usesPendingMsg = true;
+      if (op === "LdaModuleVariable" || op === "StaModuleVariable") bindCell(a[0][1]);
+      if (ins.j !== undefined) {
+        const t = ins._jIdx;
+        if (t === undefined) return bail();
+        leaders.add(t);
+        if (t <= i) hasBackEdge = true;
+      }
+      if (op === "SwitchOnSmiNoFeedback" && ins.sw) {
+        for (let k = 0; k < ins.sw.length; k++) {
+          const t = ins._swMap.get(ins.sw[k][0]);
+          if (t === undefined) return bail();
+          leaders.add(t);
+          if (t <= i) hasBackEdge = true;
+        }
+      }
+    }
+
+    let handlerAt = null;
+    if (handlers.length > 0) {
+      handlerAt = new Int32Array(insList.length);
+      for (let i = 0; i < insList.length; i++) {
+        const off = insList[i].o;
+        let bestIdx = -1, bestSpan = Infinity;
+        for (let h = 0; h < handlers.length; h++) {
+          const hd = handlers[h];
+          if (off >= hd.start && off < hd.end) {
+            const span = hd.end - hd.start;
+            if (span < bestSpan) { bestSpan = span; bestIdx = h; }
+          }
+        }
+        handlerAt[i] = bestIdx;
+      }
+    }
+
+    const blockStarts = [...leaders].sort((x, y) => x - y);
+    const ipToBlock = new Map();
+    for (let b = 0; b < blockStarts.length; b++) ipToBlock.set(blockStarts[b], b);
+    const straightLine = blockStarts.length === 1 && zeroIp === 0 && !hasBackEdge && handlers.length === 0;
+
+    // Track used local registers dynamically during code emission so none can ever be missed
+    const regRead = (idx) => {
+      if (idx >= 0) { usedRegs.add(idx); return `r${idx}`; }
+      if (idx === cloIdx) return "_clo";
+      if (idx === ctxIdx) return "_ctx";
+      if (idx <= firstParam) {
+        const p = firstParam - idx;
+        if (p === 0) return "this";
+        return usesArgs ? `_args[${p - 1}]` : `p${p - 1}`;
+      }
+      return null;
+    };
+    const regWrite = (idx, expr) => {
+      if (idx >= 0) { usedRegs.add(idx); return `r${idx}=${expr};`; }
+      if (idx === ctxIdx) return `_ctx=${expr};`;
+      if (idx <= firstParam) {
+        const p = firstParam - idx;
+        if (p === 0) return "";
+        return usesArgs ? `_args[${p - 1}]=${expr};` : `p${p - 1}=${expr};`;
+      }
+      return null;
+    };
+    const walkCtxExpr = (base, depth) => {
+      if (depth === 0) return base;
+      if (depth === 1) return `${base}.parent`;
+      if (depth === 2) return `${base}.parent.parent`;
+      if (depth === 3) return `${base}.parent.parent.parent`;
+      return `_wc(${base},${depth})`;
+    };
+
+    const extra = [];
+    const cpExpr = (idx) => cpCache[idx] !== NOT_CACHED
+      ? this._compileLitVal(cpCache[idx], extra)
+      : `_vm.materializeConst(_cp[${idx}])`;
+    const propExpr = (obj, cpIdx) => {
+      const cv = cpCache[cpIdx];
+      if (cv !== NOT_CACHED && typeof cv === "string") {
+        return (IDENT_RE.test(cv) && cv !== "__proto__") ? `${obj}.${cv}` : `${obj}[${JSON.stringify(cv)}]`;
+      }
+      return `${obj}[${cpExpr(cpIdx)}]`;
+    };
+    const globalGetExpr = (cpIdx) => {
+      const cv = cpCache[cpIdx];
+      if (cv !== NOT_CACHED && typeof cv === "string") {
+        if (_hasOwn.call(this.globals, cv)) {
+          return (IDENT_RE.test(cv) && cv !== "__proto__") ? `_g.${cv}` : `_g[${JSON.stringify(cv)}]`;
+        }
+        if (SAFE_BUILTINS.has(cv)) return cv;
+        return `_vm.getGlobal(${JSON.stringify(cv)})`;
+      }
+      return `_vm.getGlobal(${cpExpr(cpIdx)})`;
+    };
+    const smiLit = (n) => (n < 0 ? `(${n})` : String(n));
+    const emitBackCheck = (cost, off) =>
+      `if((_sb-=${cost})<=0){const _r=_vm._checkLoop(_mod,_fn,_ts,_cs,${off},_ls,a);_ts=_r[0];_ls=_r[1];_sb=_r[2];}`;
+
+    const body = [];
+    if (!straightLine) {
+      body.push("for(;;){");
+      if (handlers.length > 0) body.push("try{");
+      body.push("_sw:switch(_pc){");
+    }
+
+    for (let b = 0; b < blockStarts.length; b++) {
+      const bStart = blockStarts[b];
+      const bEnd = b + 1 < blockStarts.length ? blockStarts[b + 1] : insList.length;
+      if (!straightLine) body.push(`case ${b}:`);
+      let curHi = -2;
+      for (let i = bStart; i < bEnd; i++) {
+        if (handlerAt !== null) {
+          const hi = handlerAt[i];
+          if (hi !== curHi) { body.push(`_hi=${hi};`); curHi = hi; }
+        }
+        const ins = insList[i];
+        const op = ins._op;
+        const a = ins.a;
+        const blockCost = Math.max(1, i - bStart + 1);
+        switch (op) {
+          case "LdaZero": body.push("a=0;"); break;
+          case "LdaSmi": body.push(`a=${smiLit(a[0][1])};`); break;
+          case "LdaUndefined": body.push("a=undefined;"); break;
+          case "LdaNull": body.push("a=null;"); break;
+          case "LdaTrue": body.push("a=true;"); break;
+          case "LdaFalse": body.push("a=false;"); break;
+          case "LdaTheHole": body.push("a=_H;"); break;
+          case "LdaConstant": body.push(`a=${cpExpr(a[0][1])};`); break;
+          case "Ldar": { const rr = regRead(a[0][1]); if (!rr) return bail(); body.push(`a=${rr};`); break; }
+          case "Star": { const rw = regWrite(a[0][1], "a"); if (rw === null) return bail(); if (rw) body.push(rw); break; }
+          case "Star0": case "Star1": case "Star2": case "Star3":
+          case "Star4": case "Star5": case "Star6": case "Star7":
+          case "Star8": case "Star9": case "Star10": case "Star11":
+          case "Star12": case "Star13": case "Star14": case "Star15": {
+            const ri = Number(op.slice(4));
+            usedRegs.add(ri);
+            body.push(`r${ri}=a;`);
+            break;
+          }
+          case "Mov": {
+            const sr = regRead(a[0][1]); if (!sr) return bail();
+            const dw = regWrite(a[1][1], sr); if (dw === null) return bail();
+            if (dw && a[0][1] !== a[1][1]) body.push(dw);
+            break;
+          }
+          case "LdaGlobal":
+          case "LdaGlobalInsideTypeof": body.push(`a=${globalGetExpr(a[0][1])};`); break;
+          case "StaGlobal": body.push(`_vm.setGlobal(${cpExpr(a[0][1])},a);`); break;
+          case "PushContext": {
+            const dw = regWrite(a[0][1], "_ctx"); if (dw === null) return bail();
+            if (dw) body.push(dw);
+            body.push("_ctx=a;");
+            break;
+          }
+          case "PopContext": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`_ctx=${sr};`); break; }
+          case "CreateFunctionContext":
+            body.push(`a={parent:_ctx,slots:new Array(${a[1][1] + 8}).fill(_H),mod:_ctx?_ctx.mod:_mod};`);
+            break;
+          case "CreateBlockContext":
+            body.push("a={parent:_ctx,slots:new Array(128).fill(_H),mod:_ctx?_ctx.mod:_mod};");
+            break;
+          case "CreateCatchContext": {
+            const sr = regRead(a[0][1]); if (!sr) return bail();
+            body.push(`{const _sl=new Array(8).fill(_H);_sl[2]=${sr};a={parent:_ctx,slots:_sl,mod:_ctx?_ctx.mod:_mod};}`);
+            break;
+          }
+          case "LdaCurrentContextSlot":
+          case "LdaImmutableCurrentContextSlot": body.push(`a=_ctx.slots[${a[0][1]}];`); break;
+          case "StaCurrentContextSlot": body.push(`_ctx.slots[${a[0][1]}]=a;`); break;
+          case "LdaContextSlot":
+          case "LdaImmutableContextSlot": {
+            const sr = regRead(a[0][1]); if (!sr) return bail();
+            body.push(`a=${walkCtxExpr(sr, a[2][1])}.slots[${a[1][1]}];`);
+            break;
+          }
+          case "StaContextSlot": {
+            const sr = regRead(a[0][1]); if (!sr) return bail();
+            body.push(`${walkCtxExpr(sr, a[2][1])}.slots[${a[1][1]}]=a;`);
+            break;
+          }
+          case "LdaModuleVariable": {
+            const nm = cellMap.get(a[0][1]);
+            body.push(nm ? `a=${nm}.v;` : `a=_vm._ldMod(_mod,${a[0][1]});`);
+            break;
+          }
+          case "StaModuleVariable": {
+            const nm = cellMap.get(a[0][1]);
+            body.push(nm ? `${nm}.v=a;` : `_vm._stMod(_mod,${a[0][1]},a);`);
+            break;
+          }
+          case "GetNamedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${propExpr(sr, a[1][1])};`); break; }
+          case "GetKeyedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}[a];`); break; }
+          case "SetNamedProperty":
+          case "DefineNamedOwnProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`${propExpr(sr, a[1][1])}=a;`); break; }
+          case "SetKeyedProperty":
+          case "DefineKeyedOwnProperty":
+          case "DefineKeyedOwnPropertyInLiteral":
+          case "StaInArrayLiteral": {
+            const s0 = regRead(a[0][1]), s1 = regRead(a[1][1]);
+            if (!s0 || !s1) return bail();
+            body.push(`${s0}[${s1}]=a;`);
+            break;
+          }
+          case "DeletePropertyStrict": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=delete ${sr}[a];`); break; }
+          case "CreateEmptyObjectLiteral": body.push("a={};"); break;
+          case "CreateEmptyArrayLiteral": body.push("a=[];"); break;
+          case "CreateObjectLiteral": {
+            const bpExpr = this._compileBpNode(cp[a[0][1]], "obj_bp", extra);
+            body.push(bpExpr !== null ? `a=${bpExpr};` : `a=_vm.materializeObjBp(_cp[${a[0][1]}]);`);
+            break;
+          }
+          case "CreateArrayLiteral": {
+            const bpExpr = this._compileBpNode(cp[a[0][1]], "arr_bp", extra);
+            body.push(bpExpr !== null ? `a=${bpExpr};` : `a=_vm.materializeArrBp(_cp[${a[0][1]}]);`);
+            break;
+          }
+          case "CreateRegExpLiteral":
+            body.push(`a=new RegExp(${cpExpr(a[0][1])},${JSON.stringify(_regexFlags(a[2][1]))});`);
+            break;
+          case "CreateClosure": {
+            const sfi = cp[a[0][1]];
+            if (!sfi || sfi.id === undefined) return bail();
+            body.push(`a=_vm.createClosure(_mod,${sfi.id},_ctx);`);
+            break;
+          }
+          case "CloneObject": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}==null?{}:Object.assign({},${sr});`); break; }
+          case "CreateArrayFromIterable": body.push("a=Array.from(a);"); break;
+          case "CreateRestParameter": body.push(`a=_args.slice(${arity});`); break;
+          case "CreateUnmappedArguments": body.push("a=Array.from(_args);"); break;
+          case "CallProperty0": {
+            const f = regRead(a[0][1]), rv = regRead(a[1][1]);
+            if (!f || !rv) return bail();
+            body.push(`a=${f}.call(${rv});`);
+            break;
+          }
+          case "CallProperty1": {
+            const f = regRead(a[0][1]), rv = regRead(a[1][1]), x0 = regRead(a[2][1]);
+            if (!f || !rv || !x0) return bail();
+            body.push(`a=${f}.call(${rv},${x0});`);
+            break;
+          }
+          case "CallProperty2": {
+            const f = regRead(a[0][1]), rv = regRead(a[1][1]), x0 = regRead(a[2][1]), x1 = regRead(a[3][1]);
+            if (!f || !rv || !x0 || !x1) return bail();
+            body.push(`a=${f}.call(${rv},${x0},${x1});`);
+            break;
+          }
+          case "CallProperty":
+          case "CallAnyReceiver": {
+            const f = regRead(a[0][1]); if (!f) return bail();
+            const first = a[1][1], count = a[1][2];
+            const rv = count > 0 ? regRead(first) : "undefined";
+            if (!rv) return bail();
+            const cargs = [rv];
+            for (let k = 1; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); cargs.push(x); }
+            body.push(`a=${f}.call(${cargs.join(",")});`);
+            break;
+          }
+          case "CallUndefinedReceiver0": { const f = regRead(a[0][1]); if (!f) return bail(); body.push(`a=${f}.call(undefined);`); break; }
+          case "CallUndefinedReceiver1": {
+            const f = regRead(a[0][1]), x0 = regRead(a[1][1]);
+            if (!f || !x0) return bail();
+            body.push(`a=${f}.call(undefined,${x0});`);
+            break;
+          }
+          case "CallUndefinedReceiver2": {
+            const f = regRead(a[0][1]), x0 = regRead(a[1][1]), x1 = regRead(a[2][1]);
+            if (!f || !x0 || !x1) return bail();
+            body.push(`a=${f}.call(undefined,${x0},${x1});`);
+            break;
+          }
+          case "CallUndefinedReceiver": {
+            const f = regRead(a[0][1]); if (!f) return bail();
+            const first = a[1][1], count = a[1][2];
+            const cargs = ["undefined"];
+            for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); cargs.push(x); }
+            body.push(`a=${f}.call(${cargs.join(",")});`);
+            break;
+          }
+          case "CallWithSpread": {
+            const f = regRead(a[0][1]); if (!f) return bail();
+            const first = a[1][1], count = a[1][2];
+            if (count < 2) return bail();
+            const rv = regRead(first); if (!rv) return bail();
+            const mid = [];
+            for (let k = 1; k < count - 1; k++) { const x = regRead(first + k); if (!x) return bail(); mid.push(x); }
+            const sp = regRead(first + count - 1); if (!sp) return bail();
+            body.push(`a=_vm._callSpread(${f},${rv},[${mid.join(",")}],${sp});`);
+            break;
+          }
+          case "Construct": {
+            const ct = regRead(a[0][1]); if (!ct) return bail();
+            const first = a[1][1], count = a[1][2];
+            const cargs = [];
+            for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); cargs.push(x); }
+            body.push(`a=Reflect.construct(${ct},[${cargs.join(",")}],typeof a==="function"?a:${ct});`);
+            break;
+          }
+          case "ConstructForwardAllArgs": {
+            const ct = regRead(a[0][1]); if (!ct) return bail();
+            body.push(`a=Reflect.construct(${ct},_args,typeof a==="function"?a:${ct});`);
+            break;
+          }
+          case "FindNonDefaultConstructorOrConstruct": {
+            const tf = regRead(a[0][1]), nt = regRead(a[1][1]);
+            if (!tf || !nt) return bail();
+            const w0 = regWrite(a[2][1], "true"), w1 = regWrite(a[2][1] + 1, "_in");
+            if (w0 === null || w1 === null) return bail();
+            body.push(`{const _in=Reflect.construct(Object.getPrototypeOf(${tf}),_args,${nt}||${tf});${w0}${w1}}`);
+            break;
+          }
+          case "ThrowIfNotSuperConstructor": {
+            const sr = regRead(a[0][1]); if (!sr) return bail();
+            body.push(`if(typeof ${sr}!=="function")throw new TypeError("Super constructor is not a constructor");`);
+            break;
+          }
+          case "Add": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}+a;`); break; }
+          case "Sub": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}-a;`); break; }
+          case "Mul": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}*a;`); break; }
+          case "Div": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}/a;`); break; }
+          case "Mod": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}%a;`); break; }
+          case "AddSmi": body.push(`a=a+${smiLit(a[0][1])};`); break;
+          case "SubSmi": body.push(`a=a-${smiLit(a[0][1])};`); break;
+          case "MulSmi": body.push(`a=a*${smiLit(a[0][1])};`); break;
+          case "DivSmi": body.push(`a=a/${smiLit(a[0][1])};`); break;
+          case "ModSmi": body.push(`a=a%${smiLit(a[0][1])};`); break;
+          case "Inc": body.push('a=typeof a==="bigint"?a+1n:Number(a)+1;'); break;
+          case "Dec": body.push("a=a-1;"); break;
+          case "Negate": body.push("a=-a;"); break;
+          case "BitwiseAnd": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}&a;`); break; }
+          case "BitwiseOr": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}|a;`); break; }
+          case "BitwiseXor": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}^a;`); break; }
+          case "ShiftLeft": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}<<a;`); break; }
+          case "BitwiseAndSmi": body.push(`a=a&${smiLit(a[0][1])};`); break;
+          case "BitwiseOrSmi": body.push(`a=a|${smiLit(a[0][1])};`); break;
+          case "ShiftLeftSmi": body.push(`a=a<<${smiLit(a[0][1])};`); break;
+          case "ShiftRightLogicalSmi": body.push(`a=a>>>${smiLit(a[0][1])};`); break;
+          case "ToBoolean": body.push("a=Boolean(a);"); break;
+          case "ToBooleanLogicalNot":
+          case "LogicalNot": body.push("a=!a;"); break;
+          case "ToNumber":
+          case "ToNumeric": body.push("a=Number(a);"); break;
+          case "ToString": body.push("a=String(a);"); break;
+          case "ToName": body.push('a=typeof a==="symbol"?a:String(a);'); break;
+          case "ToObject": {
+            const dw = regWrite(a[0][1], "Object(a)"); if (dw === null) return bail();
+            body.push(`if(a==null)throw new TypeError("Cannot convert undefined or null to object");${dw}`);
+            break;
+          }
+          case "TypeOf": body.push("a=typeof a;"); break;
+          case "TestTypeOf": { const k = TYPEOF_KINDS[a[0][1]]; body.push(k ? `a=typeof a===${JSON.stringify(k)};` : "a=false;"); break; }
+          case "TestEqual": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}==a;`); break; }
+          case "TestEqualStrict":
+          case "TestReferenceEqual": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}===a;`); break; }
+          case "TestLessThan": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}<a;`); break; }
+          case "TestGreaterThan": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}>a;`); break; }
+          case "TestLessThanOrEqual": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}<=a;`); break; }
+          case "TestGreaterThanOrEqual": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}>=a;`); break; }
+          case "TestUndetectable": body.push("a=a===null||a===undefined;"); break;
+          case "TestUndefined": body.push("a=a===undefined;"); break;
+          case "TestNull": body.push("a=a===null;"); break;
+          case "TestIn": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr} in a;`); break; }
+          case "TestInstanceOf": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr} instanceof a;`); break; }
+          case "Jump":
+          case "JumpLoop":
+          case "JumpConstant": {
+            const t = ins._jIdx;
+            body.push(`${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;`);
+            break;
+          }
+          case "JumpIfTrue":
+          case "JumpIfTrueConstant": {
+            const t = ins._jIdx;
+            body.push(`if(a===true){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfFalse":
+          case "JumpIfFalseConstant": {
+            const t = ins._jIdx;
+            body.push(`if(a===false){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfToBooleanTrue":
+          case "JumpIfToBooleanTrueConstant": {
+            const t = ins._jIdx;
+            body.push(`if(a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfToBooleanFalse":
+          case "JumpIfToBooleanFalseConstant": {
+            const t = ins._jIdx;
+            body.push(`if(!a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfUndefined":
+          case "JumpIfUndefinedConstant": {
+            const t = ins._jIdx;
+            body.push(`if(a===undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfNotUndefined": {
+            const t = ins._jIdx;
+            body.push(`if(a!==undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfNull": {
+            const t = ins._jIdx;
+            body.push(`if(a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfNotNull": {
+            const t = ins._jIdx;
+            body.push(`if(a!==null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfUndefinedOrNull":
+          case "JumpIfUndefinedOrNullConstant": {
+            const t = ins._jIdx;
+            body.push(`if(a===undefined||a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "JumpIfJSReceiver": {
+            const t = ins._jIdx;
+            body.push(`if(a!==null&&(typeof a==="object"||typeof a==="function")){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            break;
+          }
+          case "SwitchOnSmiNoFeedback": {
+            if (ins.sw && ins.sw.length > 0) {
+              const seen = new Set();
+              const cases = [];
+              for (let k = 0; k < ins.sw.length; k++) {
+                const sv = ins.sw[k][0];
+                if (seen.has(sv)) continue;
+                seen.add(sv);
+                const t = ins._swMap.get(sv);
+                cases.push(`case ${sv}:${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;`);
+              }
+              body.push(`if(typeof a==="number")switch(a){${cases.join("")}}`);
+            }
+            break;
+          }
+          case "GetIterator": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}[Symbol.iterator]();`); break; }
+          case "ForInEnumerate": {
+            const sr = regRead(a[0][1]); if (!sr) return bail();
+            body.push(`{const _o=${sr},_ks=[];if(_o!=null)for(const _fk in _o)_ks.push(_fk);a=_ks;}`);
+            break;
+          }
+          case "ForInPrepare": {
+            const dst = a[0][1];
+            const w0 = regWrite(dst, "_ks"), w1 = regWrite(dst + 1, "_ks"), w2 = regWrite(dst + 2, "_ks.length");
+            if (w0 === null || w1 === null || w2 === null) return bail();
+            body.push(`{const _ks=Array.isArray(a)?a:[];${w0}${w1}${w2}}`);
+            break;
+          }
+          case "ForInContinue": {
+            const s0 = regRead(a[0][1]), s1 = regRead(a[1][1]);
+            if (!s0 || !s1) return bail();
+            body.push(`a=${s0}<${s1};`);
+            break;
+          }
+          case "ForInNext": {
+            const s0 = regRead(a[0][1]), s1 = regRead(a[1][1]), s2 = regRead(a[2][1]);
+            if (!s0 || !s1 || !s2) return bail();
+            body.push(`{const _fo=${s0},_fk=${s2}[${s1}];a=(_fo!=null&&_fk!==undefined&&((typeof _fo==="object"||typeof _fo==="function")?(_fk in _fo):(_fk in Object(_fo))))?_fk:undefined;}`);
+            break;
+          }
+          case "ForInStep": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}+1;`); break; }
+          case "Throw":
+          case "ReThrow": body.push("throw a;"); break;
+          case "ThrowReferenceErrorIfHole": body.push(`if(a===_H)throw new ReferenceError(${cpExpr(a[0][1])}+" is not defined / TDZ");`); break;
+          case "SetPendingMessage": body.push("{const _t=_pm;_pm=a;a=_t;}"); break;
+          case "CallRuntime": {
+            const rtName = a[0][2], first = a[1][1], count = a[1][2], rargs = [];
+            for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); rargs.push(x); }
+            body.push(`a=_vm._callRuntime(_mod,_cp,${JSON.stringify(rtName)},[${rargs.join(",")}]);`);
+            break;
+          }
+          case "CallJSRuntime": {
+            const jsRtIdx = a[0][1], first = a[1][1], count = a[1][2], jargs = [];
+            for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); jargs.push(x); }
+            body.push(`a=_vm._callJSRuntime(${jsRtIdx},[${jargs.join(",")}]);`);
+            break;
+          }
+          case "InvokeIntrinsic": {
+            const intr = ins._intr, first = a[1][1], count = a[1][2], iargs = [];
+            for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); iargs.push(x); }
+            body.push(intr === "CopyDataProperties"
+              ? `a=_vm._copyData(${iargs[0] || "undefined"},${iargs[1] || "undefined"});`
+              : `a=_vm._copyDataExcl(${iargs[0] || "undefined"},[${iargs.slice(1).join(",")}]);`);
+            break;
+          }
+          case "Return": body.push("return a;"); break;
+          default: return bail();
+        }
+      }
+    }
+
+    if (straightLine) {
+      body.push("return a;");
+    } else {
+      body.push("default:return a;}");
+      if (handlers.length > 0) {
+        body.push("}catch(_e){if(_hi<0)throw _e;a=_e;switch(_hi){");
+        for (let h = 0; h < handlers.length; h++) {
+          const hd = handlers[h], hb = ipToBlock.get(hd._handlerIp), d = hd.data;
+          const restore = (d >= 0 && d < regLimit)
+            ? `if(r${d}&&typeof r${d}==="object"&&"slots" in r${d})_ctx=r${d};`
+            : "";
+          body.push(`case ${h}:${restore}_pc=${hb};break;`);
+        }
+        body.push("default:throw _e;}}");
+      }
+      body.push("}");
+    }
+
+    const head = ['"use strict";', "const _g=_vm.globals;"];
+    if (cellArr.length > 0) {
+      const decls = [];
+      for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
+      head.push(`const ${decls.join(",")};`);
+    }
+    const sigParams = ["_ctx", "_clo"];
+    if (usesArgs) sigParams.push("_args");
+    else for (let p = 0; p < arity; p++) sigParams.push(`p${p}`);
+    head.push(`return function(${sigParams.join(",")}){`);
+    const locals = ["a"];
+    if (usedRegs.size > 0) {
+      for (const rIdx of [...usedRegs].sort((x, y) => x - y)) locals.push(`r${rIdx}`);
+    }
+    if (usesPendingMsg) locals.push("_pm=_H");
+    if (hasBackEdge) locals.push("_cs=_vm.onLoopBudget?100000:500000", "_sb=_cs", "_ts=0", "_ls=null");
+    if (handlers.length > 0) locals.push("_hi=-1");
+    if (!straightLine) locals.push(`_pc=${ipToBlock.get(zeroIp)}`);
+    head.push(`let ${locals.join(",")};`);
+
+    try {
+      const bodyStr = body.join("\n");
+      const isAnonDirect = !fn.name && !usesArgs && fn._allocs >= 3;
+      let compiled;
+      if (isAnonDirect) {
+        const directParams = [];
+        for (let p = 0; p < arity; p++) directParams.push(`p${p}`);
+        const pStr = directParams.join(",");
+        const fHead = ['"use strict";', "const _g=_vm.globals;"];
+        if (cellArr.length > 0) {
+          const decls = [];
+          for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
+          fHead.push(`const ${decls.join(",")};`);
+        }
+        fHead.push("return function(_octx){");
+        fHead.push(`return function _clo(${pStr}){`);
+        fHead.push("if(new.target)return _vm._runCtor(_mod,_fn,this,arguments,_octx,_clo,new.target);");
+        fHead.push(`let _ctx=_octx,${locals.join(",")};`);
+        const fCode = fHead.join("\n") + "\n" + bodyStr + "\n};\n};";
+        const outerFactory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", fCode);
+        const boundFactory = outerFactory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx);
+        fn._jitFactory = boundFactory;
+        // Adapter for any wrapper closures created before this function reached JIT_THRESHOLD
+        compiled = function (_ctx, _clo, ...rest) {
+          return boundFactory(_ctx).apply(this, rest);
+        };
+      } else {
+        const code = head.join("\n") + "\n" + bodyStr + "\n};";
+        const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", code);
+        compiled = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx);
+      }
+      fn._jit = compiled;
+      return compiled;
+    } catch (e) {
+      if (e && (e.name === "EvalError" || /unsafe-eval|Content Security Policy/i.test(String(e.message)))) {
+        this._jitDisabled = true;
+      }
+      fn._noJit = true;
+      return null;
     }
   }
 }

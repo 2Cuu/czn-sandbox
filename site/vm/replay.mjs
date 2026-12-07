@@ -7,6 +7,7 @@
  */
 
 import { round2, round4 } from "./catalog.mjs?v=0.1.0";
+import { fastClone } from "./vm.mjs?v=0.1.0";
 
 export async function runReplaySummary(spec, actions, opts = {}) {
     const critMode = String(opts.crit_mode || "expected").toLowerCase();
@@ -24,7 +25,8 @@ export async function runReplaySummary(spec, actions, opts = {}) {
     };
     const collectHints = Boolean(opts.collectHints);
 
-    const runSingle = async (mode, recordProbs = false) => {
+    const RETRY_WITH_SNAP = Symbol("RETRY_WITH_SNAP");
+    const runSingle = async (mode, recordProbs = false, useStepSnap = false) => {
       const baselineHints = hintsForMode(mode);
       const specCopy = { ...spec, crit_mode: mode };
       const snap = this._snapshotBridgeFields();
@@ -62,11 +64,11 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             if (monMetaCache.has(idStr)) continue;
             const cards = [];
             for (const [k, v] of Object.entries(b.monsterCards || {})) {
-              if (k.startsWith(idStr)) cards.push([k, v, b.cardMap?.[v] ? structuredClone(b.cardMap[v]) : null]);
+              if (k.startsWith(idStr)) cards.push([k, v, b.cardMap?.[v] ? fastClone(b.cardMap[v]) : null]);
             }
             monMetaCache.set(idStr, {
-              phase: b.monsterPhase?.[idStr] !== undefined ? structuredClone(b.monsterPhase[idStr]) : undefined,
-              pattern: b.monsterPattern?.[idStr] !== undefined ? structuredClone(b.monsterPattern[idStr]) : undefined,
+              phase: b.monsterPhase?.[idStr] !== undefined ? fastClone(b.monsterPhase[idStr]) : undefined,
+              pattern: b.monsterPattern?.[idStr] !== undefined ? fastClone(b.monsterPattern[idStr]) : undefined,
               cards,
             });
           }
@@ -97,12 +99,12 @@ export async function runReplaySummary(spec, actions, opts = {}) {
               const idStr = String(mon.id);
               const cached = monMetaCache.get(idStr);
               if (cached) {
-                if (cached.phase !== undefined && b0.monsterPhase && !(idStr in b0.monsterPhase)) b0.monsterPhase[idStr] = structuredClone(cached.phase);
-                if (cached.pattern !== undefined && b0.monsterPattern && !(idStr in b0.monsterPattern)) b0.monsterPattern[idStr] = structuredClone(cached.pattern);
+                if (cached.phase !== undefined && b0.monsterPhase && !(idStr in b0.monsterPhase)) b0.monsterPhase[idStr] = fastClone(cached.phase);
+                if (cached.pattern !== undefined && b0.monsterPattern && !(idStr in b0.monsterPattern)) b0.monsterPattern[idStr] = fastClone(cached.pattern);
                 if (b0.monsterCards) {
                   for (const [ck, cv, co] of cached.cards) {
                     if (!(ck in b0.monsterCards)) b0.monsterCards[ck] = cv;
-                    if (co && b0.cardMap && !(cv in b0.cardMap)) b0.cardMap[cv] = structuredClone(co);
+                    if (co && b0.cardMap && !(cv in b0.cardMap)) b0.cardMap[cv] = fastClone(co);
                   }
                 }
               }
@@ -149,7 +151,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           const autoPick = defaultAutoPick(this._extractPending());
           const nextPicks = [...(this.pendingAction?.picks || []), autoPick];
           try {
-            await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true });
+            await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true, _skipState: true });
           } catch (_) {
             this.pendingAction = null;
             break;
@@ -399,14 +401,17 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           const origPicks = Array.isArray(actCopy.picks) ? actCopy.picks : null;
           const logStart = (this.log || []).length;
           let preStepSnap = null;
-          if (actCopy.type === "play" || actCopy.type === "ego" || actCopy.type === "end") {
+          const needRollback = actCopy.type === "play" || actCopy.type === "ego" || actCopy.type === "end";
+          if (useStepSnap && needRollback) {
             try { preStepSnap = this._capturePreviewSnap(); } catch (_) { preStepSnap = null; }
           }
+          let stepMutated = false;
           try {
             if (collectHints && origPicks && origPicks.length) {
               // Step through picks one by one so baselineHints captures the semantic card identities
               const { picks: _omit, ...firstAct } = actCopy;
-              await this.performAction(firstAct, { _replaying: true });
+              await this.performAction(firstAct, { _replaying: true, _skipState: true });
+              stepMutated = true;
               const pickHints = [];
               let pCursor = 0;
               while (this._hasPendingInterrupt() && pCursor < origPicks.length) {
@@ -422,29 +427,31 @@ export async function runReplaySummary(spec, actions, opts = {}) {
                   pickHints.push(null);
                 }
                 const nextPicks = [...(this.pendingAction?.picks || []), rawP];
-                await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true });
+                await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true, _skipState: true });
               }
               if (stepHint) stepHint.picks = pickHints;
             } else if (baselineHints && bHint?.picks?.length && origPicks?.length) {
               const { picks: _omit, ...firstAct } = actCopy;
-              await this.performAction(firstAct, { _replaying: true });
+              await this.performAction(firstAct, { _replaying: true, _skipState: true });
+              stepMutated = true;
               let pCursor = 0;
               while (this._hasPendingInterrupt() && pCursor < origPicks.length) {
                 const pend = this._extractPending();
                 const remapped = remapOnePick(pend, origPicks[pCursor], bHint.picks[pCursor]);
                 pCursor++;
                 const nextPicks = [...(this.pendingAction?.picks || []), remapped];
-                await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true });
+                await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true, _skipState: true });
               }
             } else {
-              await this.performAction(actCopy, { _replaying: true });
+              await this.performAction(actCopy, { _replaying: true, _skipState: true });
+              stepMutated = true;
             }
             // If an unexpected/extra interrupt remains open (e.g. variant spawned a new selection), resolve cleanly with min choices so later actions don't cascade-fail
             let extraGuard = 0;
             while (this._hasPendingInterrupt() && extraGuard++ < 4) {
               const autoPick = defaultAutoPick(this._extractPending());
               const nextPicks = [...(this.pendingAction?.picks || []), autoPick];
-              await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true });
+              await this.performAction({ ...this.pendingAction, picks: nextPicks }, { _replaying: true, _skipState: true });
               divergences.push({
                 index: i,
                 step: i + 1,
@@ -462,6 +469,10 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             }
             healUnits();
           } catch (err) {
+            // If an error occurred mid-VM without a per-step snapshot, retry this run with full per-step snapshot rollback.
+            if (!useStepSnap && needRollback && (stepMutated || !err?._vmUntouched)) {
+              throw RETRY_WITH_SNAP;
+            }
             // Roll back partial VM mutation (e.g. stuck TIMING_USE_CARD_BEFORE state=10) so later steps still execute cleanly.
             if (preStepSnap) {
               try { this._restorePreviewSnap(preStepSnap, false); } catch (_) {}
@@ -470,7 +481,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
               if (this._hasPendingInterrupt()) {
                 try {
                   const autoPick = defaultAutoPick(this._extractPending());
-                  await this.performAction({ ...this.pendingAction, picks: [...(this.pendingAction?.picks || []), autoPick] }, { _replaying: true });
+                  await this.performAction({ ...this.pendingAction, picks: [...(this.pendingAction?.picks || []), autoPick] }, { _replaying: true, _skipState: true });
                 } catch (_) {
                   this.pendingAction = null;
                 }
@@ -517,6 +528,12 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           cardLiveProbAcc,
           hints,
         };
+      } catch (outerErr) {
+        if (outerErr === RETRY_WITH_SNAP) {
+          this._restoreBridgeFields(snap);
+          return runSingle(mode, recordProbs, true);
+        }
+        throw outerErr;
       } finally {
         this._restoreBridgeFields(snap);
       }

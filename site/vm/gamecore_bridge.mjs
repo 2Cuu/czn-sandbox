@@ -15,7 +15,7 @@
 
 import { SSRAArchive } from "./ssra.mjs?v=0.1.0";
 import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.0";
-import { GamecoreVM } from "./vm.mjs?v=0.1.0";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.0";
 import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.0";
 import { consumeActionBlocks } from "./action_types.mjs?v=0.1.0";
 
@@ -252,7 +252,7 @@ export class GamecoreBridge {
       loadIR,
       roTable,
       roOffset: jbinArch === "arm64" ? 8 : 0,
-      globals: { ContentError, ResourceError, GameResDB: gameResDB, GameConstants: null, logger, console: vmConsole },
+      globals: { ContentError, ResourceError, GameResDB: gameResDB, GameConstants: null, logger, console: vmConsole, structuredClone: fastClone },
       virtualModules: {
         "data/resdb.js": { GameResDB: gameResDB, default: gameResDB },
       },
@@ -286,6 +286,29 @@ export class GamecoreBridge {
       CardProc.deferPreview = () => true;
     }
     this._CardProc = CardProc || null;
+    this._skipCardDisplay = false;
+    this._leanClientData = false;
+    if (typeof CardProc?.getCreatedCardDisplay === "function") {
+      const origGetCreatedCardDisplay = CardProc.getCreatedCardDisplay;
+      CardProc.getCreatedCardDisplay = (...args) => {
+        if (this._skipCardDisplay) return undefined;
+        return origGetCreatedCardDisplay.apply(CardProc, args);
+      };
+    }
+    const bwtMod = vm.importModule("gamecore/contents/battle_worktable.js");
+    const BattleInfoDataHelper = bwtMod?.BattleInfoDataHelper;
+    if (typeof BattleInfoDataHelper?.createClientData === "function") {
+      const origCreateClientData = BattleInfoDataHelper.createClientData;
+      BattleInfoDataHelper.createClientData = (...args) => {
+        if (this._leanClientData) {
+          const b = args[1];
+          return Promise.resolve({
+            action_blocks: Array.isArray(b?.action_blocks) ? fastClone(b.action_blocks) : [],
+          });
+        }
+        return origCreateClientData.apply(BattleInfoDataHelper, args);
+      };
+    }
     const { RandomProvider } = vm.importModule("gamecore/foundation/random_provider.js");
     const { SkillEffectProc } = vm.importModule("gamecore/contents/skill_effect_proc.js");
     const stressMod = vm.importModule("gamecore/contents/stress_proc.js") || {};
@@ -1412,8 +1435,8 @@ export class GamecoreBridge {
       },
       cs: {},
     };
-    wt.battle_stage_worktable.battle_stage.monsterStat = structuredClone(baseMonStat);
-    wt.battleInitWorktable.battle_init.monsterStat = structuredClone(baseMonStat);
+    wt.battle_stage_worktable.battle_stage.monsterStat = fastClone(baseMonStat);
+    wt.battleInitWorktable.battle_init.monsterStat = fastClone(baseMonStat);
 
     const isV2 = Number(spec.spec_version || 0) >= 2;
     const partyMaxHp = Math.max(1, Number(spec.party?.max_hp || 1000));
@@ -1675,7 +1698,7 @@ export class GamecoreBridge {
           const card = bcp.createBattleCard(wt, cardInfo);
           if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
           else card.card_place = CARD_PLACE.CARD_PLACE_DECK;
-          if (Array.isArray(stageAll)) stageAll.push(structuredClone(cardInfo));
+          if (Array.isArray(stageAll)) stageAll.push(fastClone(cardInfo));
           wt.battle.deck_info.all.push(card.id);
           wt.battle.deck_info.deck.push(card.id);
         } catch (e) {
@@ -1693,7 +1716,7 @@ export class GamecoreBridge {
           const card = bcp.createBattleCard(wt, cardInfo);
           if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
           else card.card_place = CARD_PLACE.CARD_PLACE_DECK;
-          if (Array.isArray(stageAll)) stageAll.push(structuredClone(cardInfo));
+          if (Array.isArray(stageAll)) stageAll.push(fastClone(cardInfo));
           wt.battle.deck_info.all.push(card.id);
           wt.battle.deck_info.deck.push(card.id);
         }
@@ -2153,7 +2176,7 @@ export class GamecoreBridge {
     await this.startBattle(this.spec);
     this.redoStack = savedRedo;
     for (const a of actions) {
-      await this.performAction(a, { _replaying: true });
+      await this.performAction(a, { _replaying: true, _skipState: true });
     }
   }
 
@@ -2269,6 +2292,7 @@ export class GamecoreBridge {
   async performAction(action, opts = {}) {
     if (!this.wt) throw new Error("No active gamecore battle");
     const isReplaying = Boolean(opts._replaying || opts.replaying);
+    const skipState = Boolean(opts._skipState);
     const isNested = Boolean(opts._nested);
     const type = String(action?.type || "");
 
@@ -2287,11 +2311,15 @@ export class GamecoreBridge {
         const { BattleProc, LogicState } = mods;
         const bp = BattleProc.getInstance();
         const prevLoopGuard = this.vm.onLoopBudget || null;
+        const prevSkipDispB = this._skipCardDisplay;
+        const prevLeanB = this._leanClientData;
+        this._leanClientData = true;
+        if (isReplaying) this._skipCardDisplay = true;
         this.vm.onLoopBudget = this._makeLoopGuard(wt);
         const consumed = [...curPicks];
         const batchBlk = this.lastInterruptBlock;
         let batchPreSnap = null;
-        if (!wt.isPreview && !wt.turnEndHpPreviewing) {
+        if (!isReplaying && !wt.isPreview && !wt.turnEndHpPreviewing) {
           try { batchPreSnap = this._capturePreviewSnap(); } catch (_) { batchPreSnap = null; }
         }
         try {
@@ -2321,6 +2349,8 @@ export class GamecoreBridge {
           this.lastInterruptBlock = batchBlk;
           throw err;
         } finally {
+          this._leanClientData = prevLeanB;
+          this._skipCardDisplay = prevSkipDispB;
           this.vm.onLoopBudget = prevLoopGuard;
         }
         if (this._hasPendingInterrupt()) {
@@ -2338,7 +2368,7 @@ export class GamecoreBridge {
         }
         this._syncMonsterUids();
         this._checkResult();
-        return this.getState();
+        return skipState ? null : this.getState();
       }
       if (this.pendingAction?.type === "start_pick") {
         throw new Error("A start-of-battle choice must be completed before taking another action");
@@ -2407,6 +2437,10 @@ export class GamecoreBridge {
     };
 
     const prevLoopGuard = this.vm.onLoopBudget || null;
+    const prevSkipDisp = this._skipCardDisplay;
+    const prevLean = this._leanClientData;
+    this._leanClientData = true;
+    if (isReplaying) this._skipCardDisplay = true;
     this.vm.onLoopBudget = this._makeLoopGuard(wt);
     try {
       this.lastInterruptBlock = null;
@@ -2414,7 +2448,7 @@ export class GamecoreBridge {
       if (type === "play") {
         const cardId = Number(action.uid);
         const cardObj = wt.battle.cardMap[cardId];
-        if (!cardObj) throw new Error(`Card #${cardId} not found`);
+        if (!cardObj) throw Object.assign(new Error(`Card #${cardId} not found`), { _vmUntouched: true });
 
         let targetVmId = -1;
         if (action.target != null && action.target !== "") {
@@ -2432,7 +2466,7 @@ export class GamecoreBridge {
         const targetUi = this.monVmToUi.get(targetVmId) || this.charVmToUi.get(targetVmId) || null;
 
         if (typeof wt.isCardAvailable === "function" && !wt.isCardAvailable(cardId)) {
-          throw new Error(`Card ${this._cardDisplayName(cardObj)} (${cardObj.res_id}) is unplayable`);
+          throw Object.assign(new Error(`Card ${this._cardDisplayName(cardObj)} (${cardObj.res_id}) is unplayable`), { _vmUntouched: true });
         }
         const turnBefore = Number(wt.battle.turn || 1);
         const res = await bp.battleCardUse(wt, { source_id: cardId, target_id: targetVmId });
@@ -2499,12 +2533,12 @@ export class GamecoreBridge {
           }
         }
         const tempSlot = slot === 3;
-        if (!Number.isInteger(slot) || slot < 0 || slot > 3) throw new Error(`Invalid Ego slot: ${action.slot}`);
+        if (!Number.isInteger(slot) || slot < 0 || slot > 3) throw Object.assign(new Error(`Invalid Ego slot: ${action.slot}`), { _vmUntouched: true });
         const entry = tempSlot ? wt.battle.temp_ep_skill_slot : epDeck[slot];
-        if (!entry) throw new Error(`No Ego skill in slot ${slot}`);
+        if (!entry) throw Object.assign(new Error(`No Ego skill in slot ${slot}`), { _vmUntouched: true });
 
         const ownerVm = Number(entry.char_id);
-        if (!Number.isFinite(ownerVm)) throw new Error(`Ego slot ${slot} has no valid owner`);
+        if (!Number.isFinite(ownerVm)) throw Object.assign(new Error(`Ego slot ${slot} has no valid owner`), { _vmUntouched: true });
         let targetVmId = -1;
         if (action.target != null && action.target !== "") {
           targetVmId = this.monUiToVm.get(String(action.target))
@@ -2764,7 +2798,7 @@ export class GamecoreBridge {
 
       this._syncMonsterUids();
       this._checkResult();
-      return this.getState(null, null, isReplaying ? { skipLiveCards: true } : undefined);
+      return skipState ? null : this.getState(null, null, isReplaying ? { skipLiveCards: true } : undefined);
     } catch (err) {
       if (preUndoSnap && !wt.isPreview && !wt.turnEndHpPreviewing) {
         try {
@@ -2776,6 +2810,8 @@ export class GamecoreBridge {
       }
       throw err;
     } finally {
+      this._leanClientData = prevLean;
+      this._skipCardDisplay = prevSkipDisp;
       this.vm.onLoopBudget = prevLoopGuard;
       if (
         wt.battle
@@ -2859,7 +2895,7 @@ export class GamecoreBridge {
       this._previewCache.clear();
       return this.getState();
     }
-    await this.performAction(entry, { _replaying: true });
+    await this.performAction(entry, { _replaying: true, _skipState: true });
     this.redoStack = remainingRedo;
     return this.getState();
   }
@@ -2881,13 +2917,13 @@ export class GamecoreBridge {
     }
     let simInst = null;
     if (typeof this._CardProc?.captureSimInstanceState === "function") {
-      try { simInst = structuredClone(this._CardProc.captureSimInstanceState(wt)); }
+      try { simInst = fastClone(this._CardProc.captureSimInstanceState(wt)); }
       catch (err) { simInst = null; this._recordWarning("snap_capture", err?.message || err); }
     }
     return {
-      battle: structuredClone(wt.battle),
-      stage: bsw?.battle_stage ? structuredClone(bsw.battle_stage) : null,
-      init: biw?.battle_init ? structuredClone(biw.battle_init) : null,
+      battle: fastClone(wt.battle),
+      stage: bsw?.battle_stage ? fastClone(bsw.battle_stage) : null,
+      init: biw?.battle_init ? fastClone(biw.battle_init) : null,
       simInst,
       wtFlags: {
         isPreview: wt.isPreview,
@@ -2897,31 +2933,31 @@ export class GamecoreBridge {
         checking_light_dark: wt.checking_light_dark,
         immediatePassiveCSLogScopeDepth: wt.immediatePassiveCSLogScopeDepth,
         monsterHitBatchDepth: wt.monsterHitBatchDepth,
-        monsterHitBatchSlots: wt.monsterHitBatchSlots ? structuredClone(wt.monsterHitBatchSlots) : wt.monsterHitBatchSlots,
-        cardUseOccurContext: wt.cardUseOccurContext ? structuredClone(wt.cardUseOccurContext) : wt.cardUseOccurContext,
-        cardUseOccurTriggerCard: wt.cardUseOccurTriggerCard ? structuredClone(wt.cardUseOccurTriggerCard) : wt.cardUseOccurTriggerCard,
+        monsterHitBatchSlots: wt.monsterHitBatchSlots ? fastClone(wt.monsterHitBatchSlots) : wt.monsterHitBatchSlots,
+        cardUseOccurContext: wt.cardUseOccurContext ? fastClone(wt.cardUseOccurContext) : wt.cardUseOccurContext,
+        cardUseOccurTriggerCard: wt.cardUseOccurTriggerCard ? fastClone(wt.cardUseOccurTriggerCard) : wt.cardUseOccurTriggerCard,
         cardUseOccurFinishMove: wt.cardUseOccurFinishMove,
         waveBlocked: wt._waveTransitionBlockedSet ? [...wt._waveTransitionBlockedSet] : null,
         hasWaveBlocked: Object.prototype.hasOwnProperty.call(wt, "_waveTransitionBlockedSet") && wt._waveTransitionBlockedSet !== undefined,
-        deferredImmediatePassiveCSLogs: wt.deferredImmediatePassiveCSLogs ? structuredClone(wt.deferredImmediatePassiveCSLogs) : wt.deferredImmediatePassiveCSLogs,
+        deferredImmediatePassiveCSLogs: wt.deferredImmediatePassiveCSLogs ? fastClone(wt.deferredImmediatePassiveCSLogs) : wt.deferredImmediatePassiveCSLogs,
         pyeonrin_reaction_group_id: wt.pyeonrin_reaction_group_id,
-        perCastPyeonrinPending: wt.perCastPyeonrinPending ? structuredClone(wt.perCastPyeonrinPending) : wt.perCastPyeonrinPending,
+        perCastPyeonrinPending: wt.perCastPyeonrinPending ? fastClone(wt.perCastPyeonrinPending) : wt.perCastPyeonrinPending,
         multiplayShareBlocked: wt.multiplayShareBlocked,
-        multiplayLowestHpCompare: wt._multiplay_lowest_hp_compare ? structuredClone(wt._multiplay_lowest_hp_compare) : wt._multiplay_lowest_hp_compare,
-        deltaFields: wt.deltaFields ? structuredClone(wt.deltaFields) : wt.deltaFields,
+        multiplayLowestHpCompare: wt._multiplay_lowest_hp_compare ? fastClone(wt._multiplay_lowest_hp_compare) : wt._multiplay_lowest_hp_compare,
+        deltaFields: wt.deltaFields ? fastClone(wt.deltaFields) : wt.deltaFields,
       },
       uctx: {
         rngSeeds,
         stage_generate_id: uctx?.stage_generate_id,
-        vars: uctx?.vars ? structuredClone(uctx.vars) : uctx?.vars,
-        dirty: uctx?.dirty ? structuredClone(uctx.dirty) : {},
+        vars: uctx?.vars ? fastClone(uctx.vars) : uctx?.vars,
+        dirty: uctx?.dirty ? fastClone(uctx.dirty) : {},
       },
       bridge: {
         logLen: this.log.length,
         histLen: this.actionHistory.length,
         redoStack: includeRedo ? this.redoStack.slice() : null,
-        pendingAction: this.pendingAction ? structuredClone(this.pendingAction) : this.pendingAction,
-        lastInterruptBlock: this.lastInterruptBlock ? structuredClone(this.lastInterruptBlock) : this.lastInterruptBlock,
+        pendingAction: this.pendingAction ? fastClone(this.pendingAction) : this.pendingAction,
+        lastInterruptBlock: this.lastInterruptBlock ? fastClone(this.lastInterruptBlock) : this.lastInterruptBlock,
         critMode: this.critMode,
         immortal: this.immortal,
         critStateMode: this._critState.mode,
@@ -2936,7 +2972,7 @@ export class GamecoreBridge {
         trigTag: this._trigTag,
         trigTimingOnly: this._trigTimingOnly,
         trigCardName: this._trigCardName,
-        totals: structuredClone(this.totals),
+        totals: fastClone(this.totals),
         monVmToUi: new Map(this.monVmToUi),
         monUiToVm: new Map(this.monUiToVm),
         monSpecByVm: new Map(this.monSpecByVm),
@@ -2951,22 +2987,22 @@ export class GamecoreBridge {
     const uctx = this.uctx;
     const bsw = wt.battle_stage_worktable;
     const biw = wt.battleInitWorktable;
-    const battleObj = cloneForReuse ? structuredClone(snap.battle) : snap.battle;
+    const battleObj = cloneForReuse ? fastClone(snap.battle) : snap.battle;
     wt.battle = battleObj;
     if (uctx?.cache?.data?.battle) uctx.cache.data.battle.value = battleObj;
     if (bsw && snap.stage) {
-      const stageObj = cloneForReuse ? structuredClone(snap.stage) : snap.stage;
+      const stageObj = cloneForReuse ? fastClone(snap.stage) : snap.stage;
       bsw.battle_stage = stageObj;
       if (uctx?.cache?.data?.battle_stage) uctx.cache.data.battle_stage.value = stageObj;
     }
     if (biw && snap.init) {
-      const initObj = cloneForReuse ? structuredClone(snap.init) : snap.init;
+      const initObj = cloneForReuse ? fastClone(snap.init) : snap.init;
       biw.battle_init = initObj;
       if (uctx?.cache?.data?.battle_init_wt) uctx.cache.data.battle_init_wt.value = initObj;
     }
     if (snap.simInst && typeof this._CardProc?.restoreSimInstanceState === "function") {
       try {
-        this._CardProc.restoreSimInstanceState(wt, cloneForReuse ? structuredClone(snap.simInst) : snap.simInst);
+        this._CardProc.restoreSimInstanceState(wt, cloneForReuse ? fastClone(snap.simInst) : snap.simInst);
       } catch (err) { this._recordWarning("snap_restore", err?.message || err); }
     }
     const wf = snap.wtFlags;
@@ -2977,19 +3013,19 @@ export class GamecoreBridge {
     wt.checking_light_dark = wf.checking_light_dark;
     wt.immediatePassiveCSLogScopeDepth = wf.immediatePassiveCSLogScopeDepth;
     wt.monsterHitBatchDepth = wf.monsterHitBatchDepth;
-    wt.monsterHitBatchSlots = wf.monsterHitBatchSlots ? structuredClone(wf.monsterHitBatchSlots) : wf.monsterHitBatchSlots;
-    wt.cardUseOccurContext = wf.cardUseOccurContext ? structuredClone(wf.cardUseOccurContext) : wf.cardUseOccurContext;
-    wt.cardUseOccurTriggerCard = wf.cardUseOccurTriggerCard ? structuredClone(wf.cardUseOccurTriggerCard) : wf.cardUseOccurTriggerCard;
+    wt.monsterHitBatchSlots = wf.monsterHitBatchSlots ? fastClone(wf.monsterHitBatchSlots) : wf.monsterHitBatchSlots;
+    wt.cardUseOccurContext = wf.cardUseOccurContext ? fastClone(wf.cardUseOccurContext) : wf.cardUseOccurContext;
+    wt.cardUseOccurTriggerCard = wf.cardUseOccurTriggerCard ? fastClone(wf.cardUseOccurTriggerCard) : wf.cardUseOccurTriggerCard;
     wt.cardUseOccurFinishMove = wf.cardUseOccurFinishMove;
     if (wf.waveBlocked) wt._waveTransitionBlockedSet = new Set(wf.waveBlocked);
     else if (wf.hasWaveBlocked) wt._waveTransitionBlockedSet = null;
     else wt._waveTransitionBlockedSet = undefined;
-    wt.deferredImmediatePassiveCSLogs = wf.deferredImmediatePassiveCSLogs ? structuredClone(wf.deferredImmediatePassiveCSLogs) : wf.deferredImmediatePassiveCSLogs;
+    wt.deferredImmediatePassiveCSLogs = wf.deferredImmediatePassiveCSLogs ? fastClone(wf.deferredImmediatePassiveCSLogs) : wf.deferredImmediatePassiveCSLogs;
     wt.pyeonrin_reaction_group_id = wf.pyeonrin_reaction_group_id;
-    wt.perCastPyeonrinPending = wf.perCastPyeonrinPending ? structuredClone(wf.perCastPyeonrinPending) : wf.perCastPyeonrinPending;
+    wt.perCastPyeonrinPending = wf.perCastPyeonrinPending ? fastClone(wf.perCastPyeonrinPending) : wf.perCastPyeonrinPending;
     wt.multiplayShareBlocked = wf.multiplayShareBlocked;
-    wt._multiplay_lowest_hp_compare = wf.multiplayLowestHpCompare ? structuredClone(wf.multiplayLowestHpCompare) : wf.multiplayLowestHpCompare;
-    wt.deltaFields = wf.deltaFields ? structuredClone(wf.deltaFields) : wf.deltaFields;
+    wt._multiplay_lowest_hp_compare = wf.multiplayLowestHpCompare ? fastClone(wf.multiplayLowestHpCompare) : wf.multiplayLowestHpCompare;
+    wt.deltaFields = wf.deltaFields ? fastClone(wf.deltaFields) : wf.deltaFields;
     if (typeof wt.invalidatePassiveTypeIndex === "function") {
       try { wt.invalidatePassiveTypeIndex(); } catch (_) {}
     }
@@ -3016,15 +3052,15 @@ export class GamecoreBridge {
     }
     if (uctx) {
       uctx.stage_generate_id = snap.uctx.stage_generate_id;
-      if (snap.uctx.vars !== undefined) uctx.vars = cloneForReuse ? structuredClone(snap.uctx.vars) : snap.uctx.vars;
-      uctx.dirty = cloneForReuse ? structuredClone(snap.uctx.dirty) : snap.uctx.dirty;
+      if (snap.uctx.vars !== undefined) uctx.vars = cloneForReuse ? fastClone(snap.uctx.vars) : snap.uctx.vars;
+      uctx.dirty = cloneForReuse ? fastClone(snap.uctx.dirty) : snap.uctx.dirty;
     }
     const br = snap.bridge;
     this.log.length = br.logLen;
     this.actionHistory.length = br.histLen;
     if (br.redoStack != null) this.redoStack = br.redoStack.slice();
-    this.pendingAction = br.pendingAction ? (cloneForReuse ? structuredClone(br.pendingAction) : br.pendingAction) : br.pendingAction;
-    this.lastInterruptBlock = br.lastInterruptBlock ? (cloneForReuse ? structuredClone(br.lastInterruptBlock) : br.lastInterruptBlock) : br.lastInterruptBlock;
+    this.pendingAction = br.pendingAction ? (cloneForReuse ? fastClone(br.pendingAction) : br.pendingAction) : br.pendingAction;
+    this.lastInterruptBlock = br.lastInterruptBlock ? (cloneForReuse ? fastClone(br.lastInterruptBlock) : br.lastInterruptBlock) : br.lastInterruptBlock;
     this.critMode = br.critMode;
     this.immortal = Boolean(br.immortal);
     this._critState.mode = br.critStateMode;
@@ -3039,7 +3075,7 @@ export class GamecoreBridge {
     this._trigTag = br.trigTag;
     this._trigTimingOnly = br.trigTimingOnly;
     this._trigCardName = br.trigCardName;
-    this.totals = cloneForReuse ? structuredClone(br.totals) : br.totals;
+    this.totals = cloneForReuse ? fastClone(br.totals) : br.totals;
     this.monVmToUi = new Map(br.monVmToUi);
     this.monUiToVm = new Map(br.monUiToVm);
     this.monSpecByVm = new Map(br.monSpecByVm);

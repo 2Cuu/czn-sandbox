@@ -232,7 +232,7 @@ async function request(url, method = 'GET', body = '') {
         await startVmBattleFromSession();
         started = true;
         for (const a of acts) {
-          if (a && typeof a === 'object' && !Array.isArray(a)) await vmBridge.performAction(a, {_replaying: true});
+          if (a && typeof a === 'object' && !Array.isArray(a)) await vmBridge.performAction(a, {_replaying: true, _skipState: true});
         }
         return jsonResponse(decoratedVmState());
       } catch (e) {
@@ -342,12 +342,18 @@ async function request(url, method = 'GET', body = '') {
         const rarity = ['common', 'uncommon', 'rare', 'legend'].includes(req.rarity) ? req.rarity : 'legend';
         const rolls = substatRankRolls(labApi.cat, {rarity});
         const ranked = [];
+        const specDmgCache = new Map([[JSON.stringify(baseSpec), bTot]]);
         for (const rDef of rolls) {
           const vSpec = labApi.extractSpec(baseOverride, {slot_index: slotIndex, kind: rDef.kind, value: rDef.value}, {commit: false});
           applyStartPicks(vSpec, activeStartPicks);
-          const res = await vmBridge.replaySummary(vSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
-          delete res.hints;
-          const vTot = Number(res.total_damage || 0);
+          const specKey = JSON.stringify(vSpec);
+          let vTot = specDmgCache.get(specKey);
+          if (vTot === undefined) {
+            const res = await vmBridge.replaySummary(vSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
+            delete res.hints;
+            vTot = Number(res.total_damage || 0);
+            specDmgCache.set(specKey, vTot);
+          }
           ranked.push({
             stat: rDef.stat, label: rDef.label, value: rDef.value, is_pct: rDef.is_pct,
             total_damage: vTot, ...dmgDelta(bTot, vTot),

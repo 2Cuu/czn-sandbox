@@ -5189,22 +5189,31 @@ function spawnSystemEffect(a, fxName, opts = {}){
   if(!a || !fxName || a.dead || a.removed || a.visible === false || typeof FX === "undefined" || !FX.Effect) return null;
   const bone = opts.bone || "root", attach = String(opts.attach || "ATTACH").replace(/^ATTACH_TYPE_/, "");
   const isLoop = !!opts.loop, isUniq = opts.unique !== false;
+  const loopKey = opts.key || fxName;
   if(isLoop){
+    if(opts.ourCenter){
+      for(const p of partyActors()){
+        const cur = p._sysFxLoops && p._sysFxLoops[loopKey];
+        if(cur && cur.alive && !cur.stopping) return cur;
+      }
+    }
     a._sysFxLoops = a._sysFxLoops || {};
-    const cur = a._sysFxLoops[opts.key || fxName];
+    const cur = a._sysFxLoops[loopKey];
     if(cur && cur.alive && !cur.stopping) return cur;
   } else if(isUniq){
     a._sysFxOnce = a._sysFxOnce || {};
     const cur = a._sysFxOnce[fxName];
     if(cur && cur.alive && !cur.stopping) return cur;
   }
-  const z = (a.z || 0) + (opts.zOffset ?? 0.5);
+  const baseZ = opts.ourCenter ? Math.max(a.z || 0, ...partyActors().map(p => p.z || 0)) : (a.z || 0);
+  const z = baseZ + (opts.zOffset ?? 0.5);
   const gradeScale = opts.gradeFollow && a.grade ? ({GRADE_BOSS:1.4, GRADE_ELITE:1.2}[a.grade] || 1) : 1;
   const sc = (opts.scale || 1) * gradeScale;
-  const anchor = opts.ourCenter && sideNode ? (() => { const p = sideNode(true); return p ? (() => ({x:p.x, y:p.y, sx:sc, sy:sc, rot:0})) : FX.boneAnchor(a, bone, attach, [0, 0], sc, 0); })()
+  const anchor = opts.ourCenter && sideNode && sideNode(true)
+    ? (() => { const p = sideNode(true); return p ? {x:p.x, y:p.y, sx:sc, sy:sc, rot:0} : null; })
     : FX.boneAnchor(a, bone, attach, [0, 0], sc, 0);
   const fx = new FX.Effect(fxName, anchor, {
-    view: a.view, z, loop: isLoop, owner: a, bound: a,
+    view: a.view, z, loop: isLoop, owner: a, bound: opts.ourCenter ? null : a,
     inner: !!opts.inner, innerTarget: opts.inner ? a : null, alphaThreshold: 0.08
   });
   if(isLoop) (a._sysFxLoops = a._sysFxLoops || {})[opts.key || fxName] = fx;
@@ -5261,7 +5270,11 @@ function syncUnitSystemFx(){
         else addAura(liveUnit(holder.uid), st.loop_aura);
       }
       const sfx = st && st.sys_fx; if(!sfx || sfx.play_type !== "LOOP_TYPE_LOOPING") continue;
-      if(sfx.effect_target === "PLAYER" || isParty) partyActors().forEach(a => addWant(a, sfx));
+      if(sfx.effect_target === "OUR_CENTER"){
+        const ps = partyActors(), k = sfx.id || sfx.effect_name;
+        const hold = ps.find(p => p._sysFxLoops && p._sysFxLoops[k] && p._sysFxLoops[k].alive && !p._sysFxLoops[k].stopping) || ps[0];
+        if(hold) addWant(hold, sfx);
+      } else if(sfx.effect_target === "PLAYER" || isParty) partyActors().forEach(a => addWant(a, sfx));
       else addWant(liveUnit(holder.uid), sfx);
     }
   };
@@ -5422,9 +5435,16 @@ function showEvents(evts, meta){
         else if(!d.removed) hs.forEach(a => playAuraEffect(a, d.loop_aura));
       }
       if(d.sys_fx){
-        const hs = resolveHolders(d.sys_fx.effect_target);
+        const isOurCenter = d.sys_fx.effect_target === "OUR_CENTER";
+        const hs = isOurCenter ? partyActors() : resolveHolders(d.sys_fx.effect_target);
         if(d.removed || (typeof d.new === "number" && d.new <= 0)) hs.forEach(a => stopBattleSystemEffect(a, d.sys_fx));
-        else if(d.sys_fx.play_type === "LOOP_TYPE_LOOPING" || (typeof d.delta === "number" && d.delta > 0)) hs.forEach(a => playBattleSystemEffect(a, d.sys_fx));
+        else if(d.sys_fx.play_type === "LOOP_TYPE_LOOPING" || (typeof d.delta === "number" && d.delta > 0)){
+          if(isOurCenter){
+            const k = d.sys_fx.id || d.sys_fx.effect_name;
+            const hold = hs.find(p => p._sysFxLoops && p._sysFxLoops[k] && p._sysFxLoops[k].alive && !p._sysFxLoops[k].stopping) || hs[0];
+            if(hold) playBattleSystemEffect(hold, d.sys_fx);
+          } else hs.forEach(a => playBattleSystemEffect(a, d.sys_fx));
+        }
       } else if(d.show_type === "SHOW_TYPE_NONE" || d.show_type === "SHOW_TYPE_OUTLINE"){
         continue;
       } else if(typeof d.delta === "number" && !d.removed && !d.spent && !hadAura){

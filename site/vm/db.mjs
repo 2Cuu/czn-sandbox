@@ -120,18 +120,30 @@ export class BrowserGameResDB {
 
   toArray(s) {
     if (!s) return [];
-    const cleaned = String(s).replace(/[\[\]]/gi, "");
+    const key = String(s);
+    let c = this._arrCache;
+    if (!c) c = this._arrCache = new Map();
+    let hit = c.get(key);
+    if (hit !== undefined) return hit.slice();
+    const cleaned = key.replace(/[\[\]]/g, "");
     const parts = cleaned.split(",");
-    if (parts.length === 1 && parts[0] === "") return [];
-    return parts.map((x) => x.trim());
+    hit = (parts.length === 1 && parts[0] === "") ? [] : parts.map((x) => x.trim());
+    if (c.size < 4096) c.set(key, hit);
+    return hit.slice();
   }
 
   toArrayNumber(s) {
     if (!s) return [];
-    const cleaned = String(s).replace(/[\[\]]/gi, "");
+    const key = String(s);
+    let c = this._numArrCache;
+    if (!c) c = this._numArrCache = new Map();
+    let hit = c.get(key);
+    if (hit !== undefined) return hit.slice();
+    const cleaned = key.replace(/[\[\]]/g, "");
     const parts = cleaned.split(",");
-    if (parts.length === 1 && parts[0] === "") return [];
-    return parts.map((x) => Number(x.trim()));
+    hit = (parts.length === 1 && parts[0] === "") ? [] : parts.map((x) => Number(x.trim()));
+    if (c.size < 4096) c.set(key, hit);
+    return hit.slice();
   }
 
   shuffle(battleOrRng, key, arr) {
