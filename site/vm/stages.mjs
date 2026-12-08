@@ -1,7 +1,7 @@
 // Game rounding math, monster HP scaling, and stage metadata resolver
 // (1,541+ story, simulation, challenge, and custom stages).
 
-import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.1.1';
+import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.1.2';
 import {
   applyKeyword,
   encounterFights,
@@ -9,7 +9,7 @@ import {
   MonsterGroupPicker,
   T_KW,
   fmtG, rawList,
-} from './domain_core.mjs?v=0.1.1';
+} from './domain_core.mjs?v=0.1.2';
 
 const EPS = 1e-8;
 export function gFloor(x) { return Math.floor(x + EPS); }

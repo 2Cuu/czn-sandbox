@@ -1,6 +1,6 @@
 // LOCAL-ONLY EXPERIMENT: requires separately supplied WebGL scaffolding; NOT production-ready.
-import {readSkeletonJson,Pose,parseAtlas,atlasLookup,drawSkeletonGeometry,Affine,AnimationState as RigState} from './rigby/src/core/index.js?v=0.1.1';
-import {readScspBinary} from './vm/scsp.mjs?v=0.1.1';
+import {readSkeletonJson,Pose,parseAtlas,atlasLookup,drawSkeletonGeometry,Affine,AnimationState as RigState} from './rigby/src/core/index.js?v=0.1.2';
+import {readScspBinary} from './vm/scsp.mjs?v=0.1.2';
 export function install(){
  const S=window.spine, glMode={normal:S.BlendMode.Normal,additive:S.BlendMode.Additive,multiply:S.BlendMode.Multiply,screen:S.BlendMode.Screen};
  const blendName=Object.fromEntries(Object.entries(glMode).map(([k,v])=>[v,k]));

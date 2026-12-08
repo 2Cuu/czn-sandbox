@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.1.1";
+import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.1.2";
 
 const dec = new TextDecoder();
 

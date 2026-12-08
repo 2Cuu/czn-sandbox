@@ -13,11 +13,11 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.1.1";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.1";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.1";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.1";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.1.1";
+import { SSRAArchive } from "./ssra.mjs?v=0.1.2";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.2";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.2";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.2";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.1.2";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -32,7 +32,7 @@ function _collectCondStacks(se, ei, stackMap, out) {
   }
   return out;
 }
-import { runReplaySummary } from "./replay.mjs?v=0.1.1";
+import { runReplaySummary } from "./replay.mjs?v=0.1.2";
 
 export const EXPECTED_GAMECORE_BUILD = 198;
 const MAX_DIAG_ENTRIES = 64;
@@ -106,7 +106,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.1.1";
+    const tag = (preloaded && preloaded.buildTag) || "0.1.2";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -2105,6 +2105,8 @@ export class GamecoreBridge {
     const prevLeftActions = Array.isArray(wt.battle.left_actions) ? [...wt.battle.left_actions] : null;
     const prevUserActsLen = Array.isArray(wt.battle.user_actions) ? wt.battle.user_actions.length : 0;
     const prevLen = prevActionBlocks ? prevActionBlocks.length : 0;
+    const preMonEgo = this._snapshotMonEgo(wt);
+    this._resetActionTempData(wt);
     const hasStart = typeof bp.startBattleAction === "function";
     if (hasStart) bp.startBattleAction(wt);
 
@@ -2142,13 +2144,13 @@ export class GamecoreBridge {
     this._syncMonsterUids();
     const resBlocks = battleInfo?.action_blocks || ok?.battle_info?.action_blocks;
     if (Array.isArray(resBlocks) && resBlocks.length) {
-      this._consumeActionBlocks(resBlocks, { turnBefore });
+      this._consumeActionBlocks(resBlocks, { turnBefore, preMonEgo });
     } else {
       const allBlocks = wt.battle.action_blocks || [];
       if (hasStart && allBlocks.length) {
-        this._consumeActionBlocks(allBlocks, { turnBefore });
+        this._consumeActionBlocks(allBlocks, { turnBefore, preMonEgo });
       } else if (allBlocks.length > prevLen) {
-        this._consumeActionBlocks(allBlocks.slice(prevLen), { turnBefore });
+        this._consumeActionBlocks(allBlocks.slice(prevLen), { turnBefore, preMonEgo });
       }
     }
     return battleInfo ? { res: "ok", battle_info: battleInfo } : ok;
@@ -2623,6 +2625,8 @@ export class GamecoreBridge {
           throw Object.assign(new Error(`Card ${this._cardDisplayName(cardObj)} (${cardObj.res_id}) is unplayable`), { _vmUntouched: true });
         }
         const turnBefore = Number(wt.battle.turn || 1);
+        const preMonEgo = this._snapshotMonEgo(wt);
+        this._resetActionTempData(wt);
         const res = await bp.battleCardUse(wt, { source_id: cardId, target_id: targetVmId });
         if (!this._hasPendingInterrupt() && typeof wt.checkCardBind === "function") {
           try { wt.checkCardBind(); } catch (err) { this._recordWarning('checkCardBind', err?.message || err); }
@@ -2632,6 +2636,7 @@ export class GamecoreBridge {
         const blocks = res?.battle_info?.action_blocks || [];
         const emittedCard = this._consumeActionBlocks(blocks, {
           turnBefore,
+          preMonEgo,
           fallbackCard: { uid: cardId, card_id: cardResId, owner: ownerUi, target: targetUi },
         });
         if (!emittedCard && cardResId) {
@@ -2644,12 +2649,14 @@ export class GamecoreBridge {
         await drainActionPicks(baseAct, action.picks);
       } else if (type === "end") {
         const turnBefore = Number(wt.battle.turn || 1);
+        const preMonEgo = this._snapshotMonEgo(wt);
         this.lastPlayedCardName = "";
         this.lastMonsterCardName = "";
         this._emit("turn", `Turn ${turnBefore} ends`);
+        this._resetActionTempData(wt);
         const res = await bp.battleEndOfTurn(wt, {});
         this._syncMonsterUids();
-        this._consumeActionBlocks(res?.battle_info?.action_blocks || [], { turnBefore });
+        this._consumeActionBlocks(res?.battle_info?.action_blocks || [], { turnBefore, preMonEgo });
         await drainActionPicks({ type: "end" }, action.picks);
       } else if (type === "auto_step") {
         const handIds = [...(wt.battle.deck_info.hand || [])];
@@ -2724,6 +2731,8 @@ export class GamecoreBridge {
 
         const optArg = action.option_select ?? (Array.isArray(action.picks) && action.picks.length === 1 && !Array.isArray(action.picks[0]) ? action.picks[0] : undefined);
         const turnBefore = Number(wt.battle.turn || 1);
+        const preMonEgo = this._snapshotMonEgo(wt);
+        this._resetActionTempData(wt);
         let res;
         try {
           res = await bp.battleEpSkillUse(
@@ -2744,6 +2753,7 @@ export class GamecoreBridge {
         const blocks = res?.battle_info?.action_blocks || [];
         const emittedCard = this._consumeActionBlocks(blocks, {
           turnBefore,
+          preMonEgo,
           ego: true, egoKind: entryView.kind, epCost: entryView.cost,
           fallbackCard: { uid: cardUid, card_id: resId, owner: ownerUi, target: targetUi },
         });
@@ -2842,6 +2852,8 @@ export class GamecoreBridge {
           const old = Number(sc?.ego_stress ?? cu?.stress ?? 0);
           const wasGameEnd = Boolean(wt.battle.game_end);
           const turnBefore = Number(wt.battle.turn || 1);
+          const preMonEgo = this._snapshotMonEgo(wt);
+          this._resetActionTempData(wt);
           const hasStart = typeof bp.startBattleAction === "function";
           if (hasStart) bp.startBattleAction(wt);
           if (sc && typeof StressProc?.setEgoStress === "function") {
@@ -2876,9 +2888,9 @@ export class GamecoreBridge {
             try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
           }
           const blocks = battleInfo?.action_blocks || wt.battle.action_blocks || [];
-          if (blocks.length) this._consumeActionBlocks(blocks, { turnBefore });
+          if (blocks.length) this._consumeActionBlocks(blocks, { turnBefore, preMonEgo });
           if (Array.isArray(colActs) && colActs.length && !blocks.length) {
-            this._consumeActionBlocks([{ actions: colActs }], { turnBefore });
+            this._consumeActionBlocks([{ actions: colActs }], { turnBefore, preMonEgo });
           }
           recordAction({ type: "stress", owner: String(who), ap: next });
         }
@@ -2909,7 +2921,10 @@ export class GamecoreBridge {
           if (action.shield != null) m.status.info[STAT_TYPE.S_CURRENT_SHIELD] = Math.max(0, Number(action.shield));
           const cd = action.countdown ?? action.mon_turn;
           if (cd != null) m.mon_turn = Math.max(0, Number(cd));
-          if (action.tenacity != null) m.ego_field_value = Math.max(0, Number(action.tenacity));
+          if (action.tenacity != null) {
+            m.ego_field_value = Math.max(0, Number(action.tenacity));
+            if (m.ego_field_value > 0) m.ego_breaked = false;
+          }
           if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
           recordAction({ ...action });
         }
@@ -3876,6 +3891,31 @@ export class GamecoreBridge {
       return cat.startsWith("N_") ? cat.slice(2) : cat;
     }
     return fallback || null;
+  }
+
+  _resetActionTempData(wt = this.wt) {
+    if (!wt) return;
+    // Match CZN's stateless per-RPC BattleWorktable and BattleProc.JumpWithUserActions:
+    // clear transient per-action fields (including wt.egoBreaked / wt.egoBreak) so
+    // recharged or recovered enemy tenacity can be damaged and Ravage-broken again.
+    if (typeof wt.resetTempData === "function") {
+      wt.resetTempData();
+    } else {
+      wt.egoBreak = undefined;
+      wt.egoBreaked = undefined;
+    }
+  }
+
+  _snapshotMonEgo(wt = this.wt) {
+    const out = new Map();
+    const mons = wt?.battle?.monsters;
+    if (!Array.isArray(mons)) return out;
+    for (const m of mons) {
+      if (!m || m.ego_field_value == null) continue;
+      const ui = this.monVmToUi.get(Number(m.id));
+      if (ui) out.set(ui, Number(m.ego_field_value));
+    }
+    return out;
   }
 
   _consumeActionBlocks(actionBlocks, ctx = {}) {

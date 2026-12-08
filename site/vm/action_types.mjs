@@ -244,10 +244,11 @@ function buildHitTrace({ srcName, cardName, tgtName, dmg, rawDmg, blocked, evade
   return lines;
 }
 
-function emitTenacityChange(bridge, tgtUi, oldEgo, newEgo, deltaEnergy = 0, rawDmg = null, egoType = null) {
+function emitTenacityChange(bridge, tgtUi, oldEgo, newEgo, deltaEnergy = 0, rawDmg = null, egoType = null, egoByUi = null) {
   if (oldEgo == null || newEgo == null) return;
   const o = roundEgo(oldEgo);
   const n = roundEgo(newEgo);
+  if (egoByUi && tgtUi) egoByUi.set(tgtUi, n);
   const drop = rawDmg != null ? roundEgo(rawDmg) : roundEgo(o - n);
   if (o === n && drop === 0) return;
   const name = bridge._unitNameByUi(tgtUi);
@@ -293,6 +294,7 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
   let emittedCard = false;
   let partyKilledInBatch = false;
   const blocks = Array.isArray(actionBlocks) ? actionBlocks : [];
+  const egoByUi = ctx.preMonEgo instanceof Map ? new Map(ctx.preMonEgo) : new Map();
   const _resolveCollapseChar = (a, bi, ai, isOn) => {
     const direct = bridge.charVmToUi.get(Number(a.source_id));
     if (direct) return direct;
@@ -531,7 +533,7 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
 
               // Sub-entry A: tenacity (ego_field) damage & Ravage Break
               if ((info.old_ego != null || info.new_ego != null) && info.old_hp == null && info.new_hp == null) {
-                emitTenacityChange(bridge, tgtUi, info.old_ego, info.new_ego, info.delta_energy, info.damage, info.ego_type);
+                emitTenacityChange(bridge, tgtUi, info.old_ego, info.new_ego, info.delta_energy, info.damage, info.ego_type, egoByUi);
                 continue;
               }
               // Sub-entry B: leech HP heal (no `damage` field)
@@ -688,14 +690,35 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
               if (!info || typeof info !== "object") continue;
               const tgtUi = bridge._vmUnitToUi(tgtVm);
               if (info.old_ego != null || info.new_ego != null) {
-                emitTenacityChange(bridge, tgtUi, info.old_ego, info.new_ego, info.delta_energy, info.damage, info.ego_type);
+                emitTenacityChange(bridge, tgtUi, info.old_ego, info.new_ego, info.delta_energy, info.damage, info.ego_type, egoByUi);
                 emitted = true;
               }
             }
           }
           if (!emitted && (a.old_ego != null || a.new_ego != null)) {
             const tgtUi = bridge._vmUnitToUi(a.target_id ?? a.source_id);
-            emitTenacityChange(bridge, tgtUi, a.old_ego, a.new_ego, a.delta_energy, a.damage, a.ego_type);
+            emitTenacityChange(bridge, tgtUi, a.old_ego, a.new_ego, a.delta_energy, a.damage, a.ego_type, egoByUi);
+          } else if (!emitted && a.value != null) {
+            const tgtUi = bridge._vmUnitToUi(a.target_id ?? a.source_id);
+            const newEgo = Number(a.value);
+            if (tgtUi && Number.isFinite(newEgo)) {
+              const oldEgo = egoByUi.has(tgtUi) ? egoByUi.get(tgtUi) : null;
+              const deltaEnergy = t === "action_ego_field" ? Number(a.value_temp || 0) : 0;
+              const egoType = (t === "action_ego_field" && a.msg && a.msg !== "NONE") ? a.msg : null;
+              if (oldEgo != null) {
+                emitTenacityChange(bridge, tgtUi, oldEgo, newEgo, deltaEnergy, null, egoType, egoByUi);
+              } else {
+                const n = roundEgo(newEgo);
+                egoByUi.set(tgtUi, n);
+                if (t === "action_ego_field") {
+                  bridge._emit("tenacity", `${bridge._unitNameByUi(tgtUi)} Tenacity → ${fmtEgo(n)}`, {
+                    target: tgtUi,
+                    new_ego: n,
+                    ...(egoType ? { ego_type: egoType } : {}),
+                  });
+                }
+              }
+            }
           }
         } else if (t === "action_monster_death" || t === "action_monster_summon_death" || t === "action_kill") {
           const rawTgts = Array.isArray(a.target_id) ? a.target_id : [a.target_id ?? a.source_id];

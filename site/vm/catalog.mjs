@@ -2,7 +2,7 @@
 // Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
 // so manifest.ssra and db/*.db are read once with zero Python overhead.
 
-import { deriveKey, isAlias, parseAlias, parseKV, parseTable } from './plpck.mjs?v=0.1.1';
+import { deriveKey, isAlias, parseAlias, parseKV, parseTable } from './plpck.mjs?v=0.1.2';
 
 const td = new TextDecoder('utf-8');
 const TEXT_TABLES = {
