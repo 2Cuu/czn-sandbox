@@ -2,8 +2,8 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.1.2';
-import { ownCardBases } from './setup_spec.mjs?v=0.1.2';
+import { lst } from './catalog.mjs?v=0.1.3';
+import { ownCardBases } from './setup_spec.mjs?v=0.1.3';
 
 const ENC = new TextEncoder();
 const KEY = 'ssr.bp.codec.v2';

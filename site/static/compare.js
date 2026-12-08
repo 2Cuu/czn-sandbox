@@ -233,6 +233,15 @@ async function runCompareRotation(useSetupTab){
       && (j.baseline?.result === "win" || j.variant?.result === "win")){
       extraHints.push("Both non-crit and all-crit rose, but an earlier crit kill clipped overkill — enable Inf HP to compare full rotation damage.");
     }
+    const va = j.variant;
+    if(va && va.orig_total > 0 && va.alignment && va.alignment.mode !== "exact"){
+      const bits = [`${va.orig_matched ?? va.actions_run}/${va.orig_total} recorded actions matched`];
+      if(va.deferred > 0) bits.push(`${va.deferred} reordered`);
+      if(va.filler_plays > 0) bits.push(`${va.filler_plays} filler play${va.filler_plays === 1 ? "" : "s"}`);
+      if(va.synth_ends > 0) bits.push(`${va.synth_ends} turn${va.synth_ends === 1 ? "" : "s"} synced`);
+      const label = va.alignment.mode === "reordered" ? "Reordered replay" : (va.alignment.mode === "adapted" ? "Adapted replay" : "Partial replay");
+      extraHints.unshift(`${label} (${va.alignment.confidence} confidence): ${bits.join(" · ")}`);
+    }
     const hintHtml = extraHints.map(h => `<div class="cmp-note">${esc(h)}</div>`).join("");
     const sharedLabel = j.infinite_hp ? "shared replay difference(s) in both baseline & variant (e.g. Inf HP skipped a wave)" : "shared replay difference(s) in both baseline & variant";
     const divHtml = renderDivBox(varOnlyDivs, varOnlyDivs.length === 1 ? "action diverged in variant" : "actions diverged in variant", "cmp-warn")

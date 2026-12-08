@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.1.2';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.1.2';
-import {LabApi} from './vm/api.mjs?v=0.1.2';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.1.2';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.1.2';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.1.2';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.1.2';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.1.3';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.1.3';
+import {LabApi} from './vm/api.mjs?v=0.1.3';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.1.3';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.1.3';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.1.3';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.1.3';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();

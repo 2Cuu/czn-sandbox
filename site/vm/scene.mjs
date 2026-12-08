@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.1.2';
+import { lst, num } from './catalog.mjs?v=0.1.3';
 import {
   battleRow,
   challengeSource,
@@ -15,8 +15,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.1.2';
-import { storyStages } from './roster.mjs?v=0.1.2';
+} from './stages.mjs?v=0.1.3';
+import { storyStages } from './roster.mjs?v=0.1.3';
 
 export { templateId };
 

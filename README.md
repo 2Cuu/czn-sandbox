@@ -4,7 +4,7 @@ Unofficial, non-commercial, client-side browser battle simulator for CZN.
 
 **[Open CZN Sandbox →](https://2cuu.github.io/czn-sandbox/)**
 
-- **Version:** `0.1.2` · **Tested Game Build:** PC Build `198`
+- **Version:** `0.1.3` · **Tested Game Build:** PC Build `198`
 - **License:** [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`)
 
 ## Usage

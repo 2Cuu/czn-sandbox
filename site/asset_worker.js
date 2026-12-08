@@ -11,9 +11,9 @@
 //   - /api/art/font               (.ttf/.otf/.fnt)
 // Handles 100% of binary/asset endpoints in parallel across the worker pool.
 
-import {SSRAArchive} from './vm/ssra.mjs?v=0.1.2';
-import {parsePlist} from './vm/plist.mjs?v=0.1.2';
-import {parseCsb} from './vm/csb.mjs?v=0.1.2';
+import {SSRAArchive} from './vm/ssra.mjs?v=0.1.3';
+import {parsePlist} from './vm/plist.mjs?v=0.1.3';
+import {parseCsb} from './vm/csb.mjs?v=0.1.3';
 
 const SCT2_SIG = 844383059; // "SCT2" LE
 const CTEX_MAGIC = 0x58455443; // "CTEX" LE

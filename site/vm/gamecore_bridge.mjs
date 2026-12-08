@@ -13,11 +13,11 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.1.2";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.2";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.2";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.2";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.1.2";
+import { SSRAArchive } from "./ssra.mjs?v=0.1.3";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.3";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.3";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.3";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.1.3";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -32,7 +32,7 @@ function _collectCondStacks(se, ei, stackMap, out) {
   }
   return out;
 }
-import { runReplaySummary } from "./replay.mjs?v=0.1.2";
+import { runReplaySummary } from "./replay.mjs?v=0.1.3";
 
 export const EXPECTED_GAMECORE_BUILD = 198;
 const MAX_DIAG_ENTRIES = 64;
@@ -106,7 +106,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.1.2";
+    const tag = (preloaded && preloaded.buildTag) || "0.1.3";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
