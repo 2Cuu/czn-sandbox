@@ -9,7 +9,7 @@
 //           Faint Memory lines, warnings and notes)
 // Build rules only warn (U90 / U91, B54): over-limit numbers turn red, nothing is blocked -- Epiphanies outside the
 // game's rules (Neutral on a Signature version, Divine without a first Epiphany, ones the game never offers) included. The data rules stay in index.html
-// (bldSet, hasEpi, openEpi, openPool, openCode, bldReset, /api/builder/check); removeCard keeps the D028 rule.
+// (bldSet, hasEpi, openEpi, openPool, openCode, bldReset, /api/builder/check); removeCard splices cards directly.
 "use strict";
 const DECKUI = (() => {
   let host = null, tab = "card", selIdx = null, mode = null, gst = {open: ""}, engOpen = -1, corOpen = false, corQ = "", corScroll = 0;
@@ -80,6 +80,7 @@ const DECKUI = (() => {
         ${BLD.chk && BLD.chk.error ? `<span class="bx-num bad"><small>deck check failed</small><b>!</b></span>` : ""}
       </div>${seasonBar(m)}</div>`;
     const cells = (m.cards || []).map((e, i) => {
+      if(!e || e.removed) return "";
       const v = vOf(i), on = selIdx === i ? " on" : "";
       if(!v) return `<div class="dk-cell gone${on}" data-i="${i}"><div class="dk-ph">${esc(e.id)}<br><span>${chk ? "left out (see notes)" : "…"}</span></div></div>`;
       const sig = /_rsp(\d)$/.exec(e.id || ""), pot = /_pot$/.test(e.id || "");
@@ -91,10 +92,9 @@ const DECKUI = (() => {
         e.desire && Object.keys(e.desire).length ? `<b class="m-neu" title="Desire: ${esc(Object.entries(e.desire).map(([t, n]) => n + " " + ((SEA.meta && SEA.meta.desire.find(d => d.id === t)) || {name: t}).name).join(", "))}">Lv${Object.values(e.desire).reduce((a, x) => a + (+x || 0), 0)}</b>` : "",
         v.season != null && member().season != null && v.season !== member().season ? `<b class="m-off" title="Season ${v.season} card; the deck is set to ${member().season === 0 ? "no season" : "Season " + member().season} (allowed, warns)">S${v.season}</b>` : ""].join("");
       const tip = tipAttr([{title: v.name, div: typeof cardDivineInfo === "function" ? cardDivineInfo(cv, false) : null, desc: (typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")) + (v.talents && v.talents.length ? `<div class="tg">${v.talents.map(esc).join(" · ")}</div>` : "")}], "card");
-      // B69 (U96): Dupe / Remove right on the card (Put back on a removed one)
-      const cacts = e.removed ? `<button data-cact="back" title="Put the removed card back with its Epiphanies">Put back</button>`
-        : `<button data-cact="dup" title="Add another copy of this card (same version and Epiphanies)">Dupe</button><button data-cact="rm" class="x" title="Take this copy out (the last copy of an own card with Epiphanies stays listed as removed, like in the game)">Remove</button>`;
-      return `<div class="dk-cell${e.removed ? " rmv" : ""}${v.own ? "" : " added"}${on}" data-i="${i}" ${tip}>${cardHtml(cv, true)}<div class="dk-marks">${marks}</div>${e.removed ? `<div class="dk-rm">Removed</div>` : ""}<div class="dk-cacts">${cacts}</div></div>`;
+      // B69 (U96): Dupe / Remove right on the card
+      const cacts = `<button data-cact="dup" title="Add another copy of this card (same version and Epiphanies)">Dupe</button><button data-cact="rm" class="x" title="Remove this card from the deck">Remove</button>`;
+      return `<div class="dk-cell${v.own ? "" : " added"}${on}" data-i="${i}" ${tip}>${cardHtml(cv, true)}<div class="dk-marks">${marks}</div><div class="dk-cacts">${cacts}</div></div>`;
     }).join("");
     const miss = missingOwn();
     const tiles = `<button class="dk-tile" data-act="pool" title="Add a Neutral, Monster, Forbidden, … card"><b>+</b>Add card</button>`
@@ -204,7 +204,7 @@ const DECKUI = (() => {
   }
   function paintCard(body){
     const m = member(), info = BLD.info, e = selIdx != null ? (m.cards || [])[selIdx] : null, v = e ? vOf(selIdx) : null;
-    if(!e){ body.innerHTML = `<div class="bx-empty">Click a card in the deck to edit it.<br><small>Versions, Neutral and Divine Epiphanies, duplicates and removals are set here.</small></div>`; return; }
+    if(!e || e.removed){ body.innerHTML = `<div class="bx-empty">Click a card in the deck to edit it.<br><small>Versions, Neutral and Divine Epiphanies, duplicates and removals are set here.</small></div>`; return; }
     if(!v){ body.innerHTML = `<div class="bx-empty">${esc(e.id)} is not in the checked deck (see the Character tab notes).</div>
       <div class="bx-acts"><button data-act="rm" class="bx-danger">Remove from the deck</button></div>`;
       body.querySelector('[data-act="rm"]').onclick = () => { const i = selIdx; bldSet(c => c.splice(i, 1)); selIdx = null; }; return; }
@@ -226,7 +226,7 @@ const DECKUI = (() => {
           <button data-act="divine" ${canDiv ? "" : "disabled"}>${e.divine ? "Change" : "Choose…"}</button>${e.divine ? `<button data-act="divine-x" title="Remove the Divine Epiphany">×</button>` : ""}</div></div>${supSection(e, v)}${seaRows(e, v)}
       <div class="bx-acts"><button data-act="dup" ${e.removed ? "disabled" : ""} title="Add another copy of this card (same version and Epiphanies)">Duplicate</button>
         ${e.removed ? `<button data-act="back" title="Put the removed card back with its Epiphanies">Put card back</button>`
-          : `<button data-act="rm" class="bx-danger" title="Take this copy out (the last copy of an own card with Epiphanies stays listed as removed, like in the game)">Remove card</button>`}</div>`;
+          : `<button data-act="rm" class="bx-danger" title="Remove this card from the deck">Remove card</button>`}</div>`;
     const A = (k, f) => { const b = body.querySelector(`[data-act="${k}"]`); if(b) b.onclick = f; };
     for(const b of body.querySelectorAll(".dk-ver")) b.onclick = () => { const i = selIdx, id = b.dataset.id;
       bldSet(c => { c[i].id = id; }); log("version", i, id); };
@@ -256,13 +256,35 @@ const DECKUI = (() => {
     A("dup", () => { const i = selIdx; selIdx = i + 1; bldSet(c => c.splice(i + 1, 0, Object.assign({}, c[i], {dup: true}))); log("duplicate", i); });
     A("rm", () => { const i = selIdx; selIdx = null; removeCard(i); log("remove", i); });
     A("back", () => { const i = selIdx; bldSet(c => { delete c[i].removed; }); log("put back", i); });
-    for(const b of body.querySelectorAll("[data-slot]")) b.onclick = () => { const k = +b.dataset.slot; engOpen = engOpen === k ? -1 : k; render(); };
+    for(const b of body.querySelectorAll("[data-slot]")) b.onclick = () => {
+      const k = +b.dataset.slot, opening = engOpen !== k;
+      engOpen = opening ? k : -1;
+      render();
+      if(opening){
+        const openPk = host && host.querySelector(`.sea-pick[data-pk="${k}"]`);
+        const q = openPk && openPk.querySelector(".bx-q");
+        if(q) q.focus({preventScroll: true});
+        if(openPk && openPk.scrollIntoView) openPk.scrollIntoView({block: "nearest"});
+      }
+    };
+    for(const b of body.querySelectorAll("[data-slot-x]")) b.onclick = ev => {
+      ev.stopPropagation();
+      const k = +b.dataset.slotX, i = selIdx;
+      if(engOpen === k) engOpen = -1;
+      bldSet(c => { const a = (c[i].engrave || []).slice(); a.splice(k, 1); const z = a.filter(Boolean);
+        if(z.length) c[i].engrave = z; else delete c[i].engrave; });
+      log("engrave", i, k, "-");
+    };
     const pk = body.querySelector(".sea-pick");
     if(pk){ const k = +pk.dataset.pk, cur = (e.engrave || [])[k] || "", fits = o => !o.cats.length || o.cats.includes(v.category);
       const kind = (SEA.meta.engraves.find(o => o.id === cur) || {}).kind;
-      BX.engPick(pk, SEA.meta.engraves.map(o => Object.assign({}, o, {fits: fits(o)})), {cur, kind, onPick: id => { const i = selIdx; engOpen = -1;
-        bldSet(c => { const a = (c[i].engrave || []).slice(); a[k] = id; const z = a.filter(Boolean);
-          if(z.length) c[i].engrave = z; else delete c[i].engrave; }); log("engrave", i, k, id || "-"); }}); }
+      BX.engPick(pk, SEA.meta.engraves.map(o => Object.assign({}, o, {fits: fits(o)})), {
+        cur, kind,
+        onClose: () => { engOpen = -1; render(); },
+        onPick: id => { const i = selIdx; engOpen = -1;
+          bldSet(c => { const a = (c[i].engrave || []).slice(); a[k] = id; const z = a.filter(Boolean);
+            if(z.length) c[i].engrave = z; else delete c[i].engrave; }); log("engrave", i, k, id || "-"); }
+      }); }
     for(const b of body.querySelectorAll("[data-dstep]")) b.onclick = () => { const i = selIdx, dc = v.desire_card, t = b.dataset.dstep, dd = +b.dataset.dd;
       const cur = Object.keys(e.desire || {}).length ? Object.assign({}, e.desire) : {[dc.native]: dc.level};
       cur[t] = Math.max(t === dc.native ? 1 : 0, Math.min(dc.max, (+cur[t] || 0) + dd));
@@ -293,8 +315,8 @@ const DECKUI = (() => {
       const luTxt = lu ? `<div class="sea-lu">${["lux", "umbra"].map(k => `<span>${ic(k) ? `<img class="sea-ic" src="${CSB.imgUrl(ic(k))}" alt="">` : ""}${k === "lux" ? "Lux" : "Umbra"} <b class="${lu[k] > cap ? "bad" : ""}">${lu[k]}</b> / ${cap}</span>`).join("")}
         <small title="Persona engravings and gear (items, Lux / Umbra engravings) of this combatant; each type counts up to ${cap} in battle, the two together may go over">cards + gear · max ${cap} each</small></div>` : "";
       h += `<div class="bx-blk dk-sea"><div class="sx-k">Persona engravings <small>${slots ? `${slots} slots · the card's name follows the engraving types` : `<i class="dk-rule">not a Persona card: the game has no slots here (allowed)</i>`}${offS(3, "engravings")}</small></div>${luTxt}`
-        + Array.from({length: n}, (_, k) => { const o = S.engraves.find(x => x.id === eng[k]);
-          return `<button class="sea-slot ${engOpen === k ? "open" : ""}" data-slot="${k}">${o && o.icon ? `<img class="sea-ic" src="${CSB.imgUrl(o.icon)}" alt="">` : `<span class="sea-ic"></span>`}<b>Slot ${k + 1}</b><span>${o ? esc(o.text) : eng[k] ? esc(eng[k]) : "empty · pick Lux or Umbra"}</span></button>`
+        + Array.from({length: n}, (_, k) => { const id = eng[k], o = S.engraves.find(x => x.id === id);
+          return `<div class="sea-slot-row"><button class="sea-slot${engOpen === k ? " open" : ""}${id ? "" : " empty"}" data-slot="${k}" data-kind="${esc(o ? o.kind : "")}">${o && o.icon ? `<img class="sea-ic" src="${CSB.imgUrl(o.icon)}" alt="">` : `<span class="sea-ic"></span>`}<b>Slot ${k + 1}</b><span>${o ? esc(o.text) : id ? esc(id) : "empty · pick Lux or Umbra"}</span></button>${id ? `<button class="sea-slotx" data-slot-x="${k}" title="Remove slot ${k + 1} engraving">×</button>` : ""}</div>`
             + (engOpen === k ? `<div class="sea-pick" data-pk="${k}"></div>` : ""); }).join("") + `</div>`;
     }
     const tal = v.talent_ids || [], cur = e.desire || {};
@@ -340,18 +362,19 @@ const DECKUI = (() => {
       + (miss.map(sl => { const o = sl.options[0] || {}; return `<button class="bx-row dk-uni" data-base="${esc(sl.base)}"><b>${esc(o.name || sl.base)}</b><small class="desc">${o.desc || ""}</small></button>`; }).join("")
         || `<div class="bx-empty">Every own card is in the deck.</div>`);
     body.querySelector(".bx-back").onclick = () => { mode = null; render(); };
-    for(const b of body.querySelectorAll(".dk-uni")) b.onclick = () => { const base = b.dataset.base; mode = null; bldSet(c => c.push({id: base})); log("restore", base); };
+    for(const b of body.querySelectorAll(".dk-uni")) b.onclick = () => {
+      const base = b.dataset.base, sl = miss.find(s => s.base === base);
+      const ids = new Set([base, ...((sl && sl.options) || []).map(o => o.id)]);
+      mode = null;
+      bldSet(c => {
+        for(let j = c.length - 1; j >= 0; j--) if(c[j] && c[j].removed && ids.has(c[j].id)) c.splice(j, 1);
+        c.push({id: base});
+      });
+      log("restore", base);
+    };
   }
-  // the old builder's Remove rule (D028): the last copy of an own card holding an Epiphany stays as "removed"
   function removeCard(i){
-    const chk = BLD.chk;
-    bldSet(c => { const e = c[i]; if(!e) return;
-      const cards = (chk && Array.isArray(chk.cards)) ? chk.cards : [];
-      const v = cards.find(x => x.index === i), baseOf = j => (cards.find(y => y.index === j) || {}).base;
-      const keep = v && v.own && (e.neutral || e.divine || e.id !== v.base) && !c.some((x, j) => j !== i && !x.removed && baseOf(j) === v.base);
-      if(keep){ c.forEach((x, j) => { if(x.removed && j !== i && (x.id === e.id || x.id.startsWith(v.base + "_") || x.id === v.base)) x._drop = 1; }); e.removed = true; }
-      else c.splice(i, 1);
-      for(let j = c.length - 1; j >= 0; j--) if(c[j]._drop) c.splice(j, 1); });
+    bldSet(c => { if(i >= 0 && i < c.length) c.splice(i, 1); });
   }
   function paintCorruption(box){
     const m = member(), sets = corSets(), curId = m.corruption || "", cur = corFind(curId), ic = corIcon();

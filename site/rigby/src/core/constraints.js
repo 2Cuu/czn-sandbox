@@ -3,8 +3,8 @@
 // (format 3.8, 4.2 and the 4.3 unified list), animated by the constraint timelines kept in
 // `anim.extra`, and solved on a Pose's world transforms.
 
-import { wrapDegrees } from './math.js?v=0.1.0';
-import { ease } from './curve.js?v=0.1.0';
+import { wrapDegrees } from './math.js?v=0.1.1';
+import { ease } from './curve.js?v=0.1.1';
 
 const DEG = Math.PI / 180;
 const EPSILON = 1e-5;

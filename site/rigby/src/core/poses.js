@@ -3,7 +3,7 @@
 // shown by slots, by name (so it survives reordering). Controllers blend between two poses (or
 // the setup pose) with one value from 0 to 1, for faces: brows, eyelids, mouth shapes.
 
-import { lerp, wrapDegrees } from './math.js?v=0.1.0';
+import { lerp, wrapDegrees } from './math.js?v=0.1.1';
 
 const FIELDS = ['x', 'y', 'rotation', 'scale_x', 'scale_y', 'shear_x', 'shear_y'];
 

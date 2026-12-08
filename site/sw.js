@@ -1,8 +1,8 @@
 'use strict';
-const BUILD_VERSION='0.1.0';
+const BUILD_VERSION='0.1.1';
 const STATIC_CACHE='czn-static-'+BUILD_VERSION;
 self.addEventListener('install', e=>e.waitUntil(self.skipWaiting()));
-// Activate clears all cached ?v= entries so updated builds never serve stale assets (rev 50).
+// Activate clears all cached ?v= entries so updated builds never serve stale assets (rev 52).
 self.addEventListener('activate', e=>e.waitUntil((async()=>{
   if (typeof caches!=='undefined') {
     const keys=await caches.keys();

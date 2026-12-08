@@ -1,32 +1,32 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.1.0">
+<meta name="czn-build" content="0.1.1">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.1.0"></script><script src="relay.js?v=0.1.0"></script><script src="static/bridge.js?v=0.1.0"></script>
+<script src="browser-setup.js?v=0.1.1"></script><script src="relay.js?v=0.1.1"></script><script src="static/bridge.js?v=0.1.1"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.1.0"></script>
-<script src="static/fx.js?v=0.1.0"></script>
-<script src="static/audio.js?v=0.1.0"></script>
-<script src="static/csbui.js?v=0.1.0"></script>
-<script src="static/hand.js?v=0.1.0"></script>
-<script src="static/linkfx.js?v=0.1.0"></script>
-<script src="static/theme.js?v=0.1.0"></script>
-<script src="static/ghud.js?v=0.1.0"></script>
-<script src="static/bxui.js?v=0.1.0"></script>
-<script src="static/teamui.js?v=0.1.0"></script>
-<script src="static/pieceui.js?v=0.1.0"></script>
-<script src="static/potui.js?v=0.1.0"></script>
-<script src="static/deckui.js?v=0.1.0"></script>
-<script src="static/pickui.js?v=0.1.0"></script>
-<script src="static/mobhud.js?v=0.1.0"></script>
-<script src="static/stageui.js?v=0.1.0"></script>
-<script src="static/compare.js?v=0.1.0"></script>
-<script src="static/labui.js?v=0.1.0"></script>
+<script src="static/postfx.js?v=0.1.1"></script>
+<script src="static/fx.js?v=0.1.1"></script>
+<script src="static/audio.js?v=0.1.1"></script>
+<script src="static/csbui.js?v=0.1.1"></script>
+<script src="static/hand.js?v=0.1.1"></script>
+<script src="static/linkfx.js?v=0.1.1"></script>
+<script src="static/theme.js?v=0.1.1"></script>
+<script src="static/ghud.js?v=0.1.1"></script>
+<script src="static/bxui.js?v=0.1.1"></script>
+<script src="static/teamui.js?v=0.1.1"></script>
+<script src="static/pieceui.js?v=0.1.1"></script>
+<script src="static/potui.js?v=0.1.1"></script>
+<script src="static/deckui.js?v=0.1.1"></script>
+<script src="static/pickui.js?v=0.1.1"></script>
+<script src="static/mobhud.js?v=0.1.1"></script>
+<script src="static/stageui.js?v=0.1.1"></script>
+<script src="static/compare.js?v=0.1.1"></script>
+<script src="static/labui.js?v=0.1.1"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
 <style>
 :root{
@@ -6381,7 +6381,7 @@ function cardHtml(c, big){
   const bindVal = c.bind_max ? Math.min(c.bind_max, Math.max(1, Number(c.bind || 0))) : 0;
   return `<div class="gcard cat-${cat}${divCls} ${big ? "" : (c.playable ? "" : "na")} ${!big && c.unplayable ? "unp" : ""} ${!big && sel && sel.uid === c.uid ? "sel" : ""}" data-uid="${c.uid}" ${big ? "" : tipAttr([{title: c.name, div: div || null, desc: descHtml}, ...(c.tips || []).filter(t => t.title !== c.name)], "card")}>
     ${artEl}<div class="top"></div>${eg}${deco}${rarImg}${crest}
-    <div class="cost ${!(c.x_cost || +c.cost < 0 || +c.base_cost < 0) ? (c.cost < c.base_cost ? "mod" : (c.cost > c.base_cost ? "up" : "")) : ""}">${(+c.cost === -2 || +c.base_cost === -2) ? "—" : (c.x_cost || +c.cost === -1) ? "X" : c.cost}</div>
+    <div class="cost ${c.cost != null && !(c.x_cost || +c.cost < 0 || +c.base_cost < 0) ? (c.cost < c.base_cost ? "mod" : (c.cost > c.base_cost ? "up" : "")) : ""}">${c.cost == null ? "" : (+c.cost === -2 || +c.base_cost === -2) ? "—" : (c.x_cost || +c.cost === -1) ? "X" : c.cost}</div>
     <div class="ttl"><b>${esc(c.name)}</b><span>${icon}${esc(CAT_LABEL[cat] || cat)}</span></div>
     <div class="who">${esc(c.owner_name)}${c.created ? " · created" : ""}</div>
     <div class="badges">${c.recall_left ? `<span class="b-rec" title="Retrieve: returns to hand ${c.recall_left} more time(s)">RETRIEVE ×${c.recall_left}</span>` : ""}${c.recall_reserved ? `<span class="b-rec">RETURNS NEXT TURN</span>` : ""}${c.linked ? `<span class="b-link" title="Linked: using a Linked card discards every other Linked card in hand">LINKED</span>` : ""}${c.collapse ? `<span class="b-col" title="Mental Breakdown card${c.collapse.replaces ? " (replaces " + esc(c.collapse.replaces) + ")" : ""}: use ${(c.collapse.used || 0) + 1} of ${c.collapse.need}">BREAKDOWN ${(c.collapse.used || 0) + 1}/${c.collapse.need}</span>` : ""}${(c.debuffs || []).length ? `<span class="b-cdb" title="Card debuffs: ${esc(c.debuffs.join(", "))}">DEBUFF ×${c.debuffs.length}</span>` : ""}${c.bind_max ? `<span class="b-bind${bindVal >= c.bind_max ? " max" : ""}" title="Bind stacks: ${bindVal} of ${c.bind_max}">Bind ${bindVal}/${c.bind_max}</span>` : ""}${c.retained ? "<span>Retain</span>" : ""}${c.inspired ? "<span>Inspired</span>" : ""}${c.tipera ? `<span class="b-fu" title="Form Upgrade: ${c.tipera.count} of ${c.tipera.max} stacks (each +100% to a random effect until played)">Form Upgrade ${c.tipera.count}/${c.tipera.max}</span>` : ""}${c.olga ? `<span class="b-olga" title="Rapacity: ${c.olga.count} of ${c.olga.max} (+1 each time a card applies Fracture or Agony; Reckoning deals +20% base damage per stack, then resets it)">Rapacity ${c.olga.count}/${c.olga.max}</span>` : ""}${c.removed_effs ? `<span class="b-rm" title="Duplicate: ${c.removed_effs} effect(s) of this card were removed and will not activate">${c.removed_effs} EFFECT${c.removed_effs > 1 ? "S" : ""} REMOVED</span>` : ""}${c.exhaust_left ? `<span title="${c.exhaust_left > 1 ? `Exhausted after ${c.exhaust_left} more uses` : "Exhausted when used"}">${exhaustLabel(c)}</span>` : ""}</div>
@@ -8082,7 +8082,7 @@ function bootNotify(phase, detail, ratio){
   if(!_bootRevealed && typeof SND !== "undefined" && SND.setBgmHold) SND.setBgmHold(true);
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.1.0"), import("./rigby-adapter.mjs?v=0.1.0")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.1.1"), import("./rigby-adapter.mjs?v=0.1.1")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

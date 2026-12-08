@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.1.0";
-import { fastClone } from "./vm.mjs?v=0.1.0";
+import { round2, round4 } from "./catalog.mjs?v=0.1.1";
+import { fastClone } from "./vm.mjs?v=0.1.1";
 
 export async function runReplaySummary(spec, actions, opts = {}) {
     const critMode = String(opts.crit_mode || "expected").toLowerCase();

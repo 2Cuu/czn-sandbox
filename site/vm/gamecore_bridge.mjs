@@ -13,11 +13,11 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.1.0";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.0";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.0";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.0";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.1.0";
+import { SSRAArchive } from "./ssra.mjs?v=0.1.1";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.1";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.1";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.1";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.1.1";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -32,7 +32,7 @@ function _collectCondStacks(se, ei, stackMap, out) {
   }
   return out;
 }
-import { runReplaySummary } from "./replay.mjs?v=0.1.0";
+import { runReplaySummary } from "./replay.mjs?v=0.1.1";
 
 export const EXPECTED_GAMECORE_BUILD = 198;
 const MAX_DIAG_ENTRIES = 64;
@@ -106,7 +106,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.1.0";
+    const tag = (preloaded && preloaded.buildTag) || "0.1.1";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -905,7 +905,29 @@ export class GamecoreBridge {
     return info;
   }
 
-  _applySpecStatuses(wt, spec) {
+  _eidolonCsIds() {
+    if (this._cachedEidCsIds) return this._cachedEidCsIds;
+    const s = new Set();
+    for (const row of this.db.getAllRows("eidolon_card_reward") || []) {
+      for (const ecs of this.db.toArray(row?.link_cs_id)) {
+        if (ecs && ecs !== "none") s.add(String(ecs));
+      }
+    }
+    this._cachedEidCsIds = s;
+    return s;
+  }
+
+  _resolveSpecUnitId(key, partyId, fallback = partyId) {
+    if (key == null || key === "") return fallback;
+    const k = String(key);
+    if (k === "party") return partyId;
+    return this.charUiToVm.get(k)
+      ?? this.monUiToVm.get(k)
+      ?? this.charResToVm.get(k)
+      ?? fallback;
+  }
+
+  _applySpecStatuses(wt, spec, preAppliedEidCs = null) {
     if (!spec) return;
     const b = wt.battle;
     const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
@@ -913,15 +935,7 @@ export class GamecoreBridge {
     const CS_ORIGIN = this.mods?.CS_ORIGIN || this.vm.importModule("gamecore/battle/continue_skill.js")?.CS_ORIGIN || { RELIC: "RELIC", BATTLE_START_CS: "BATTLE_START_CS" };
 
     const partyId = wt.battle.char.id;
-    const resolveUnitId = (key, fallback = partyId) => {
-      if (key == null || key === "") return fallback;
-      const k = String(key);
-      if (k === "party") return partyId;
-      return this.charUiToVm.get(k)
-        ?? this.monUiToVm.get(k)
-        ?? this.charResToVm.get(k)
-        ?? fallback;
-    };
+    const resolveUnitId = (key, fallback = partyId) => this._resolveSpecUnitId(key, partyId, fallback);
     const resolveOrigin = (name) => {
       if (name && CS_ORIGIN[name] !== undefined) return CS_ORIGIN[name];
       return CS_ORIGIN.BATTLE_START_CS ?? CS_ORIGIN.RELIC;
@@ -930,37 +944,53 @@ export class GamecoreBridge {
     // v2 pre-start spec: exact depth-0 starting statuses captured during build_battle()
     // before b.start() runs — no hardcoded status blocklist needed.
     if (Array.isArray(spec.root_statuses)) {
-      // Track CS already created natively by BattleCardProc.applyEidolonRewardCS during deck init
-      // so root_statuses do not double-stack eidolon counters (e.g. eid_lux_amt).
-      const nativeEidCs = new Map();
-      for (const dc of spec.deck || []) {
-        const ownerVm = this.charUiToVm.get(dc.owner) ?? this.charResToVm.get(String(dc.owner_char_id || ""));
-        for (const sid of dc.sparks || []) {
-          const eid = this.db.get("eidolon_card_reward", String(sid || ""));
-          if (!eid) continue;
-          for (const ecs of this.db.toArray(eid.link_cs_id)) {
-            if (!ecs || ecs === "none") continue;
-            const k = `${ownerVm ?? partyId}|${ecs}`;
-            nativeEidCs.set(k, (nativeEidCs.get(k) || 0) + 1);
+      // Track exact eidolon counter stacks (e.g. eid_lux_amt, eid_umbra_amt) already applied
+      // by pre-deck gear seeding and BattleCardProc.applyEidolonRewardCS, decrementing per
+      // consumed stack so gear engravings alongside Persona card engravings are never dropped.
+      const skipEidCs = new Map();
+      if (preAppliedEidCs instanceof Map) {
+        for (const [k, n] of preAppliedEidCs) if (n > 0) skipEidCs.set(k, n);
+      } else {
+        for (const dc of spec.deck || []) {
+          const resId = String(dc?.card_id || "");
+          if (!resId || !this.db.get("card", resId)) continue;
+          const ownerVm = this.charUiToVm.get(dc.owner) ?? this.charResToVm.get(String(dc.owner_char_id || ""));
+          for (const sid of dc.sparks || []) {
+            const eid = this.db.get("eidolon_card_reward", String(sid || ""));
+            if (!eid) continue;
+            for (const ecs of this.db.toArray(eid.link_cs_id)) {
+              if (!ecs || ecs === "none") continue;
+              const k = `${ownerVm ?? partyId}|${ecs}`;
+              skipEidCs.set(k, (skipEidCs.get(k) || 0) + 1);
+            }
           }
         }
       }
+      const hasLiveCs = (tgt, cid) => Object.values(b.csMap || {}).some(
+        (x) => x && !x.removed && Number(x.action_target_id) === tgt && x.res_id === cid
+      );
       for (const st of spec.root_statuses) {
         const csId = String(st?.cs_id || "");
         if (!csId || st.from_monster_init) continue;
         const prelimTarget = resolveUnitId(st.target, partyId);
+        let val = Number(st.value ?? 1);
         const eidKey = `${prelimTarget}|${csId}`;
-        const hasNativeEid = (nativeEidCs.get(eidKey) || 0) > 0
-          && Object.values(b.csMap || {}).some((x) => x && !x.removed && Number(x.action_target_id) === prelimTarget && x.res_id === csId);
-        if (hasNativeEid) continue;
-        let targetId = resolveUnitId(st.target, partyId);
+        const eidRem = skipEidCs.get(eidKey) || 0;
+        if (eidRem > 0 && hasLiveCs(prelimTarget, csId)) {
+          if (val <= eidRem) {
+            skipEidCs.set(eidKey, eidRem - val);
+            continue;
+          }
+          skipEidCs.set(eidKey, 0);
+          val -= eidRem;
+        }
+        let targetId = prelimTarget;
         const caster = resolveUnitId(st.caster, targetId);
         const csRow = this.db.get("cs", csId);
         const ownType = String(csRow?.own_type || "");
         if ((ownType === "OWN_TEAM" || ownType === "OWN_TYPE_TEAM") && this.charVmToUi.has(targetId)) {
           targetId = partyId;
         }
-        const val = Number(st.value ?? 1);
         const origin = resolveOrigin(st.origin);
         const addOpts = { origin };
         if (st.from_potential) addOpts.fromPotential = String(st.from_potential);
@@ -1680,8 +1710,95 @@ export class GamecoreBridge {
     this._diag.skippedCards = [];
     const stageAll = wt.battle_stage_worktable?.battle_stage?.all;
     if (Array.isArray(stageAll)) stageAll.length = 0;
-    let cardSeq = 100;
+    // Pre-apply non-card (equipment/relic) eidolon counters (eid_lux_amt / eid_umbra_amt) before
+    // deck card creation: cu_owr_eid_{lux,umbra}_amt_ge0{3,4,5} use CONDITION_OWN_CHAR_CS_AMOUNT
+    // + CONDITION_UNIT_CHAR + [include_regist], where addTermValue emits party owner_id instead
+    // of caster_id, so thresholds evaluate solely against stacks live during applyEidolonRewardEffect.
+    const preAppliedEidCs = new Map();
     const specDeck = Array.isArray(spec.deck) && spec.deck.length ? spec.deck : null;
+    const eidCsIds = this._eidolonCsIds();
+    const eidCardCount = new Map();
+    const plannedNativeEid = new Map();
+    if (specDeck && eidCsIds.size > 0) {
+      for (const dc of specDeck) {
+        const resId = String(dc.card_id || "");
+        if (!resId || !db.get("card", resId)) continue;
+        const ownerVm = this.charUiToVm.get(dc.owner)
+          ?? this.charResToVm.get(String(dc.owner_char_id || ""))
+          ?? 1;
+        let hasEid = false;
+        for (const sid of dc.sparks || []) {
+          const eid = db.get("eidolon_card_reward", String(sid || ""));
+          if (!eid) continue;
+          hasEid = true;
+          for (const ecs of db.toArray(eid.link_cs_id)) {
+            if (!ecs || ecs === "none") continue;
+            const k = `${ownerVm}|${ecs}`;
+            plannedNativeEid.set(k, (plannedNativeEid.get(k) || 0) + 1);
+          }
+        }
+        if (hasEid) eidCardCount.set(ownerVm, (eidCardCount.get(ownerVm) || 0) + 1);
+      }
+    }
+    if (Array.isArray(spec.root_statuses) && eidCsIds.size > 0) {
+      const partyId = wt.battle.char.id;
+      const rootEidMeta = new Map();
+      for (const st of spec.root_statuses) {
+        const csId = String(st?.cs_id || "");
+        if (!csId || st.from_monster_init || !eidCsIds.has(csId)) continue;
+        const tgt = this._resolveSpecUnitId(st.target, partyId, partyId);
+        const caster = this._resolveSpecUnitId(st.caster, partyId, tgt);
+        const val = Number(st.value ?? 1);
+        if (!(val > 0)) continue;
+        const k = `${tgt}|${csId}`;
+        const ent = rootEidMeta.get(k) || { tgt, csId, caster, origin: st.origin, total: 0 };
+        ent.total += val;
+        if (st.origin) ent.origin = st.origin;
+        rootEidMeta.set(k, ent);
+      }
+      if (rootEidMeta.size > 0) {
+        const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
+        const MATHSIGN = this.mods?.MATHSIGN || this.vm.importModule("gamecore/battle/skill_effect_enums.js")?.MATHSIGN || { MATHSIGN_ADD: "MATHSIGN_ADD" };
+        const CS_ORIGIN = this.mods?.CS_ORIGIN || this.vm.importModule("gamecore/battle/continue_skill.js")?.CS_ORIGIN || { RELIC: "RELIC", BATTLE_START_CS: "BATTLE_START_CS" };
+        for (const [k, ent] of rootEidMeta) {
+          const extra = ent.total - (plannedNativeEid.get(k) || 0);
+          if (!(extra > 0)) continue;
+          const origin = (ent.origin && CS_ORIGIN[ent.origin] !== undefined)
+            ? CS_ORIGIN[ent.origin]
+            : (CS_ORIGIN.BATTLE_START_CS ?? CS_ORIGIN.RELIC);
+          let rem = extra;
+          while (rem > 0) {
+            const step = rem >= 1 ? 1 : rem;
+            try {
+              csp.procAddCS(
+                wt, ent.tgt, ent.csId, step, ent.caster, false,
+                MATHSIGN.MATHSIGN_ADD, false, true, ent.caster, -1, { origin },
+              );
+              preAppliedEidCs.set(k, (preAppliedEidCs.get(k) || 0) + step);
+            } catch (e) {
+              this._recordWarning("pre_eid_status", `${ent.csId} on ${ent.tgt}: ${e?.message || e}`);
+              break;
+            }
+            rem -= step;
+          }
+        }
+      }
+    }
+
+    const recordNativeEid = (ownerVm, rids) => {
+      for (const rid of rids || []) {
+        const eid = db.get("eidolon_card_reward", String(rid || ""));
+        if (!eid) continue;
+        for (const ecs of db.toArray(eid.link_cs_id)) {
+          if (!ecs || ecs === "none") continue;
+          const k = `${ownerVm}|${ecs}`;
+          preAppliedEidCs.set(k, (preAppliedEidCs.get(k) || 0) + 1);
+        }
+      }
+    };
+
+    let cardSeq = 100;
+    const deferredEid = [];
     if (specDeck) {
       for (const dc of specDeck) {
         const resId = String(dc.card_id || "");
@@ -1695,7 +1812,21 @@ export class GamecoreBridge {
             id, res_id: resId, char_id: ownerVm,
             ...this._sparkCardInfo(dc),
           };
-          const card = bcp.createBattleCard(wt, cardInfo);
+          const rids = cardInfo.eidolon_reward_ids;
+          const deferMulti = Array.isArray(rids) && rids.length > 0 && (eidCardCount.get(ownerVm) || 0) > 1
+            && typeof bcp.applyEidolonRewardCS === "function"
+            && typeof bcp.applyEidolonRewardEffect === "function";
+          const createInfo = deferMulti
+            ? { ...cardInfo, eidolon_reward_ids: undefined, eidolon_slot_type_define_id: undefined }
+            : cardInfo;
+          const card = bcp.createBattleCard(wt, createInfo);
+          if (deferMulti) {
+            card.eidolon_reward_ids = rids.slice();
+            card.eidolon_slot_type_define_id = cardInfo.eidolon_slot_type_define_id;
+            deferredEid.push({ card, ownerVm, rids });
+          } else if (Array.isArray(rids) && rids.length > 0) {
+            recordNativeEid(ownerVm, rids);
+          }
           if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
           else card.card_place = CARD_PLACE.CARD_PLACE_DECK;
           if (Array.isArray(stageAll)) stageAll.push(fastClone(cardInfo));
@@ -1705,6 +1836,29 @@ export class GamecoreBridge {
           const reason = String(e?.message || e);
           this._diag.skippedCards.push({ card_id: resId, reason });
           this._recordWarning("skipped_card", `${resId}: ${reason}`);
+        }
+      }
+      // Two-pass eidolon registration for units with 2+ Persona cards so every copy checks
+      // [include_regist] thresholds against the unit's full combined counter total.
+      if (deferredEid.length > 0) {
+        for (const d of deferredEid) {
+          for (const rid of d.rids) {
+            try {
+              bcp.applyEidolonRewardCS(wt, d.card.id, rid);
+              recordNativeEid(d.ownerVm, [rid]);
+            } catch (e) {
+              this._recordWarning("eid_reward_cs", `${d.card.res_id}/${rid}: ${e?.message || e}`);
+            }
+          }
+        }
+        for (const d of deferredEid) {
+          for (const rid of d.rids) {
+            try {
+              bcp.applyEidolonRewardEffect(wt, d.card.id, rid);
+            } catch (e) {
+              this._recordWarning("eid_reward_eff", `${d.card.res_id}/${rid}: ${e?.message || e}`);
+            }
+          }
         }
       }
     }
@@ -1806,7 +1960,7 @@ export class GamecoreBridge {
     }
 
     this._initEpDeck(wt, bcp, spec);
-    this._applySpecStatuses(wt, spec);
+    this._applySpecStatuses(wt, spec, preAppliedEidCs);
     if (Array.isArray(spec.singularity_cs_infos) && spec.singularity_cs_infos.length) {
       const sInfos = spec.singularity_cs_infos
         .filter((s) => s && s.cs_res_id && s.condition_id)

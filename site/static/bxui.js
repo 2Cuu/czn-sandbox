@@ -92,10 +92,26 @@ const BX = (() => {
       for(const s of row.querySelectorAll(".bx-eqr [data-s]")) s.onclick = ev => { ev.stopPropagation(); const {cur} = gearOf(m, ty);
         if(cur){ cur.star = +s.dataset.s; console.info("[bx] gear", ty, "star", cur.star); onChange(); } };
       const pk = row.querySelector(".bx-pick"); if(pk) picker(pk, m, ty, st, onChange, host);
-      const eb = row.querySelector("[data-engadd]"); if(eb) eb.onclick = ev => { ev.stopPropagation(); st.eng = st.eng === ty ? "" : ty; gear(host, m, st, onChange); };
-      const el = row.querySelector(".bx-engl"); if(el){ const S = SEA.meta, s = m.season;
-        engPick(el, S.gear_engraves.filter(o => s == null || o.season === s), {kinds: s == null ? null : undefined, onPick: id => { const {cur} = gearOf(m, ty);
-          if(cur && id){ cur.engrave = (cur.engrave || []).concat([id]); console.info("[bx] gear", ty, "engrave", id); } st.eng = ""; onChange(); }}); }
+      const eb = row.querySelector("[data-engadd]"); if(eb) eb.onclick = ev => {
+        ev.stopPropagation();
+        const opening = st.eng !== ty;
+        st.eng = opening ? ty : "";
+        gear(host, m, st, onChange);
+        if(opening){
+          const openEl = host.querySelector(`.bx-eq[data-ty="${ty}"] .bx-engl`);
+          const q = openEl && openEl.querySelector(".bx-q");
+          if(q) q.focus({preventScroll: true});
+          if(openEl && openEl.scrollIntoView) openEl.scrollIntoView({block: "nearest"});
+        }
+      };
+      const el = row.querySelector(".bx-engl"); if(el){ const S = SEA.meta, s = m.season, {cur: curG} = gearOf(m, ty);
+        const used = {}; for(const eid of (curG && curG.engrave) || []) used[eid] = (used[eid] || 0) + 1;
+        engPick(el, S.gear_engraves.filter(o => s == null || o.season === s), {
+          used, showSeason: s == null,
+          onClose: () => { st.eng = ""; gear(host, m, st, onChange); },
+          onPick: id => { const {cur} = gearOf(m, ty);
+            if(cur && id){ cur.engrave = (cur.engrave || []).concat([id]); console.info("[bx] gear", ty, "engrave", id); } st.eng = ""; onChange(); }
+        }); }
       for(const x of row.querySelectorAll("[data-engx]")) x.onclick = ev => { ev.stopPropagation(); const {cur} = gearOf(m, ty);
         if(!cur) return; cur.engrave = (cur.engrave || []).filter((_, k) => k !== +x.dataset.engx); if(!cur.engrave.length) delete cur.engrave; onChange(); };
       const hs = row.querySelector("[data-ham]"); if(hs) hs.onchange = () => { const {cur} = gearOf(m, ty); if(!cur) return;
@@ -113,7 +129,7 @@ const BX = (() => {
     if(!showEng && !showHam) return "";
     const off = sea => s != null && sea != null && sea !== s ? ` <i class="dk-rule">Season ${sea}</i>` : "";
     const chips = eng.map((id, k) => { const o = eo.find(x => x.id === id);
-      return `<span class="bx-chipx" title="${esc(o ? o.text : id)}">${o && o.icon ? `<img class="sea-ic" src="${img(o.icon)}" alt="">` : ""}<em>${esc(o ? o.type : "?")}</em> ${esc(o ? o.text : id)}${off(o && o.season)}<button data-engx="${k}" title="Remove this engraving">×</button></span>`; }).join("");
+      return `<span class="bx-chipx" data-kind="${esc(o ? o.kind : "")}" title="${esc(o ? `${o.type}: ${o.text} (${o.id})` : id)}">${o && o.icon ? `<img class="sea-ic" src="${img(o.icon)}" alt="">` : ""}<em>${esc(o ? o.type : "?")}</em><span class="bx-chipt">${esc(o ? o.text : id)}${off(o && o.season)}</span><button data-engx="${k}" title="Remove this engraving">×</button></span>`; }).join("");
     const same = GEAR.meta.gear.filter(x => x.type === it.type && x.id !== it.id && (!x.chaos || ham.includes(x.id)));
     const kinds = [...new Set(offer.map(o => o.type))].join(" / ");
     return `<div class="bx-eqx">${showEng ? `<div class="bx-eqxk">Engravings <small>${kinds ? esc(kinds) + " · " : ""}${s == null ? "Season 2 arena, Season 3 Lux / Umbra" : `deck season ${s}`}</small></div>${chips}
@@ -121,20 +137,149 @@ const BX = (() => {
       ${showHam ? `<div class="bx-eqxk">God's Hammer <small>${it.hammer ? "adds another item's effect at this item's stars" : "<i class='dk-rule'>the game does not allow it on this item (allowed here)</i>"}${off(2)}</small></div>
       <select data-ham title="God's Hammer"><option value="">none</option>${same.map(x => `<option value="${esc(x.id)}" ${ham[0] === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""}</div>`;
   }
-  // B225 (U158): engraving list with the game's Lux / Umbra (and arena) icons -- tabs per type, click = pick.
-  //   opts: [{id, kind, type, icon, text, fits?}], o.cur = the set id, o.onPick(id or "")
+  // B225 (U158): shared engraving picker (gear & Persona cards) with search, type tabs, and keyboard nav.
+  //   opts: [{id, kind, type, icon, text, fits?, classes?, cats?, season?}]
+  //   o: {cur?, kind?, used?, showSeason?, onPick(id or ""), onClose?()}
+  const CAT_WORDS = {CARD_ATK: "attack atk", CARD_SKILL: "skill", CARD_UPGRADE: "upgrade"};
+  function hlText(str, terms){
+    const lead = /^((?:Lux|Umbra) Engraving \d+:|Attunement:)\s*/.exec(str);
+    const body = lead ? str.slice(lead[0].length) : str;
+    const mark = s => {
+      if(!terms.length) return esc(s);
+      const re = new RegExp(terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
+      let out = "", last = 0, m;
+      while((m = re.exec(s))){
+        if(m.index > last) out += esc(s.slice(last, m.index));
+        out += `<mark class="sea-hl">${esc(m[0])}</mark>`;
+        last = m.index + m[0].length;
+        if(!m[0].length) re.lastIndex++;
+      }
+      return out + esc(s.slice(last));
+    };
+    return (lead ? `<b class="sea-lead">${mark(lead[1])}</b> ` : "") + mark(body);
+  }
   function engPick(box, opts, o){
     const kinds = [...new Set(opts.map(x => x.kind))];
-    let k = box.dataset.k && kinds.includes(box.dataset.k) ? box.dataset.k : (o.kind && kinds.includes(o.kind) ? o.kind : kinds[0]);
-    const paint = () => {
-      const ty = kinds.map(x => { const f = opts.find(y => y.kind === x) || {};
-        return `<button class="sea-tab ${x === k ? "on" : ""}" data-k="${esc(x)}">${f.icon ? `<img class="sea-ic" src="${img(f.icon)}" alt="">` : ""}${esc(f.type || x)} <small>${opts.filter(y => y.kind === x).length}</small></button>`; }).join("");
-      box.innerHTML = `<div class="sea-tabs">${ty}${o.cur != null ? `<button class="sea-tab sea-none" data-pick="">— empty —</button>` : ""}</div><div class="sea-list">`
-        + opts.filter(x => x.kind === k).map(x => `<button class="sea-opt ${x.id === o.cur ? "on" : ""}" data-pick="${esc(x.id)}" title="${esc(x.id)}">${x.icon ? `<img class="sea-ic" src="${img(x.icon)}" alt="">` : ""}<span>${x.fits === false ? `<i class="dk-rule">does not fit this card</i> ` : ""}${esc(x.text)}${x.classes && x.classes.length ? ` <small>(${esc(x.classes.join("/"))})</small>` : ""}</span></button>`).join("") + `</div>`;
-      for(const b of box.querySelectorAll(".sea-tab[data-k]")) b.onclick = ev => { ev.stopPropagation(); k = box.dataset.k = b.dataset.k; paint(); };
-      for(const b of box.querySelectorAll("[data-pick]")) b.onclick = ev => { ev.stopPropagation(); o.onPick(b.dataset.pick); };
+    const hasFit = opts.some(x => x.fits === false);
+    const indexed = opts.map(x => {
+      const vis = [
+        x.text || "", x.type || "", x.kind || "",
+        (x.classes || []).join(" "),
+        (x.cats || []).map(c => CAT_WORDS[c] || c).join(" "),
+        x.season != null ? `s${x.season} season ${x.season}` : "",
+      ].join(" ").toLowerCase();
+      const id = (x.id || "").toLowerCase();
+      return {x, vis, hay: id ? `${vis} ${id}` : vis};
+    });
+    const validK = v => v === "all" || kinds.includes(v);
+    let k = box.dataset.k && validK(box.dataset.k)
+      ? box.dataset.k
+      : (o.kind && kinds.includes(o.kind) ? o.kind : (kinds.length > 1 ? "all" : kinds[0]));
+    let q = "", fitOnly = false, hi = -1;
+    const used = o.used || {};
+    box.classList.add("sea-pk");
+    box.innerHTML = `<div class="sea-pkh">`
+      + `<input class="bx-q" type="search" autocomplete="off" spellcheck="false" placeholder="search ${opts.length} engravings…">`
+      + (hasFit ? `<label class="sea-fit" title="Hide engravings for other card types"><input type="checkbox"> Fits only</label>` : "")
+      + (o.cur ? `<button class="bx-un sea-clr" data-pick="" title="Clear this slot">Clear</button>` : "")
+      + `</div><div class="sea-tabs"></div><div class="sea-list"></div>`;
+    const inp = box.querySelector(".bx-q");
+    const tabsEl = box.querySelector(".sea-tabs");
+    const listEl = box.querySelector(".sea-list");
+    const fitCb = box.querySelector(".sea-fit input");
+    const clrBtn = box.querySelector(".sea-clr");
+    if(clrBtn) clrBtn.onclick = ev => { ev.stopPropagation(); o.onPick(""); };
+
+    const termsOf = s => s.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const poolMatch = terms => indexed.filter(({x, hay}) => (!fitOnly || x.fits !== false) && (!terms.length || terms.every(t => hay.includes(t))));
+    const sortOpts = (arr, terms) => arr.slice().sort((a, b) => {
+      const fa = a.x.fits === false ? 1 : 0, fb = b.x.fits === false ? 1 : 0;
+      if(fa !== fb) return fa - fb;
+      if(terms.length){
+        const va = terms.every(t => a.vis.includes(t)) ? 0 : 1;
+        const vb = terms.every(t => b.vis.includes(t)) ? 0 : 1;
+        if(va !== vb) return va - vb;
+      }
+      return 0;
+    }).map(e => e.x);
+    const syncHi = () => {
+      const items = listEl.querySelectorAll(".sea-opt");
+      items.forEach((b, i) => b.classList.toggle("kb", i === hi));
+      if(hi >= 0 && items[hi]) items[hi].scrollIntoView({block: "nearest"});
     };
-    paint();
+    const render = () => {
+      const terms = termsOf(q);
+      const baseTotal = fitOnly ? opts.filter(x => x.fits !== false).length : opts.length;
+      const pool = poolMatch(terms);
+      inp.placeholder = `search ${baseTotal} engravings…`;
+      if(kinds.length > 1){
+        const allTab = `<button class="sea-tab ${k === "all" ? "on" : ""}" data-k="all">All <small>${pool.length}</small></button>`;
+        const kTabs = kinds.map(x => {
+          const f = opts.find(y => y.kind === x) || {};
+          const n = pool.filter(e => e.x.kind === x).length;
+          return `<button class="sea-tab ${x === k ? "on" : ""}${terms.length && !n ? " zero" : ""}" data-k="${esc(x)}" data-kind="${esc(x)}">${f.icon ? `<img class="sea-ic" src="${img(f.icon)}" alt="">` : ""}${esc(f.type || x)} <small>${n}</small></button>`;
+        }).join("");
+        tabsEl.innerHTML = allTab + kTabs;
+        tabsEl.style.display = "";
+      } else {
+        tabsEl.innerHTML = "";
+        tabsEl.style.display = "none";
+      }
+      const list = sortOpts(k === "all" ? pool : pool.filter(e => e.x.kind === k), terms);
+      hi = terms.length && list.length ? 0 : -1;
+      if(list.length){
+        listEl.innerHTML = list.map((x, i) => {
+          const isCur = o.cur && x.id === o.cur;
+          const cnt = used[x.id] || 0;
+          const meta = [];
+          if(k === "all" && kinds.length > 1 && x.type) meta.push(`<em class="sea-tag" data-kind="${esc(x.kind)}">${esc(x.type)}</em>`);
+          if(x.classes && x.classes.length) meta.push(`<span>${esc(x.classes.map(c => c[0].toUpperCase() + c.slice(1)).join(" / "))}</span>`);
+          if(o.showSeason && x.season != null) meta.push(`<span>S${x.season}</span>`);
+          if(x.fits === false) meta.push(`<i class="dk-rule">off-type</i>`);
+          if(cnt > 0) meta.push(`<b class="sea-cnt">×${cnt} on item</b>`);
+          if(isCur) meta.push(`<b class="sea-cur">active</b>`);
+          return `<button class="sea-opt${isCur ? " on" : ""}${x.fits === false ? " dim" : ""}${i === hi ? " kb" : ""}" data-pick="${esc(x.id)}" data-kind="${esc(x.kind)}" title="${esc(x.id)}">`
+            + (x.icon ? `<img class="sea-ic" src="${img(x.icon)}" alt="">` : "")
+            + `<span class="sea-txt"><span class="sea-body">${hlText(x.text || x.id, terms)}</span>${meta.length ? `<small class="sea-meta">${meta.join(" · ")}</small>` : ""}</span></button>`;
+        }).join("");
+      } else if(k !== "all" && pool.length){
+        const f = opts.find(y => y.kind === k) || {};
+        listEl.innerHTML = `<div class="sea-empty">No matches in ${esc(f.type || k)} · <button class="sea-showall" type="button">show ${pool.length} in All</button></div>`;
+        const sa = listEl.querySelector(".sea-showall");
+        if(sa) sa.onclick = ev => { ev.stopPropagation(); k = box.dataset.k = "all"; render(); inp.focus({preventScroll: true}); };
+      } else if(fitOnly && terms.length && indexed.some(({hay}) => terms.every(t => hay.includes(t)))){
+        listEl.innerHTML = `<div class="sea-empty">No fitting matches · <button class="sea-showall" type="button">include off-type</button></div>`;
+        const sa = listEl.querySelector(".sea-showall");
+        if(sa) sa.onclick = ev => { ev.stopPropagation(); fitOnly = false; if(fitCb) fitCb.checked = false; render(); inp.focus({preventScroll: true}); };
+      } else {
+        listEl.innerHTML = `<div class="bx-empty">nothing matches</div>`;
+      }
+      for(const b of tabsEl.querySelectorAll(".sea-tab[data-k]")) b.onclick = ev => {
+        ev.stopPropagation(); k = box.dataset.k = b.dataset.k; render(); inp.focus({preventScroll: true});
+      };
+      for(const b of listEl.querySelectorAll("[data-pick]")) b.onclick = ev => {
+        ev.stopPropagation(); o.onPick(b.dataset.pick);
+      };
+    };
+    render();
+    inp.onclick = ev => ev.stopPropagation();
+    inp.oninput = () => { q = inp.value; render(); };
+    inp.onkeydown = ev => {
+      const items = listEl.querySelectorAll(".sea-opt");
+      if(ev.key === "Escape"){
+        ev.preventDefault(); ev.stopPropagation();
+        if(q){ q = inp.value = ""; render(); }
+        else if(o.onClose) o.onClose();
+      } else if(ev.key === "ArrowDown" && items.length){
+        ev.preventDefault(); hi = (hi + 1) % items.length; syncHi();
+      } else if(ev.key === "ArrowUp" && items.length){
+        ev.preventDefault(); hi = hi <= 0 ? items.length - 1 : hi - 1; syncHi();
+      } else if(ev.key === "Enter"){
+        const target = (hi >= 0 && items[hi]) || items[0];
+        if(target){ ev.preventDefault(); ev.stopPropagation(); o.onPick(target.dataset.pick); }
+      }
+    };
+    if(fitCb) fitCb.onchange = () => { fitOnly = fitCb.checked; render(); inp.focus({preventScroll: true}); };
   }
   function picker(box, m, ty, st, onChange, host){
     const {it} = gearOf(m, ty);
@@ -192,30 +337,87 @@ window.SEA = window.SEA || {meta: null, _p: null, async load(){
     .finally(() => { this._p = null; });
   return this._p; }};
 document.head.insertAdjacentHTML("beforeend", `<style>
-.bx-eqx{margin:6px 0 2px;padding:6px 8px;border-top:1px solid rgba(120,160,220,.15);display:flex;flex-direction:column;gap:4px}
-.bx-eqxk{font-size:11px;color:#9fb3d1}.bx-eqxk small{color:#6f819c;margin-left:4px}
-.bx-eqx select{background:#0e141d;color:#d8e2f0;border:1px solid #2a3a52;border-radius:4px;padding:3px 4px;font-size:12px;max-width:100%}
-.bx-chipx{display:flex;align-items:flex-start;gap:6px;font-size:12px;background:rgba(80,140,255,.08);border:1px solid rgba(120,170,255,.25);border-radius:4px;padding:3px 6px;color:#cfe0ff}
-.bx-chipx em{font-style:normal;color:#78d2ff;white-space:nowrap}.bx-chipx button{margin-left:auto;background:none;border:0;color:#ff8a8a;cursor:pointer}
-.dk-sea select,.dk-sea input{background:#0e141d;color:#d8e2f0;border:1px solid #2a3a52;border-radius:4px;padding:3px 4px;font-size:12px}
-.dk-sea select{max-width:260px}.dk-sea input{width:58px}
-/* B225: season selector, engraving picker with icons, Desire steppers, Memory grades */
-.sea-ic{width:18px;height:18px;object-fit:contain;flex:0 0 auto;vertical-align:middle}
-.bx-chipx .sea-ic{width:16px;height:16px}
-.bx-engadd{align-self:flex-start;background:#121a28;color:#cfe0ff;border:1px solid #2a3a52;border-radius:4px;padding:3px 8px;font-size:12px;cursor:pointer}
-.sea-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
-.sea-tab{display:flex;align-items:center;gap:5px;background:#101623;color:#b9c7dc;border:1px solid #27344b;border-radius:4px;padding:3px 8px;font-size:12px;cursor:pointer}
-.sea-tab.on{background:#1d2a44;color:#fff;border-color:#4a6aa8}.sea-tab small{opacity:.6}
-.sea-list{display:flex;flex-direction:column;gap:3px;max-height:260px;overflow-y:auto;scrollbar-width:thin}
-.sea-opt{display:flex;align-items:flex-start;gap:7px;text-align:left;background:#0e141d;color:#d8e2f0;border:1px solid #223047;border-radius:4px;padding:4px 7px;font-size:12px;line-height:1.35;cursor:pointer}
-.sea-opt:hover{border-color:#4a6aa8;background:#131c2b}.sea-opt.on{border-color:#7aa2ff;background:#18233a}
-.sea-opt small{color:#7d8ca5}
+.bx-eqx{margin:4px 0 0;padding:7px 9px;border-top:1px solid rgba(255,255,255,.075);display:flex;flex-direction:column;gap:5px}
+.bx-eqxk{font-size:11px;font-weight:600;color:#9aa4b8;letter-spacing:.02em}.bx-eqxk small{font-weight:400;color:#6f788c;margin-left:4px}
+.bx-eqx select{background:#0b0d11;color:#e6eaf2;border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:5px 8px;font-size:12px;max-width:100%;outline:none}
+.bx-eqx select:focus{border-color:var(--acc,#f2741f)}
+.bx-chipx{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.38;background:#10131b;border:1px solid rgba(255,255,255,.10);border-left:2.5px solid #6f88b8;border-radius:6px;padding:5px 7px;color:#dce2ee}
+.bx-chipx[data-kind="lux"]{border-color:rgba(232,197,107,.22);border-left:2.5px solid #e8c56b;background:rgba(232,197,107,.06)}
+.bx-chipx[data-kind="umbra"]{border-color:rgba(179,140,255,.22);border-left:2.5px solid #b38cff;background:rgba(179,140,255,.06)}
+.bx-chipx[data-kind="arena"]{border-color:rgba(242,116,31,.22);border-left:2.5px solid #f2741f;background:rgba(242,116,31,.06)}
+.bx-chipx em{font-style:normal;font-size:11px;font-weight:600;color:#9bb3db;white-space:nowrap;margin-top:1px}
+.bx-chipx[data-kind="lux"] em{color:#f0d27d}
+.bx-chipx[data-kind="umbra"] em{color:#c9adff}
+.bx-chipx[data-kind="arena"] em{color:#f79a52}
+.bx-chipt{flex:1;min-width:0}
+.bx-chipx button{margin-left:auto;background:none;border:0;color:#8e96a8;font-size:15px;line-height:1;padding:0 3px;cursor:pointer;flex:0 0 auto;border-radius:4px}
+.bx-chipx button:hover{color:#ff8a8a;background:rgba(255,110,110,.12)}
+.dk-sea select,.dk-sea input[type="number"]{background:#0b0d11;color:#e6eaf2;border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:4px 6px;font-size:12px}
+.dk-sea select{max-width:260px}.dk-sea input[type="number"]{width:58px}
+/* B225: season selector, shared engraving picker with search & icons, Desire steppers, Memory grades */
+.sea-ic{width:19px;height:19px;object-fit:contain;flex:0 0 auto;vertical-align:middle}
+.bx-chipx .sea-ic{width:16px;height:16px;margin-top:1px}
+.bx-engadd{align-self:flex-start;background:#171b24;color:#d6dce8;border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;transition:border-color .12s,background .12s}
+.bx-engadd:hover{border-color:rgba(242,116,31,.55);background:#1d2230;color:#fff}
+.sea-pk{margin-top:4px;padding:8px;background:#0d1017;border:1px solid rgba(255,255,255,.11);border-radius:8px;display:flex;flex-direction:column;gap:6px}
+.sea-pkh{display:flex;gap:6px;align-items:center;min-width:0}
+.sea-pkh .bx-q{flex:1 1 0;min-width:0;width:auto;padding:6px 9px;font-size:12.5px}
+.sea-fit{font-size:11.5px;white-space:nowrap;color:#a3acc0;flex-shrink:0;display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+.sea-fit input{margin:0;width:auto;accent-color:var(--acc,#f2741f);cursor:pointer}
+.sea-clr{flex-shrink:0;white-space:nowrap;padding:5px 9px;font-size:11.5px;border-radius:6px;background:#1a151b;border:1px solid rgba(255,130,130,.28);color:#ff9c9c;cursor:pointer}
+.sea-clr:hover{border-color:#ff8a8a;background:#26191f}
+.sea-tabs{display:flex;flex-wrap:wrap;gap:4px}
+.sea-tab{display:inline-flex;align-items:center;gap:5px;background:#141821;color:#a8b1c4;border:1px solid rgba(255,255,255,.09);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;transition:border-color .1s,background .1s,color .1s}
+.sea-tab:hover{color:#edf1f7;border-color:rgba(255,255,255,.22);background:#1a1f2c}
+.sea-tab.on{background:rgba(242,116,31,.16);color:#fff;border-color:rgba(242,116,31,.65)}
+.sea-tab[data-kind="lux"].on{background:rgba(232,197,107,.15);border-color:rgba(232,197,107,.65);color:#fff6d6}
+.sea-tab[data-kind="umbra"].on{background:rgba(179,140,255,.16);border-color:rgba(179,140,255,.65);color:#f1e8ff}
+.sea-tab[data-kind="arena"].on{background:rgba(242,116,31,.16);border-color:rgba(242,116,31,.65);color:#ffebd9}
+.sea-tab.zero:not(.on){opacity:.45}
+.sea-tab .sea-ic{width:15px;height:15px}
+.sea-tab small{font-variant-numeric:tabular-nums;opacity:.68;font-size:11px}
+.sea-list{display:flex;flex-direction:column;gap:3px;max-height:280px;overflow-y:auto;scrollbar-width:thin;padding-right:2px}
+.sea-opt{display:flex;align-items:flex-start;gap:8px;text-align:left;background:#121620;color:#e0e5ef;border:1px solid rgba(255,255,255,.06);border-radius:6px;padding:6px 8px;font-size:12.5px;line-height:1.38;cursor:pointer;transition:border-color .08s,background .08s}
+.sea-opt .sea-ic{margin-top:1px}
+.sea-opt:hover,.sea-opt.kb{border-color:rgba(242,116,31,.52);background:#181d2a}
+.sea-opt[data-kind="lux"]:hover,.sea-opt[data-kind="lux"].kb{border-color:rgba(232,197,107,.55);background:rgba(232,197,107,.08)}
+.sea-opt[data-kind="umbra"]:hover,.sea-opt[data-kind="umbra"].kb{border-color:rgba(179,140,255,.55);background:rgba(179,140,255,.09)}
+.sea-opt.on{border-color:var(--acc,#f2741f);background:rgba(242,116,31,.14)}
+.sea-opt[data-kind="lux"].on{border-color:#e8c56b;background:rgba(232,197,107,.14)}
+.sea-opt[data-kind="umbra"].on{border-color:#b38cff;background:rgba(179,140,255,.15)}
+.sea-opt.dim{opacity:.62}.sea-opt.dim:hover{opacity:.95}
+.sea-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sea-body{display:block}
+.sea-lead{font-weight:600;color:#f5f7fb}
+.sea-opt[data-kind="lux"] .sea-lead{color:#f3d684}
+.sea-opt[data-kind="umbra"] .sea-lead{color:#d1b8ff}
+.sea-hl{background:rgba(242,174,66,.28);color:#fff;border-radius:2px;padding:0 1px}
+.sea-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:11px;color:#7f8a9f;line-height:1.25}
+.sea-tag{font-style:normal;font-weight:600;color:#9aa6be}
+.sea-tag[data-kind="lux"]{color:#e8c56b}.sea-tag[data-kind="umbra"]{color:#c2a3ff}.sea-tag[data-kind="arena"]{color:#f59852}
+.sea-cnt{color:#c9d4ea;font-weight:600}.sea-cur{color:#ffcf7a;font-weight:600}
+.sea-empty{padding:14px 8px;text-align:center;font-size:12px;color:#8590a5}
+.sea-showall{background:none;border:0;color:#f7a25a;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;padding:0}
+.sea-showall:hover{color:#ffc48c}
 .dk-season{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:#9fb3d1}
 .dk-season .sx-chip{padding:2px 9px;font-size:12px}
-.sea-lu{display:flex;gap:10px;align-items:center;font-size:12px;color:#c9d6ea;margin:2px 0 6px}
-.sea-lu span{display:flex;align-items:center;gap:4px}.sea-lu b.bad{color:#ff8a7a}
-.sea-slot{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:#0e141d;color:#d8e2f0;border:1px solid #223047;border-radius:4px;padding:5px 8px;font-size:12px;cursor:pointer;margin:2px 0}
-.sea-slot.open{border-color:#7aa2ff}.sea-slot b{white-space:nowrap;color:#9fb3d1;font-weight:600}
+.sea-lu{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:#c9d6ea;margin:2px 0 7px}
+.sea-lu span{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px;background:#11141b;border:1px solid rgba(255,255,255,.08)}
+.sea-lu b{font-variant-numeric:tabular-nums}.sea-lu b.bad{color:#ff8a7a}
+.sea-lu small{color:#768196;font-size:11px}
+.sea-slot-row{display:flex;align-items:stretch;gap:4px;margin:3px 0}
+.sea-slot{flex:1;min-width:0;display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;background:#11141b;color:#e0e5ef;border:1px solid rgba(255,255,255,.09);border-radius:7px;padding:6px 9px;font-size:12px;line-height:1.38;cursor:pointer;transition:border-color .1s,background .1s}
+.sea-slot:hover{border-color:rgba(255,255,255,.22);background:#171b26}
+.sea-slot[data-kind="lux"]{border-left:2.5px solid #e8c56b}
+.sea-slot[data-kind="umbra"]{border-left:2.5px solid #b38cff}
+.sea-slot.open{border-color:var(--acc,#f2741f);background:#171c28}
+.sea-slot[data-kind="lux"].open{border-color:#e8c56b}
+.sea-slot[data-kind="umbra"].open{border-color:#b38cff}
+.sea-slot.empty{color:#7c869a}
+.sea-slot b{white-space:nowrap;color:#8e98ad;font-weight:600;font-size:11.5px;margin-top:1px}
+.sea-slot .sea-ic{width:17px;height:17px;margin-top:1px}
+.sea-slotx{background:#11141b;border:1px solid rgba(255,255,255,.09);border-radius:7px;color:#8e96a8;font-size:15px;padding:0 8px;cursor:pointer;flex:0 0 auto}
+.sea-slotx:hover{color:#ff8a8a;border-color:rgba(255,120,120,.38);background:#22161b}
 .des-row{display:flex;align-items:center;gap:8px;margin:3px 0}.des-row .nm{flex:1;display:flex;align-items:center;gap:6px;font-size:12px}
 .des-row .nm small{color:#7d8ca5}
 .des-step{display:flex;align-items:center;gap:2px}.des-step button{width:24px;height:22px;background:#121a28;color:#cfe0ff;border:1px solid #2a3a52;border-radius:4px;cursor:pointer}
