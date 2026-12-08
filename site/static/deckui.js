@@ -106,8 +106,7 @@ const DECKUI = (() => {
     for(const bt of el.querySelectorAll("[data-cact]")) bt.onclick = ev => { ev.stopPropagation();
       const i = +bt.closest(".dk-cell").dataset.i, a = bt.dataset.cact; log("card button", a, i);
       if(a === "dup"){ if(selIdx != null && selIdx > i) selIdx++; bldSet(c => c.splice(i + 1, 0, Object.assign({}, c[i], {dup: true}))); }
-      else if(a === "rm"){ selIdx = null; mode = null; removeCard(i); }
-      else if(a === "back") bldSet(c => { delete c[i].removed; }); };
+      else if(a === "rm"){ selIdx = null; mode = null; removeCard(i); } };
     el.querySelector('[data-act="pool"]').onclick = () => openPool();
     const u = el.querySelector('[data-act="unique"]'); if(u) u.onclick = () => { mode = {kind: "unique"}; tab = "card"; render(); };
     const w = el.querySelector(".bx-warnbtn"); if(w) w.onclick = () => { tab = "char"; render(); };
@@ -203,8 +202,9 @@ const DECKUI = (() => {
     </div>`;
   }
   function paintCard(body){
-    const m = member(), info = BLD.info, e = selIdx != null ? (m.cards || [])[selIdx] : null, v = e ? vOf(selIdx) : null;
+    const m = member(), info = BLD.info, e = selIdx != null ? (m.cards || [])[selIdx] : null;
     if(!e || e.removed){ body.innerHTML = `<div class="bx-empty">Click a card in the deck to edit it.<br><small>Versions, Neutral and Divine Epiphanies, duplicates and removals are set here.</small></div>`; return; }
+    const v = vOf(selIdx);
     if(!v){ body.innerHTML = `<div class="bx-empty">${esc(e.id)} is not in the checked deck (see the Character tab notes).</div>
       <div class="bx-acts"><button data-act="rm" class="bx-danger">Remove from the deck</button></div>`;
       body.querySelector('[data-act="rm"]').onclick = () => { const i = selIdx; bldSet(c => c.splice(i, 1)); selIdx = null; }; return; }
@@ -212,21 +212,20 @@ const DECKUI = (() => {
     const cv = Object.assign({art: {}}, v, {uid: "dkp", owner_name: v.own ? "" : "added", playable: true, base_cost: v.cost});
     const opt = slot && (slot.options.find(o => o.id === e.id) || slot.options[0]);
     // B54 (U91): Epiphanies outside the game's rules can be set -- the deck check lists them as warnings
-    const canNeu = !e.removed, canDiv = !e.removed, ruleNeu = sig, ruleDiv = !hasEpi(e);
+    const ruleNeu = sig, ruleDiv = !hasEpi(e);
     body.innerHTML = `<div class="dk-prev">${cardHtml(cv, true)}<div class="dk-pt"><div class="sx-dtitle">${esc(v.name)}</div>
-        <div class="sx-dtags">${v.own ? "<em>own card</em>" : "<em>added</em>"}${e.removed ? `<em class="t-boss">removed</em>` : ""}${sig ? `<em class="t-promo">${esc(opt.label)}</em>` : ""}${e.neutral ? "<em>◆ Neutral</em>" : ""}${e.divine ? "<em>✦ Divine</em>" : ""}${(e.support || []).length ? "<em>★ Partner</em>" : ""}</div>
+        <div class="sx-dtags">${v.own ? "<em>own card</em>" : "<em>added</em>"}${sig ? `<em class="t-promo">${esc(opt.label)}</em>` : ""}${e.neutral ? "<em>◆ Neutral</em>" : ""}${e.divine ? "<em>✦ Divine</em>" : ""}${(e.support || []).length ? "<em>★ Partner</em>" : ""}</div>
         <div class="dk-desc desc">${typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")}</div>${v.talents && v.talents.length ? `<div class="dk-tal">${v.talents.map(esc).join(" · ")}</div>` : ""}</div></div>
       ${slot && slot.options.length > 1 ? `<div class="bx-blk"><div class="sx-k">Version <small>Signature Epiphany</small></div>
-        <div class="sx-dchips dk-vers">${slot.options.map(o => `<button class="sx-chip dk-ver ${o.id === e.id ? "on" : ""}" data-id="${esc(o.id)}" ${e.removed ? "disabled" : ""} title="${esc(stripMarkup(o.desc || ""))}">${esc(o.label)}</button>`).join("")}</div>
+        <div class="sx-dchips dk-vers">${slot.options.map(o => `<button class="sx-chip dk-ver ${o.id === e.id ? "on" : ""}" data-id="${esc(o.id)}" title="${esc(stripMarkup(o.desc || ""))}">${esc(o.label)}</button>`).join("")}</div>
         </div>` : ""}
       <div class="bx-blk"><div class="sx-k">Epiphanies</div>
         <div class="dk-epi"><span><b>◆ Neutral Epiphany</b><small>${e.neutral ? "set: " + esc(e.neutral) + (ruleNeu ? ` <i class="dk-rule">the game allows a Signature or a Neutral one, not both</i>` : "") : ruleNeu ? `<i class="dk-rule">a Signature version is chosen: the game gives no Neutral one (allowed here)</i>` : "the game rolls one; here you pick it"}</small></span>
-          <button data-act="neutral" ${canNeu ? "" : "disabled"}>${e.neutral ? "Change" : "Choose…"}</button>${e.neutral ? `<button data-act="neutral-x" title="Remove the Neutral Epiphany">×</button>` : ""}</div>
+          <button data-act="neutral">${e.neutral ? "Change" : "Choose…"}</button>${e.neutral ? `<button data-act="neutral-x" title="Remove the Neutral Epiphany">×</button>` : ""}</div>
         <div class="dk-epi"><span><b>✦ Divine Epiphany</b><small>${(() => { const dm = e.divine && typeof cardDivineInfo === "function" ? cardDivineInfo(cv, false) : null; const dLbl = dm ? `<span class="dk-div-line">${typeof ART !== "undefined" && ART.ok ? `<img class="god-itxt" src="${img(dm.itxt || godItxtPath(dm.god))}" alt="">` : "✦"}<b>${esc(dm.title || dm.god_name)}</b>${dm.plain ? " — " + esc(dm.plain) : ""}</span>` : (e.divine ? "set: " + esc(e.divine) : ""); return e.divine ? dLbl + (ruleDiv ? ` <i class="dk-rule">the game needs a Signature or Neutral Epiphany first</i>` : "") : !ruleDiv ? "pick one of the gods' Epiphanies" : `<i class="dk-rule">the game needs a Signature or Neutral Epiphany first (allowed here)</i>`; })()}</small></span>
-          <button data-act="divine" ${canDiv ? "" : "disabled"}>${e.divine ? "Change" : "Choose…"}</button>${e.divine ? `<button data-act="divine-x" title="Remove the Divine Epiphany">×</button>` : ""}</div></div>${supSection(e, v)}${seaRows(e, v)}
-      <div class="bx-acts"><button data-act="dup" ${e.removed ? "disabled" : ""} title="Add another copy of this card (same version and Epiphanies)">Duplicate</button>
-        ${e.removed ? `<button data-act="back" title="Put the removed card back with its Epiphanies">Put card back</button>`
-          : `<button data-act="rm" class="bx-danger" title="Remove this card from the deck">Remove card</button>`}</div>`;
+          <button data-act="divine">${e.divine ? "Change" : "Choose…"}</button>${e.divine ? `<button data-act="divine-x" title="Remove the Divine Epiphany">×</button>` : ""}</div></div>${supSection(e, v)}${seaRows(e, v)}
+      <div class="bx-acts"><button data-act="dup" title="Add another copy of this card (same version and Epiphanies)">Duplicate</button>
+        <button data-act="rm" class="bx-danger" title="Remove this card from the deck">Remove card</button></div>`;
     const A = (k, f) => { const b = body.querySelector(`[data-act="${k}"]`); if(b) b.onclick = f; };
     for(const b of body.querySelectorAll(".dk-ver")) b.onclick = () => { const i = selIdx, id = b.dataset.id;
       bldSet(c => { c[i].id = id; }); log("version", i, id); };
@@ -255,7 +254,6 @@ const DECKUI = (() => {
     A("divine-x", () => { const i = selIdx; bldSet(c => { delete c[i].divine; }); });
     A("dup", () => { const i = selIdx; selIdx = i + 1; bldSet(c => c.splice(i + 1, 0, Object.assign({}, c[i], {dup: true}))); log("duplicate", i); });
     A("rm", () => { const i = selIdx; selIdx = null; removeCard(i); log("remove", i); });
-    A("back", () => { const i = selIdx; bldSet(c => { delete c[i].removed; }); log("put back", i); });
     for(const b of body.querySelectorAll("[data-slot]")) b.onclick = () => {
       const k = +b.dataset.slot, opening = engOpen !== k;
       engOpen = opening ? k : -1;
@@ -316,7 +314,7 @@ const DECKUI = (() => {
         <small title="Persona engravings and gear (items, Lux / Umbra engravings) of this combatant; each type counts up to ${cap} in battle, the two together may go over">cards + gear · max ${cap} each</small></div>` : "";
       h += `<div class="bx-blk dk-sea"><div class="sx-k">Persona engravings <small>${slots ? `${slots} slots · the card's name follows the engraving types` : `<i class="dk-rule">not a Persona card: the game has no slots here (allowed)</i>`}${offS(3, "engravings")}</small></div>${luTxt}`
         + Array.from({length: n}, (_, k) => { const id = eng[k], o = S.engraves.find(x => x.id === id);
-          return `<div class="sea-slot-row"><button class="sea-slot${engOpen === k ? " open" : ""}${id ? "" : " empty"}" data-slot="${k}" data-kind="${esc(o ? o.kind : "")}">${o && o.icon ? `<img class="sea-ic" src="${CSB.imgUrl(o.icon)}" alt="">` : `<span class="sea-ic"></span>`}<b>Slot ${k + 1}</b><span>${o ? esc(o.text) : id ? esc(id) : "empty · pick Lux or Umbra"}</span></button>${id ? `<button class="sea-slotx" data-slot-x="${k}" title="Remove slot ${k + 1} engraving">×</button>` : ""}</div>`
+          return `<div class="sea-slot-row"><button class="sea-slot${engOpen === k ? " open" : ""}${id ? "" : " empty"}" data-slot="${k}" data-kind="${esc(o ? o.kind : "")}">${o && o.icon ? `<img class="sea-ic" src="${CSB.imgUrl(o.icon)}" alt="">` : `<span class="sea-ic"></span>`}<b>Slot ${k + 1}</b><span>${o ? esc(o.text) : id ? esc(id) : "empty · pick engraving"}</span></button>${id ? `<button class="sea-slotx" data-slot-x="${k}" title="Remove slot ${k + 1} engraving">×</button>` : ""}</div>`
             + (engOpen === k ? `<div class="sea-pick" data-pk="${k}"></div>` : ""); }).join("") + `</div>`;
     }
     const tal = v.talent_ids || [], cur = e.desire || {};

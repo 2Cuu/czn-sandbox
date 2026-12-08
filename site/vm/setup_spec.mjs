@@ -1095,10 +1095,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     if (pinfo.no_stress) presetNoStress = true;
   }
 
-  for (const c of deck) {
-    if (!membersByUid.has(c.owner)) continue;
-    for (const sid of c.sparks) { const r = reward(cat, sid); if (r) for (const cs of lst(r.link_cs_id)) addRoot(c.owner, cs, 1, c.owner, `engraving ${sid}`); }
-  }
+  // Card engraving CS (eidolon_card_reward.link_cs_id) are applied natively by BattleCardProc.applyEidolonRewardCS.
   const dCounts = deckCounts(deck);
   if (Object.keys(dCounts).length) {
     const given = new Set();

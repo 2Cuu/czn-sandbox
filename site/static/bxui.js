@@ -142,7 +142,7 @@ const BX = (() => {
   //   o: {cur?, kind?, used?, showSeason?, onPick(id or ""), onClose?()}
   const CAT_WORDS = {CARD_ATK: "attack atk", CARD_SKILL: "skill", CARD_UPGRADE: "upgrade"};
   function hlText(str, terms){
-    const lead = /^((?:Lux|Umbra) Engraving \d+:|Attunement:)\s*/.exec(str);
+    const lead = /^([^:.,]{1,28}:)\s*/.exec(str);
     const body = lead ? str.slice(lead[0].length) : str;
     const mark = s => {
       if(!terms.length) return esc(s);

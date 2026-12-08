@@ -905,29 +905,7 @@ export class GamecoreBridge {
     return info;
   }
 
-  _eidolonCsIds() {
-    if (this._cachedEidCsIds) return this._cachedEidCsIds;
-    const s = new Set();
-    for (const row of this.db.getAllRows("eidolon_card_reward") || []) {
-      for (const ecs of this.db.toArray(row?.link_cs_id)) {
-        if (ecs && ecs !== "none") s.add(String(ecs));
-      }
-    }
-    this._cachedEidCsIds = s;
-    return s;
-  }
-
-  _resolveSpecUnitId(key, partyId, fallback = partyId) {
-    if (key == null || key === "") return fallback;
-    const k = String(key);
-    if (k === "party") return partyId;
-    return this.charUiToVm.get(k)
-      ?? this.monUiToVm.get(k)
-      ?? this.charResToVm.get(k)
-      ?? fallback;
-  }
-
-  _applySpecStatuses(wt, spec, preAppliedEidCs = null) {
+  _applySpecStatuses(wt, spec) {
     if (!spec) return;
     const b = wt.battle;
     const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
@@ -935,7 +913,15 @@ export class GamecoreBridge {
     const CS_ORIGIN = this.mods?.CS_ORIGIN || this.vm.importModule("gamecore/battle/continue_skill.js")?.CS_ORIGIN || { RELIC: "RELIC", BATTLE_START_CS: "BATTLE_START_CS" };
 
     const partyId = wt.battle.char.id;
-    const resolveUnitId = (key, fallback = partyId) => this._resolveSpecUnitId(key, partyId, fallback);
+    const resolveUnitId = (key, fallback = partyId) => {
+      if (key == null || key === "") return fallback;
+      const k = String(key);
+      if (k === "party") return partyId;
+      return this.charUiToVm.get(k)
+        ?? this.monUiToVm.get(k)
+        ?? this.charResToVm.get(k)
+        ?? fallback;
+    };
     const resolveOrigin = (name) => {
       if (name && CS_ORIGIN[name] !== undefined) return CS_ORIGIN[name];
       return CS_ORIGIN.BATTLE_START_CS ?? CS_ORIGIN.RELIC;
@@ -944,53 +930,17 @@ export class GamecoreBridge {
     // v2 pre-start spec: exact depth-0 starting statuses captured during build_battle()
     // before b.start() runs — no hardcoded status blocklist needed.
     if (Array.isArray(spec.root_statuses)) {
-      // Track exact eidolon counter stacks (e.g. eid_lux_amt, eid_umbra_amt) already applied
-      // by pre-deck gear seeding and BattleCardProc.applyEidolonRewardCS, decrementing per
-      // consumed stack so gear engravings alongside Persona card engravings are never dropped.
-      const skipEidCs = new Map();
-      if (preAppliedEidCs instanceof Map) {
-        for (const [k, n] of preAppliedEidCs) if (n > 0) skipEidCs.set(k, n);
-      } else {
-        for (const dc of spec.deck || []) {
-          const resId = String(dc?.card_id || "");
-          if (!resId || !this.db.get("card", resId)) continue;
-          const ownerVm = this.charUiToVm.get(dc.owner) ?? this.charResToVm.get(String(dc.owner_char_id || ""));
-          for (const sid of dc.sparks || []) {
-            const eid = this.db.get("eidolon_card_reward", String(sid || ""));
-            if (!eid) continue;
-            for (const ecs of this.db.toArray(eid.link_cs_id)) {
-              if (!ecs || ecs === "none") continue;
-              const k = `${ownerVm ?? partyId}|${ecs}`;
-              skipEidCs.set(k, (skipEidCs.get(k) || 0) + 1);
-            }
-          }
-        }
-      }
-      const hasLiveCs = (tgt, cid) => Object.values(b.csMap || {}).some(
-        (x) => x && !x.removed && Number(x.action_target_id) === tgt && x.res_id === cid
-      );
       for (const st of spec.root_statuses) {
         const csId = String(st?.cs_id || "");
         if (!csId || st.from_monster_init) continue;
-        const prelimTarget = resolveUnitId(st.target, partyId);
-        let val = Number(st.value ?? 1);
-        const eidKey = `${prelimTarget}|${csId}`;
-        const eidRem = skipEidCs.get(eidKey) || 0;
-        if (eidRem > 0 && hasLiveCs(prelimTarget, csId)) {
-          if (val <= eidRem) {
-            skipEidCs.set(eidKey, eidRem - val);
-            continue;
-          }
-          skipEidCs.set(eidKey, 0);
-          val -= eidRem;
-        }
-        let targetId = prelimTarget;
+        let targetId = resolveUnitId(st.target, partyId);
         const caster = resolveUnitId(st.caster, targetId);
         const csRow = this.db.get("cs", csId);
         const ownType = String(csRow?.own_type || "");
         if ((ownType === "OWN_TEAM" || ownType === "OWN_TYPE_TEAM") && this.charVmToUi.has(targetId)) {
           targetId = partyId;
         }
+        const val = Number(st.value ?? 1);
         const origin = resolveOrigin(st.origin);
         const addOpts = { origin };
         if (st.from_potential) addOpts.fromPotential = String(st.from_potential);
@@ -1710,99 +1660,20 @@ export class GamecoreBridge {
     this._diag.skippedCards = [];
     const stageAll = wt.battle_stage_worktable?.battle_stage?.all;
     if (Array.isArray(stageAll)) stageAll.length = 0;
-    // Pre-apply non-card (equipment/relic) eidolon counters (eid_lux_amt / eid_umbra_amt) before
-    // deck card creation: cu_owr_eid_{lux,umbra}_amt_ge0{3,4,5} use CONDITION_OWN_CHAR_CS_AMOUNT
-    // + CONDITION_UNIT_CHAR + [include_regist], where addTermValue emits party owner_id instead
-    // of caster_id, so thresholds evaluate solely against stacks live during applyEidolonRewardEffect.
-    const preAppliedEidCs = new Map();
     const specDeck = Array.isArray(spec.deck) && spec.deck.length ? spec.deck : null;
-    const eidCsIds = this._eidolonCsIds();
-    const eidCardCount = new Map();
-    const plannedNativeEid = new Map();
-    if (specDeck && eidCsIds.size > 0) {
-      for (const dc of specDeck) {
-        const resId = String(dc.card_id || "");
-        if (!resId || !db.get("card", resId)) continue;
-        const ownerVm = this.charUiToVm.get(dc.owner)
-          ?? this.charResToVm.get(String(dc.owner_char_id || ""))
-          ?? 1;
-        let hasEid = false;
-        for (const sid of dc.sparks || []) {
-          const eid = db.get("eidolon_card_reward", String(sid || ""));
-          if (!eid) continue;
-          hasEid = true;
-          for (const ecs of db.toArray(eid.link_cs_id)) {
-            if (!ecs || ecs === "none") continue;
-            const k = `${ownerVm}|${ecs}`;
-            plannedNativeEid.set(k, (plannedNativeEid.get(k) || 0) + 1);
-          }
-        }
-        if (hasEid) eidCardCount.set(ownerVm, (eidCardCount.get(ownerVm) || 0) + 1);
-      }
-    }
-    if (Array.isArray(spec.root_statuses) && eidCsIds.size > 0) {
-      const partyId = wt.battle.char.id;
-      const rootEidMeta = new Map();
-      for (const st of spec.root_statuses) {
-        const csId = String(st?.cs_id || "");
-        if (!csId || st.from_monster_init || !eidCsIds.has(csId)) continue;
-        const tgt = this._resolveSpecUnitId(st.target, partyId, partyId);
-        const caster = this._resolveSpecUnitId(st.caster, partyId, tgt);
-        const val = Number(st.value ?? 1);
-        if (!(val > 0)) continue;
-        const k = `${tgt}|${csId}`;
-        const ent = rootEidMeta.get(k) || { tgt, csId, caster, origin: st.origin, total: 0 };
-        ent.total += val;
-        if (st.origin) ent.origin = st.origin;
-        rootEidMeta.set(k, ent);
-      }
-      if (rootEidMeta.size > 0) {
-        const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
-        const MATHSIGN = this.mods?.MATHSIGN || this.vm.importModule("gamecore/battle/skill_effect_enums.js")?.MATHSIGN || { MATHSIGN_ADD: "MATHSIGN_ADD" };
-        const CS_ORIGIN = this.mods?.CS_ORIGIN || this.vm.importModule("gamecore/battle/continue_skill.js")?.CS_ORIGIN || { RELIC: "RELIC", BATTLE_START_CS: "BATTLE_START_CS" };
-        for (const [k, ent] of rootEidMeta) {
-          const extra = ent.total - (plannedNativeEid.get(k) || 0);
-          if (!(extra > 0)) continue;
-          const origin = (ent.origin && CS_ORIGIN[ent.origin] !== undefined)
-            ? CS_ORIGIN[ent.origin]
-            : (CS_ORIGIN.BATTLE_START_CS ?? CS_ORIGIN.RELIC);
-          let rem = extra;
-          while (rem > 0) {
-            const step = rem >= 1 ? 1 : rem;
-            try {
-              csp.procAddCS(
-                wt, ent.tgt, ent.csId, step, ent.caster, false,
-                MATHSIGN.MATHSIGN_ADD, false, true, ent.caster, -1, { origin },
-              );
-              preAppliedEidCs.set(k, (preAppliedEidCs.get(k) || 0) + step);
-            } catch (e) {
-              this._recordWarning("pre_eid_status", `${ent.csId} on ${ent.tgt}: ${e?.message || e}`);
-              break;
-            }
-            rem -= step;
-          }
-        }
-      }
-    }
-
-    const recordNativeEid = (ownerVm, rids) => {
-      for (const rid of rids || []) {
-        const eid = db.get("eidolon_card_reward", String(rid || ""));
-        if (!eid) continue;
-        for (const ecs of db.toArray(eid.link_cs_id)) {
-          if (!ecs || ecs === "none") continue;
-          const k = `${ownerVm}|${ecs}`;
-          preAppliedEidCs.set(k, (preAppliedEidCs.get(k) || 0) + 1);
-        }
-      }
-    };
-
+    const canTwoPassEid = typeof bcp.applyEidolonRewardCS === "function"
+      && typeof bcp.applyEidolonRewardEffect === "function";
     let cardSeq = 100;
     const deferredEid = [];
     if (specDeck) {
       for (const dc of specDeck) {
         const resId = String(dc.card_id || "");
-        if (!resId || !db.get("card", resId)) continue;
+        if (!resId) continue;
+        if (!db.get("card", resId)) {
+          this._diag.skippedCards.push({ card_id: resId, reason: "missing_card_row" });
+          this._recordWarning("skipped_card", `${resId}: missing_card_row`);
+          continue;
+        }
         const ownerVm = this.charUiToVm.get(dc.owner)
           ?? this.charResToVm.get(String(dc.owner_char_id || ""))
           ?? 1;
@@ -1813,19 +1684,14 @@ export class GamecoreBridge {
             ...this._sparkCardInfo(dc),
           };
           const rids = cardInfo.eidolon_reward_ids;
-          const deferMulti = Array.isArray(rids) && rids.length > 0 && (eidCardCount.get(ownerVm) || 0) > 1
-            && typeof bcp.applyEidolonRewardCS === "function"
-            && typeof bcp.applyEidolonRewardEffect === "function";
-          const createInfo = deferMulti
+          const deferEid = canTwoPassEid && Array.isArray(rids) && rids.length > 0;
+          const card = bcp.createBattleCard(wt, deferEid
             ? { ...cardInfo, eidolon_reward_ids: undefined, eidolon_slot_type_define_id: undefined }
-            : cardInfo;
-          const card = bcp.createBattleCard(wt, createInfo);
-          if (deferMulti) {
+            : cardInfo);
+          if (deferEid) {
             card.eidolon_reward_ids = rids.slice();
             card.eidolon_slot_type_define_id = cardInfo.eidolon_slot_type_define_id;
-            deferredEid.push({ card, ownerVm, rids });
-          } else if (Array.isArray(rids) && rids.length > 0) {
-            recordNativeEid(ownerVm, rids);
+            deferredEid.push({ card, rids });
           }
           if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
           else card.card_place = CARD_PLACE.CARD_PLACE_DECK;
@@ -1838,27 +1704,13 @@ export class GamecoreBridge {
           this._recordWarning("skipped_card", `${resId}: ${reason}`);
         }
       }
-      // Two-pass eidolon registration for units with 2+ Persona cards so every copy checks
-      // [include_regist] thresholds against the unit's full combined counter total.
-      if (deferredEid.length > 0) {
-        for (const d of deferredEid) {
-          for (const rid of d.rids) {
-            try {
-              bcp.applyEidolonRewardCS(wt, d.card.id, rid);
-              recordNativeEid(d.ownerVm, [rid]);
-            } catch (e) {
-              this._recordWarning("eid_reward_cs", `${d.card.res_id}/${rid}: ${e?.message || e}`);
-            }
-          }
-        }
-        for (const d of deferredEid) {
-          for (const rid of d.rids) {
-            try {
-              bcp.applyEidolonRewardEffect(wt, d.card.id, rid);
-            } catch (e) {
-              this._recordWarning("eid_reward_eff", `${d.card.res_id}/${rid}: ${e?.message || e}`);
-            }
-          }
+      // Pass 1: register card engraving CS counters (eid_lux_amt / eid_umbra_amt) now;
+      // pass 2 (applyEidolonRewardEffect) runs after _applySpecStatuses so [include_regist]
+      // thresholds see the full combined total of card + gear/relic counters.
+      for (const { card, rids } of deferredEid) {
+        for (const rid of rids) {
+          try { bcp.applyEidolonRewardCS(wt, card.id, rid); }
+          catch (e) { this._recordWarning("eid_reward_cs", `${card.res_id}/${rid}: ${e?.message || e}`); }
         }
       }
     }
@@ -1960,7 +1812,13 @@ export class GamecoreBridge {
     }
 
     this._initEpDeck(wt, bcp, spec);
-    this._applySpecStatuses(wt, spec, preAppliedEidCs);
+    this._applySpecStatuses(wt, spec);
+    for (const { card, rids } of deferredEid) {
+      for (const rid of rids) {
+        try { bcp.applyEidolonRewardEffect(wt, card.id, rid); }
+        catch (e) { this._recordWarning("eid_reward_eff", `${card.res_id}/${rid}: ${e?.message || e}`); }
+      }
+    }
     if (Array.isArray(spec.singularity_cs_infos) && spec.singularity_cs_infos.length) {
       const sInfos = spec.singularity_cs_infos
         .filter((s) => s && s.cs_res_id && s.condition_id)
@@ -2064,7 +1922,6 @@ export class GamecoreBridge {
     const ci = wt?.battle?.current_interrupt;
     if (!ci || !ci.type || ci.type === "NONE") return null;
     const iType = String(ci.type);
-    const turnBefore = Number(wt.battle.turn || 1);
     const wasGameEnd = Boolean(wt.battle.game_end);
 
     // Pre-validate duplicates before mutating action state (matches card_select_handler / card_res_select_handler)
@@ -2105,8 +1962,7 @@ export class GamecoreBridge {
     const prevLeftActions = Array.isArray(wt.battle.left_actions) ? [...wt.battle.left_actions] : null;
     const prevUserActsLen = Array.isArray(wt.battle.user_actions) ? wt.battle.user_actions.length : 0;
     const prevLen = prevActionBlocks ? prevActionBlocks.length : 0;
-    const preMonEgo = this._snapshotMonEgo(wt);
-    this._resetActionTempData(wt);
+    const actCtx = this._beginBattleAction(wt);
     const hasStart = typeof bp.startBattleAction === "function";
     if (hasStart) bp.startBattleAction(wt);
 
@@ -2144,13 +2000,13 @@ export class GamecoreBridge {
     this._syncMonsterUids();
     const resBlocks = battleInfo?.action_blocks || ok?.battle_info?.action_blocks;
     if (Array.isArray(resBlocks) && resBlocks.length) {
-      this._consumeActionBlocks(resBlocks, { turnBefore, preMonEgo });
+      this._consumeActionBlocks(resBlocks, actCtx);
     } else {
       const allBlocks = wt.battle.action_blocks || [];
       if (hasStart && allBlocks.length) {
-        this._consumeActionBlocks(allBlocks, { turnBefore, preMonEgo });
+        this._consumeActionBlocks(allBlocks, actCtx);
       } else if (allBlocks.length > prevLen) {
-        this._consumeActionBlocks(allBlocks.slice(prevLen), { turnBefore, preMonEgo });
+        this._consumeActionBlocks(allBlocks.slice(prevLen), actCtx);
       }
     }
     return battleInfo ? { res: "ok", battle_info: battleInfo } : ok;
@@ -2624,9 +2480,7 @@ export class GamecoreBridge {
         if (typeof wt.isCardAvailable === "function" && !wt.isCardAvailable(cardId)) {
           throw Object.assign(new Error(`Card ${this._cardDisplayName(cardObj)} (${cardObj.res_id}) is unplayable`), { _vmUntouched: true });
         }
-        const turnBefore = Number(wt.battle.turn || 1);
-        const preMonEgo = this._snapshotMonEgo(wt);
-        this._resetActionTempData(wt);
+        const actCtx = this._beginBattleAction(wt);
         const res = await bp.battleCardUse(wt, { source_id: cardId, target_id: targetVmId });
         if (!this._hasPendingInterrupt() && typeof wt.checkCardBind === "function") {
           try { wt.checkCardBind(); } catch (err) { this._recordWarning('checkCardBind', err?.message || err); }
@@ -2635,8 +2489,7 @@ export class GamecoreBridge {
 
         const blocks = res?.battle_info?.action_blocks || [];
         const emittedCard = this._consumeActionBlocks(blocks, {
-          turnBefore,
-          preMonEgo,
+          ...actCtx,
           fallbackCard: { uid: cardId, card_id: cardResId, owner: ownerUi, target: targetUi },
         });
         if (!emittedCard && cardResId) {
@@ -2648,15 +2501,13 @@ export class GamecoreBridge {
         const baseAct = { type: "play", uid: cardId, ...(cardResId ? { card_id: cardResId } : {}), ...(ownerUi ? { owner: ownerUi } : {}), ...(action.target != null ? { target: action.target } : {}) };
         await drainActionPicks(baseAct, action.picks);
       } else if (type === "end") {
-        const turnBefore = Number(wt.battle.turn || 1);
-        const preMonEgo = this._snapshotMonEgo(wt);
+        const actCtx = this._beginBattleAction(wt);
         this.lastPlayedCardName = "";
         this.lastMonsterCardName = "";
-        this._emit("turn", `Turn ${turnBefore} ends`);
-        this._resetActionTempData(wt);
+        this._emit("turn", `Turn ${actCtx.turnBefore} ends`);
         const res = await bp.battleEndOfTurn(wt, {});
         this._syncMonsterUids();
-        this._consumeActionBlocks(res?.battle_info?.action_blocks || [], { turnBefore, preMonEgo });
+        this._consumeActionBlocks(res?.battle_info?.action_blocks || [], actCtx);
         await drainActionPicks({ type: "end" }, action.picks);
       } else if (type === "auto_step") {
         const handIds = [...(wt.battle.deck_info.hand || [])];
@@ -2730,9 +2581,7 @@ export class GamecoreBridge {
         }
 
         const optArg = action.option_select ?? (Array.isArray(action.picks) && action.picks.length === 1 && !Array.isArray(action.picks[0]) ? action.picks[0] : undefined);
-        const turnBefore = Number(wt.battle.turn || 1);
-        const preMonEgo = this._snapshotMonEgo(wt);
-        this._resetActionTempData(wt);
+        const actCtx = this._beginBattleAction(wt);
         let res;
         try {
           res = await bp.battleEpSkillUse(
@@ -2752,8 +2601,7 @@ export class GamecoreBridge {
         this._syncMonsterUids();
         const blocks = res?.battle_info?.action_blocks || [];
         const emittedCard = this._consumeActionBlocks(blocks, {
-          turnBefore,
-          preMonEgo,
+          ...actCtx,
           ego: true, egoKind: entryView.kind, epCost: entryView.cost,
           fallbackCard: { uid: cardUid, card_id: resId, owner: ownerUi, target: targetUi },
         });
@@ -2851,9 +2699,7 @@ export class GamecoreBridge {
           const uiUid = this.charVmToUi.get(Number(vmId)) || String(who);
           const old = Number(sc?.ego_stress ?? cu?.stress ?? 0);
           const wasGameEnd = Boolean(wt.battle.game_end);
-          const turnBefore = Number(wt.battle.turn || 1);
-          const preMonEgo = this._snapshotMonEgo(wt);
-          this._resetActionTempData(wt);
+          const actCtx = this._beginBattleAction(wt);
           const hasStart = typeof bp.startBattleAction === "function";
           if (hasStart) bp.startBattleAction(wt);
           if (sc && typeof StressProc?.setEgoStress === "function") {
@@ -2888,9 +2734,9 @@ export class GamecoreBridge {
             try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
           }
           const blocks = battleInfo?.action_blocks || wt.battle.action_blocks || [];
-          if (blocks.length) this._consumeActionBlocks(blocks, { turnBefore, preMonEgo });
+          if (blocks.length) this._consumeActionBlocks(blocks, actCtx);
           if (Array.isArray(colActs) && colActs.length && !blocks.length) {
-            this._consumeActionBlocks([{ actions: colActs }], { turnBefore, preMonEgo });
+            this._consumeActionBlocks([{ actions: colActs }], actCtx);
           }
           recordAction({ type: "stress", owner: String(who), ap: next });
         }
@@ -3893,29 +3739,25 @@ export class GamecoreBridge {
     return fallback || null;
   }
 
-  _resetActionTempData(wt = this.wt) {
-    if (!wt) return;
+  _beginBattleAction(wt = this.wt) {
+    const turnBefore = Number(wt?.battle?.turn || 1);
+    const preMonEgo = new Map();
+    const mons = wt?.battle?.monsters;
+    if (Array.isArray(mons)) {
+      for (const m of mons) {
+        if (!m || m.ego_field_value == null) continue;
+        const ui = this.monVmToUi.get(Number(m.id));
+        if (ui) preMonEgo.set(ui, Number(m.ego_field_value));
+      }
+    }
     // Match CZN's stateless per-RPC BattleWorktable and BattleProc.JumpWithUserActions:
     // clear transient per-action fields (including wt.egoBreaked / wt.egoBreak) so
     // recharged or recovered enemy tenacity can be damaged and Ravage-broken again.
-    if (typeof wt.resetTempData === "function") {
-      wt.resetTempData();
-    } else {
-      wt.egoBreak = undefined;
-      wt.egoBreaked = undefined;
+    if (wt) {
+      if (typeof wt.resetTempData === "function") wt.resetTempData();
+      else { wt.egoBreak = undefined; wt.egoBreaked = undefined; }
     }
-  }
-
-  _snapshotMonEgo(wt = this.wt) {
-    const out = new Map();
-    const mons = wt?.battle?.monsters;
-    if (!Array.isArray(mons)) return out;
-    for (const m of mons) {
-      if (!m || m.ego_field_value == null) continue;
-      const ui = this.monVmToUi.get(Number(m.id));
-      if (ui) out.set(ui, Number(m.ego_field_value));
-    }
-    return out;
+    return { turnBefore, preMonEgo };
   }
 
   _consumeActionBlocks(actionBlocks, ctx = {}) {
