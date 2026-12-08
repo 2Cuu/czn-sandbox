@@ -4821,10 +4821,178 @@ export class GamecoreBridge {
   }
 
   /**
-   * Read-only evaluation of live Build 196 passive value-add modifiers via
-   * `wt.getPassiveByType` and `SkillEffectProc.checkValueAddOpts` for the
-   * Stats panel (damage / final / additional / crit / crit_dmg / shield / heal
-   * / enemy incoming). Never mutates battle state.
+   * Read-only check matching `skill_effect_proc.js` `#62` / `#80` for whether a
+   * card play counts as a Weakness Attack (`opts.egoAttack`) against `targetObj`.
+   */
+  _computePreviewEgoAttack(wt, {
+    vmId,
+    vmCard = null,
+    targetObj = null,
+    skillId = undefined,
+    dmgAttr = [],
+    egoColor = "",
+    qPass = null,
+    sep = null,
+  }) {
+    const b = wt?.battle;
+    if (!b || typeof wt.getPassiveByType !== "function") return false;
+    const query = typeof qPass === "function"
+      ? qPass
+      : (sourceId, effType, opts = {}) => {
+        if (sourceId == null) return [];
+        try {
+          const arr = wt.getPassiveByType({
+            source_id: sourceId,
+            type: effType,
+            is_card: Boolean(opts.isCard),
+            is_pre: true,
+            skip_error: true,
+            char_id: opts.charId ?? sourceId,
+            caster_id: opts.casterId ?? sourceId,
+          });
+          return Array.isArray(arr) ? arr : [];
+        } catch {
+          return [];
+        }
+      };
+
+    const partyId = b.char?.id;
+    const cardId = vmCard?.id;
+    const isMonsterTarget = Boolean(targetObj && wt.isMonsterByID?.(targetObj.id));
+    if (targetObj != null && !isMonsterTarget) return false;
+
+    const isActivePassive = (psk) => {
+      if (!psk || psk.removed) return false;
+      const pcs = psk.parent?.type === "CS" ? b.csMap?.[psk.parent.id] : null;
+      return !(pcs && pcs.removed);
+    };
+
+    // SKILL_EFF_NOT_EGO_ATTACK overrides all weakness-attack conditions to false
+    const notEgoList = [
+      ...query(vmId, "SKILL_EFF_NOT_EGO_ATTACK", { charId: vmId, casterId: vmId }),
+      ...(cardId != null ? query(cardId, "SKILL_EFF_NOT_EGO_ATTACK", { isCard: true, charId: vmId, casterId: vmId }) : []),
+    ];
+    if (notEgoList.some(isActivePassive)) return false;
+
+    // Resolve common ego string (EGO_NARCISSISM / EGO_NORMS / etc.) matching target.ego_field_egos
+    const bcp = this.mods?.BattleCardProc?.getInstance?.();
+    const cp = this._cpInst || (this._cpInst = (() => {
+      try {
+        return this.vm?.importModule?.("gamecore/contents/contents_proc.js")?.ContentsProc?.getInstance?.() || null;
+      } catch {
+        return null;
+      }
+    })());
+    let cardEgoCommon = null;
+    if (cardId != null && typeof bcp?.getEgo === "function") {
+      try { cardEgoCommon = bcp.getEgo(wt, cardId); } catch {}
+    }
+    if (!cardEgoCommon && vmId != null && typeof bcp?.getCombatantEgo === "function") {
+      try { cardEgoCommon = bcp.getCombatantEgo(wt, vmId); } catch {}
+    }
+    if (!cardEgoCommon && egoColor && typeof cp?.convertEgoCommon === "function") {
+      try { cardEgoCommon = cp.convertEgoCommon(egoColor); } catch {}
+    }
+
+    if (isMonsterTarget) {
+      const effCardEgo = cardEgoCommon === "EGO_ALL"
+        ? (targetObj.ego_field_egos?.[0] ?? "NONE")
+        : cardEgoCommon;
+      if (effCardEgo && typeof wt.isIncludeEgo === "function" && wt.isIncludeEgo(targetObj.ego_field_egos, effCardEgo)) {
+        return true;
+      }
+    }
+
+    const matchesPassive = (psk) => {
+      if (!isActivePassive(psk)) return false;
+      if (sep && typeof sep.checkValueAddOpts === "function") {
+        try {
+          return Boolean(sep.checkValueAddOpts(wt, {
+            passive_id: psk.skill_id,
+            eff_opts: psk.eff_opts,
+            skill_id: skillId,
+            card_id: cardId,
+            target: targetObj,
+            egoAttack: false,
+            crit: false,
+            destroy: false,
+            ego_type: egoColor || "NONE",
+            first_hit: true,
+            dmg_attr: dmgAttr,
+            shield_attr: [],
+          }));
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const wpEnum = this.mods?.TALENT?.TALENT_WEAKPOINT ?? 33;
+    if (Array.isArray(vmCard?.talents) && (vmCard.talents.includes(wpEnum) || vmCard.talents.includes("TALENT_WEAKPOINT"))) {
+      return true;
+    }
+
+    if (cardId != null) {
+      const egoAlways = [
+        ...query(cardId, "SKILL_EFF_EGO_ATTACK_ALWAYS", { isCard: true, charId: vmId, casterId: vmId }),
+        ...(partyId != null ? query(partyId, "SKILL_EFF_EGO_ATTACK_ALWAYS", { charId: vmId, casterId: vmId }) : []),
+        ...query(vmId, "SKILL_EFF_EGO_ATTACK_ALWAYS", { charId: vmId, casterId: vmId }),
+      ];
+      if (egoAlways.some((psk) => {
+        if (!isActivePassive(psk)) return false;
+        if (Array.isArray(psk.eff_opts) && psk.eff_opts.length > 0 && (!cardEgoCommon || !psk.eff_opts.includes(cardEgoCommon))) {
+          return false;
+        }
+        return matchesPassive(psk);
+      })) {
+        return true;
+      }
+    }
+
+    const weakAlways = [
+      ...query(vmId, "SKILL_EFF_WEAK_EGO_DAMAGE_ALWAYS", { charId: vmId, casterId: vmId }),
+      ...(cardId != null ? query(cardId, "SKILL_EFF_WEAK_EGO_DAMAGE_ALWAYS", { isCard: true, charId: vmId, casterId: vmId }) : []),
+    ];
+    if (weakAlways.some(matchesPassive)) return true;
+
+    if (isMonsterTarget) {
+      const csp = this._cspInst || (this._cspInst = (() => {
+        try {
+          return this.vm?.importModule?.("gamecore/contents/continue_skill_proc.js")?.ContinueSkillProc?.getInstance?.() || null;
+        } catch {
+          return null;
+        }
+      })());
+      const takeAlways = query(targetObj.id, "SKILL_EFF_EGO_ATTACK_TAKE_ALWAYS", { charId: targetObj.id, casterId: vmId });
+      if (takeAlways.some((psk) => {
+        if (!isActivePassive(psk)) return false;
+        const linkEgos = psk.eff_opt_multiple_link;
+        if (Array.isArray(linkEgos) && linkEgos.length > 0 && typeof cp?.convertEgoCommon === "function") {
+          const mapped = linkEgos.map((x) => cp.convertEgoCommon(x));
+          if (!mapped.includes(cardEgoCommon || "NONE")) return false;
+        }
+        if (typeof csp?.checkTermValuePassive === "function") {
+          try {
+            if (!csp.checkTermValuePassive(wt, psk.skill_id, vmId, true, true)) return false;
+          } catch {
+            return false;
+          }
+        }
+        return true;
+      })) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Read-only evaluation of live hand card and Ego Skill damage/shield/heal
+   * previews (base value, X-cost AP scaling, value-add modifiers, and
+   * per-target Weakness Attack / incoming debuffs). Restores any temporary
+   * probe fields so battle state is never mutated.
    */
   _enrichLiveCardNumbers(handViews, epSlotViews, monViews) {
     const wt = this.wt;
@@ -4835,6 +5003,12 @@ export class GamecoreBridge {
         const mod = this.vm?.modules?.get("gamecore/contents/skill_effect_proc.js");
         const Cls = mod?.ns?.SkillEffectProc;
         return Cls ? (typeof Cls.getInstance === "function" ? Cls.getInstance() : new Cls()) : null;
+      } catch { return null; }
+    })());
+    const gmCeil = this._gmCeil || (this._gmCeil = (() => {
+      try {
+        const fn = this.vm?.modules?.get("gamecore/foundation/game_math.js")?.ns?.ceil;
+        return typeof fn === "function" ? fn : null;
       } catch { return null; }
     })());
     const parseArr = (v) => {
@@ -4996,7 +5170,8 @@ export class GamecoreBridge {
           .join(",");
         const hpPct = mv.max_hp > 0 ? Math.round((Number(mv.hp || 0) / Number(mv.max_hp)) * 100) : 100;
         const shFlag = Number(mv.shield || 0) > 0 ? 1 : 0;
-        const sig = `${mv.monster_id || ""}|${hpPct}|${shFlag}|${mv.broken ? 1 : 0}|${csSig}`;
+        const egoSig = Array.isArray(mObj.ego_field_egos) ? [...mObj.ego_field_egos].sort().join(",") : "";
+        const sig = `${mv.monster_id || ""}|${hpPct}|${shFlag}|${mv.broken ? 1 : 0}|${egoSig}|${csSig}`;
         livingMons.push({ uid: mv.uid, vmId: Number(mVmId), obj: mObj, sig });
       }
     }
@@ -5011,14 +5186,26 @@ export class GamecoreBridge {
       arr.push(sk);
     }
 
-    const evalMods = (vmId, ego, vmCard, sk, attrs, effTypes, targetObj, isShield, isEgo) => {
+    const evalMods = (vmId, ego, vmCard, sk, attrs, effTypes, targetObj, isShield, allowEgoAttack) => {
       const dAcc = { plus: 0, multi: 0, final: 0, dec: 1, fix: null };
       const fAcc = { plus: 0, multi: 0, final: 0, dec: 1, fix: null };
+      const egoAttack = (!isShield && allowEgoAttack)
+        ? this._computePreviewEgoAttack(wt, {
+          vmId,
+          vmCard,
+          targetObj,
+          skillId: sk.skill_id,
+          dmgAttr: attrs,
+          egoColor: ego,
+          qPass,
+          sep,
+        })
+        : false;
       const probeArgs = {
         skill_id: sk.skill_id,
         card_id: vmCard.id,
         target: targetObj,
-        egoAttack: Boolean(isEgo),
+        egoAttack,
         crit: false,
         destroy: false,
         ego_type: ego || "NONE",
@@ -5064,7 +5251,47 @@ export class GamecoreBridge {
           fold(forceFinal ? fAcc : dAcc, per.eff_value_math_sign, val, take, forceFinal);
         }
       }
-      return { dAcc, fAcc };
+      return { dAcc, fAcc, egoAttack, probeArgs };
+    };
+
+    // Match skill_effect_proc.js #80 + closure #108 weak-hit multiplier (S_WEAK_EGO_DMG_RATE
+    // + SKILL_EFF_WEAK_EGO_DAMAGE_REVISE_VALUE_ADD).
+    const evalWeakMult = (vmId, vmCard, sk, targetObj, probeArgs, sp) => {
+      let weakRate = typeof wt.getStatus === "function"
+        ? Number(wt.getStatus(vmId, "S_WEAK_EGO_DMG_RATE")) / 100
+        : Number(sp?.weak_rate ?? 125) / 100;
+      if (!Number.isFinite(weakRate) || weakRate <= 0) weakRate = 1;
+      let wPlus = 0;
+      let wMulti = 1;
+      let wDeltaOnly = 1;
+      for (const [psk, per] of collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_WEAK_EGO_DAMAGE_REVISE_VALUE_ADD")) {
+        const pcs = psk.parent?.type === "CS" ? b.csMap?.[psk.parent.id] : null;
+        if (pcs && pcs.removed) continue;
+        if (!sep || typeof sep.checkValueAddOpts !== "function") continue;
+        let ok = false;
+        try {
+          ok = Boolean(sep.checkValueAddOpts(wt, { ...probeArgs, passive_id: psk.skill_id, eff_opts: psk.eff_opts }));
+        } catch { ok = false; }
+        if (!ok) continue;
+        const val = readPassiveVal(psk, per, pcs, {
+          charId: vmId,
+          casterId: vmId,
+          targetObj,
+          cardId: vmCard.id,
+          skillId: sk.skill_id,
+        });
+        if (!Number.isFinite(val)) continue;
+        const sg = String(per.eff_value_math_sign || "").trim().toUpperCase();
+        if (sg === "MATHSIGN_ADD") wPlus += val;
+        else if (sg === "MATHSIGN_MULTIPLY") wMulti *= val;
+        else if (sg === "MATHSIGN_MULTIPLY_PCT") wMulti *= val / 100;
+        else if (sg === "MATHSIGN_ADD_HUND_MULTIPLY_PCT") wMulti *= (100 + val) / 100;
+        else if (sg === "MATHSIGN_SUBTRACT_HUND_MULTIPLY_PCT") wMulti *= (100 - val) / 100;
+        else if (sg === "MATHSIGN_MULTIPLY_DELTA_ONLY") wDeltaOnly += (val - 1);
+      }
+      weakRate = weakRate * wMulti + wPlus;
+      weakRate = 1 + (weakRate - 1) * wDeltaOnly;
+      return Number.isFinite(weakRate) && weakRate > 0 ? weakRate : 1;
     };
 
     const readBaseVal = (vmId, vmCard, sk, er, targetObj, isPct) => {
@@ -5088,6 +5315,45 @@ export class GamecoreBridge {
       return Number.isFinite(raw) ? raw : null;
     };
 
+    // Temporarily bind sk.cost_used so procValueType (VALUE_X_COST_MULTIPLY / _ADD)
+    // evaluates against current AP (+ read-only SKILL_EFF_X_COST_RUN_ADD) without mutating state.
+    const withXCostPreview = (vmId, vmCard, skills, isEgo, fn) => {
+      if (isEgo || Number(vmCard.cost_result ?? vmCard.cost ?? 0) >= 0) return fn();
+      let xCost = Math.max(0, Number(b.energy ?? 0));
+      if (b.char?.id != null || vmCard.id != null) {
+        const xRunPass = [
+          ...(b.char?.id != null ? qPass(b.char.id, "SKILL_EFF_X_COST_RUN_ADD", { charId: vmId, casterId: vmId }) : []),
+          ...qPass(vmCard.id, "SKILL_EFF_X_COST_RUN_ADD", { isCard: true, charId: vmId, casterId: vmId }),
+        ];
+        for (const xpk of xRunPass) {
+          if (!xpk || xpk.removed) continue;
+          const xer = this.db.get("skill_eff", xpk.res_id) || {};
+          const xcs = xpk.parent?.type === "CS" ? b.csMap?.[xpk.parent.id] : null;
+          if (xcs && xcs.removed) continue;
+          const addV = readPassiveVal(xpk, xer, xcs, { charId: vmId, casterId: vmId, cardId: vmCard.id, skillId: xpk.skill_id });
+          if (Number.isFinite(addV)) xCost += addV;
+        }
+      }
+      xCost = Math.max(0, xCost);
+      const savedCostUsed = skills.map((sk) => [
+        sk,
+        Object.prototype.hasOwnProperty.call(sk, "cost_used"),
+        sk.cost_used,
+      ]);
+      for (const sk of skills) {
+        if (xCost > 0) sk.cost_used = xCost;
+        else delete sk.cost_used;
+      }
+      try {
+        return fn();
+      } finally {
+        for (const [sk, hadOwn, prevVal] of savedCostUsed) {
+          if (hadOwn) sk.cost_used = prevVal;
+          else delete sk.cost_used;
+        }
+      }
+    };
+
     const enrichOne = (viewObj, vmCard, isEgo) => {
       if (!viewObj || !vmCard) return;
       const vmId = Number(vmCard.char_id ?? this.charUiToVm.get(viewObj.owner) ?? 0);
@@ -5105,146 +5371,156 @@ export class GamecoreBridge {
       let byTarget = null;
       const dmgSkills = [];
 
-      for (const sk of skills) {
-        const er = this.db.get("skill_eff", sk.res_id);
-        if (!er || !er.eff) continue;
-        const eff = String(er.eff);
-        const isDmg = DMG_EFFS.has(eff);
-        const isSh = SH_EFFS.has(eff);
-        const isHlPct = HL_PCT_EFFS.has(eff);
-        const isHlFlat = HL_FLAT_EFFS.has(eff);
-        const attrs = parseArr(er.eff_attr);
-        const isFixed = attrs.some((a) => /(?:^|_)FIX(?:ED)?$|IMMUTABLE|IGNORE_BUFF|NOT_BUFF/i.test(a));
+      withXCostPreview(vmId, vmCard, skills, isEgo, () => {
+        for (const sk of skills) {
+          const er = this.db.get("skill_eff", sk.res_id);
+          if (!er || !er.eff) continue;
+          const eff = String(er.eff);
+          const isDmg = DMG_EFFS.has(eff);
+          const isSh = SH_EFFS.has(eff);
+          const isHlPct = HL_PCT_EFFS.has(eff);
+          const isHlFlat = HL_FLAT_EFFS.has(eff);
+          const attrs = parseArr(er.eff_attr);
+          const isFixed = attrs.some((a) => /(?:^|_)FIX(?:ED)?$|IMMUTABLE|IGNORE_BUFF|NOT_BUFF/i.test(a));
 
-        if (isDmg || isSh || isHlPct) {
-          const base0 = readBaseVal(vmId, vmCard, sk, er, null, true);
-          if (base0 == null) continue;
-          let val0 = Math.round(base0);
-          if (isDmg && !isFixed) {
-            const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-              ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, false],
-            ], null, false, isEgo);
-            const baseEff = (bAcc.fix != null || bAcc.plus !== 0 || bAcc.multi !== 0 || bAcc.dec !== 1 || bAcc.final !== 0)
-              ? applyAcc(base0, bAcc, null, false)
-              : base0;
-            const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-              ["SKILL_EFF_DAMAGE_VALUE_ADD", false, false],
-              ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, false],
-            ], null, false, isEgo);
-            const dmgMult = stagePassiveMult("EFF_DMG_UP_RATE_PCT_MULTIPLY", vmId);
-            val0 = applyAcc(baseEff, dAcc, fAcc, true, dmgMult);
-            dmgSkills.push({ sk, er, attrs, base0, val0, dmgMult });
-          } else if (isDmg && isFixed) {
-            dmgSkills.push({ sk, er, attrs, base0, val0, isFixed: true, dmgMult: 1 });
-          } else if (isSh && !isFixed) {
-            const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-              ["SKILL_EFF_SHIELD_VALUE_ADD", false, false],
-            ], b.char, true, isEgo);
-            val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
-          } else if (isHlPct && !isFixed) {
-            const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-              ["SKILL_EFF_CURE_VALUE_ADD", false, false],
-              ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
-            ], b.char, false, isEgo);
-            val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
-          }
-          const dbBase = Math.round(Number(er.eff_value ?? 0) + Number(sp.skill_ev_add?.[er.id] || 0));
-          if (val0 !== dbBase || (viewObj.sparks && viewObj.sparks.length)) {
-            if (!liveEffs) liveEffs = {};
-            liveEffs[er.id] = val0;
-          }
-        } else if (isHlFlat) {
-          const base0 = readBaseVal(vmId, vmCard, sk, er, null, false);
-          if (base0 != null) {
+          if (isDmg || isSh || isHlPct) {
+            const base0 = readBaseVal(vmId, vmCard, sk, er, null, true);
+            if (base0 == null) continue;
             let val0 = Math.round(base0);
-            if (!isFixed) {
+            if (isDmg && !isFixed) {
+              const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
+                ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, false],
+              ], null, false, true);
+              const baseEff = (bAcc.fix != null || bAcc.plus !== 0 || bAcc.multi !== 0 || bAcc.dec !== 1 || bAcc.final !== 0)
+                ? applyAcc(base0, bAcc, null, false)
+                : base0;
               const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
+                ["SKILL_EFF_DAMAGE_VALUE_ADD", false, false],
+                ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, false],
+              ], null, false, true);
+              const dmgMult = stagePassiveMult("EFF_DMG_UP_RATE_PCT_MULTIPLY", vmId);
+              val0 = applyAcc(baseEff, dAcc, fAcc, true, dmgMult);
+              dmgSkills.push({ sk, er, attrs, base0, val0, dmgMult });
+            } else if (isDmg && isFixed) {
+              dmgSkills.push({ sk, er, attrs, base0, val0, isFixed: true, dmgMult: 1 });
+            } else if (isSh && !isFixed) {
+              const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
+                ["SKILL_EFF_SHIELD_VALUE_ADD", false, false],
+              ], b.char, true, false);
+              val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
+            } else if (isHlPct && !isFixed) {
+              const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
                 ["SKILL_EFF_CURE_VALUE_ADD", false, false],
-              ], b.char, false, isEgo);
-              val0 = applyAcc(base0, dAcc, fAcc);
+                ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
+              ], b.char, false, false);
+              val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
             }
-            if (val0 !== Number(er.eff_value ?? 0)) {
-              if (!liveVals) liveVals = {};
-              liveVals[er.id] = val0;
+            const dbBase = Math.round(Number(er.eff_value ?? 0) + Number(sp.skill_ev_add?.[er.id] || 0));
+            if (val0 !== dbBase || (viewObj.sparks && viewObj.sparks.length)) {
+              if (!liveEffs) liveEffs = {};
+              liveEffs[er.id] = val0;
+            }
+          } else if (isHlFlat) {
+            const base0 = readBaseVal(vmId, vmCard, sk, er, null, false);
+            if (base0 != null) {
+              let val0 = Math.round(base0);
+              if (!isFixed) {
+                const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
+                  ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
+                  ["SKILL_EFF_CURE_VALUE_ADD", false, false],
+                ], b.char, false, false);
+                val0 = applyAcc(base0, dAcc, fAcc);
+              }
+              if (val0 !== Number(er.eff_value ?? 0)) {
+                if (!liveVals) liveVals = {};
+                liveVals[er.id] = val0;
+              }
+            }
+          } else if (typeof wt.checkValueChangePassive === "function") {
+            // Reflect active VALUE_CHANGE_PASSIVE / COUNT_VALUE_CHANGE_PASSIVE on non-coeff effects
+            const vt = String(er.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
+            const v0 = Number(er.eff_value ?? 0);
+            if ((vt === "VALUE_COMMON" || vt === "" || vt === "NONE") && Number.isFinite(v0) && v0 !== 0) {
+              const hasVcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_VALUE_CHANGE_PASSIVE").length > 0;
+              if (hasVcp) {
+                const cv = readBaseVal(vmId, vmCard, sk, er, null, false);
+                if (cv != null && Math.abs(cv - v0) > 1e-6) {
+                  if (!liveVals) liveVals = {};
+                  liveVals[er.id] = Math.round(cv * 100) / 100;
+                }
+              }
             }
           }
-        } else if (typeof wt.checkValueChangePassive === "function") {
-          // Reflect active VALUE_CHANGE_PASSIVE / COUNT_VALUE_CHANGE_PASSIVE on non-coeff effects
-          const vt = String(er.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
-          const v0 = Number(er.eff_value ?? 0);
-          if ((vt === "VALUE_COMMON" || vt === "" || vt === "NONE") && Number.isFinite(v0) && v0 !== 0) {
-            const hasVcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_VALUE_CHANGE_PASSIVE").length > 0;
-            if (hasVcp) {
-              const cv = readBaseVal(vmId, vmCard, sk, er, null, false);
-              if (cv != null && Math.abs(cv - v0) > 1e-6) {
-                if (!liveVals) liveVals = {};
-                liveVals[er.id] = Math.round(cv * 100) / 100;
+          // Check COUNT_VALUE_CHANGE_PASSIVE for live hit counts
+          if (sep && typeof sep.calcCountValue === "function") {
+            const cvt = String(er.eff_count_value_type || "VALUE_COMMON").toUpperCase();
+            if (cvt === "VALUE_COMMON" || cvt === "" || cvt === "NONE") {
+              const hasCcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_COUNT_VALUE_CHANGE_PASSIVE").length > 0;
+              if (hasCcp) {
+                try {
+                  const baseCnt = Number(sk.eff_count_value ?? er.eff_count_value ?? 1);
+                  const liveCnt = Number(sep.calcCountValue(wt, sk.skill_id, {
+                    is_pre: true, skip_error: true, char_id: vmId, caster_id: vmId, card_id: vmCard.id, skill_id: sk.skill_id,
+                  }));
+                  if (Number.isFinite(liveCnt) && liveCnt > 0 && Math.round(liveCnt) !== Math.round(baseCnt)) {
+                    const delta = Math.round(liveCnt) - Math.round(Number(er.eff_count_value ?? 1));
+                    if (delta !== 0) {
+                      viewObj.count_adds = { ...(viewObj.count_adds || {}), [er.id]: delta };
+                    }
+                  }
+                } catch (_) {}
               }
             }
           }
         }
-        // Check COUNT_VALUE_CHANGE_PASSIVE for live hit counts
-        if (sep && typeof sep.calcCountValue === "function") {
-          const cvt = String(er.eff_count_value_type || "VALUE_COMMON").toUpperCase();
-          if (cvt === "VALUE_COMMON" || cvt === "" || cvt === "NONE") {
-            const hasCcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_COUNT_VALUE_CHANGE_PASSIVE").length > 0;
-            if (hasCcp) {
-              try {
-                const baseCnt = Number(sk.eff_count_value ?? er.eff_count_value ?? 1);
-                const liveCnt = Number(sep.calcCountValue(wt, sk.skill_id, {
-                  is_pre: true, skip_error: true, char_id: vmId, caster_id: vmId, card_id: vmCard.id, skill_id: sk.skill_id,
-                }));
-                if (Number.isFinite(liveCnt) && liveCnt > 0 && Math.round(liveCnt) !== Math.round(baseCnt)) {
-                  const delta = Math.round(liveCnt) - Math.round(Number(er.eff_count_value ?? 1));
-                  if (delta !== 0) {
-                    viewObj.count_adds = { ...(viewObj.count_adds || {}), [er.id]: delta };
+
+        // Per-living-enemy numbers (target debuffs like Vulnerable, Swarm Enhancement, target-conditional buffs).
+        // Identical enemies (same res_id, hp/shield/broken state, and CS stack map) share evaluation.
+        if (dmgSkills.length && livingMons.length) {
+          const sigRes = new Map();
+          for (const mon of livingMons) {
+            let tMap = sigRes.get(mon.sig);
+            if (tMap === undefined) {
+              tMap = null;
+              for (const ds of dmgSkills) {
+                const baseT = readBaseVal(vmId, vmCard, ds.sk, ds.er, mon.obj, true);
+                let bUse = baseT != null ? baseT : ds.base0;
+                let valT = Math.round(bUse);
+                if (!ds.isFixed) {
+                  const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
+                    ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, true],
+                  ], mon.obj, false, true);
+                  if (bAcc.fix != null || bAcc.plus !== 0 || bAcc.multi !== 0 || bAcc.dec !== 1 || bAcc.final !== 0) {
+                    bUse = applyAcc(bUse, bAcc, null, false);
+                  }
+                  const { dAcc, fAcc, egoAttack, probeArgs } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
+                    ["SKILL_EFF_DAMAGE_VALUE_ADD", false, true],
+                    ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, true],
+                  ], mon.obj, false, true);
+                  const weakMult = (egoAttack && dAcc.fix == null && fAcc.fix == null)
+                    ? evalWeakMult(vmId, vmCard, ds.sk, mon.obj, probeArgs, sp)
+                    : 1;
+                  if (Math.abs(weakMult - 1) > 1e-6) {
+                    const scaled = applyAcc(bUse, dAcc, fAcc, false, ds.dmgMult ?? 1) * weakMult;
+                    valT = Math.max(0, gmCeil ? gmCeil(scaled) : Math.ceil(scaled - 1e-9));
+                  } else {
+                    valT = applyAcc(bUse, dAcc, fAcc, true, ds.dmgMult ?? 1);
                   }
                 }
-              } catch (_) {}
-            }
-          }
-        }
-      }
-
-      // Per-living-enemy numbers (target debuffs like Vulnerable, Swarm Enhancement, target-conditional buffs).
-      // Identical enemies (same res_id, hp/shield/broken state, and CS stack map) share evaluation.
-      if (dmgSkills.length && livingMons.length) {
-        const sigRes = new Map();
-        for (const mon of livingMons) {
-          let tMap = sigRes.get(mon.sig);
-          if (tMap === undefined) {
-            tMap = null;
-            for (const ds of dmgSkills) {
-              const baseT = readBaseVal(vmId, vmCard, ds.sk, ds.er, mon.obj, true);
-              let bUse = baseT != null ? baseT : ds.base0;
-              let valT = Math.round(bUse);
-              if (!ds.isFixed) {
-                const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
-                  ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, true],
-                ], mon.obj, false, isEgo);
-                if (bAcc.fix != null || bAcc.plus !== 0 || bAcc.multi !== 0 || bAcc.dec !== 1 || bAcc.final !== 0) {
-                  bUse = applyAcc(bUse, bAcc, null, false);
+                if (valT !== ds.val0) {
+                  if (!tMap) tMap = {};
+                  tMap[ds.er.id] = valT;
                 }
-                const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
-                  ["SKILL_EFF_DAMAGE_VALUE_ADD", false, true],
-                  ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, true],
-                ], mon.obj, false, isEgo);
-                valT = applyAcc(bUse, dAcc, fAcc, true, ds.dmgMult ?? 1);
               }
-              if (valT !== ds.val0) {
-                if (!tMap) tMap = {};
-                tMap[ds.er.id] = valT;
-              }
+              sigRes.set(mon.sig, tMap);
             }
-            sigRes.set(mon.sig, tMap);
-          }
-          if (tMap) {
-            if (!byTarget) byTarget = {};
-            byTarget[mon.uid] = { ...tMap };
+            if (tMap) {
+              if (!byTarget) byTarget = {};
+              byTarget[mon.uid] = { ...tMap };
+            }
           }
         }
-      }
+      });
 
       if (liveEffs) viewObj.live_effs = liveEffs;
       if (liveVals) viewObj.live_vals = liveVals;
@@ -5550,11 +5826,23 @@ export class GamecoreBridge {
             rows.push([sk, true]);
           }
         }
+        const probeEgoAttack = (!isShield && catWanted === "CARD_ATK")
+          ? this._computePreviewEgoAttack(wt, {
+            vmId,
+            vmCard: sample?.vm || null,
+            targetObj,
+            skillId: sample?.skillId,
+            dmgAttr: sample?.attrs || [],
+            egoColor: ego,
+            qPass: queryPassives,
+            sep,
+          })
+          : false;
         const probeArgs = {
           skill_id: sample?.skillId,
           card_id: sample?.vm?.id,
           target: targetObj,
-          egoAttack: false,
+          egoAttack: probeEgoAttack,
           crit: false,
           destroy: false,
           ego_type: ego || "NONE",

@@ -11,6 +11,7 @@ self.addEventListener('activate', e=>e.waitUntil((async()=>{
   await self.clients.claim();
 })()));
 function isImmutableStatic(u, scopePath){
+  if (u.hostname==='localhost' || u.hostname==='127.0.0.1' || u.hostname==='::1') return false;
   if (!u.pathname.startsWith(scopePath)) return false;
   const rel=u.pathname.slice(scopePath.length);
   if (!rel || rel==='index.html' || rel==='app.html' || rel==='main.js' || rel==='relay.js' || rel==='sw.js' || rel==='version.json' || rel.startsWith('api/')) return false;
