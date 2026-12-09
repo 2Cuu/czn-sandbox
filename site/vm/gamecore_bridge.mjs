@@ -2688,6 +2688,78 @@ export class GamecoreBridge {
         if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
         this._emit("lab", `[lab] Moved ${moved.length} card(s) from deck to discard`);
         recordAction({ type: "lab_deck_to_discard" });
+      } else if (type === "lab_draw") {
+        const reqCount = Math.max(1, Math.min(20, Math.trunc(Number(action.count ?? 1)) || 1));
+        const bcp = mods.BattleCardProc.getInstance();
+        const { EventSystemClass } = this.vm.importModule("gamecore/contents/event_system.js");
+        const { EVENT_TYPE_COND } = this.vm.importModule("gamecore/battle/cond_event_system.js");
+        const CP = mods.CARD_PLACE;
+        const wasGameEnd = Boolean(wt.battle.game_end);
+        const actCtx = this._beginBattleAction(wt);
+        const hasStart = typeof bp.startBattleAction === "function";
+        if (hasStart) bp.startBattleAction(wt);
+        const drawnIds = [];
+        let handFull = false;
+        let shuffledOnce = false;
+        for (let i = 0; i < reqCount; i++) {
+          let candidates = typeof wt.getDrawableDeckCards === "function"
+            ? wt.getDrawableDeckCards()
+            : (wt.battle.deck_info.deck || []).slice();
+          if (!candidates.length && (wt.battle.deck_info.discard?.length || 0) > 0 && !shuffledOnce) {
+            shuffledOnce = true;
+            if (typeof wt.shuffleCard === "function") wt.shuffleCard();
+            candidates = typeof wt.getDrawableDeckCards === "function"
+              ? wt.getDrawableDeckCards()
+              : (wt.battle.deck_info.deck || []).slice();
+          }
+          if (!candidates.length) break;
+          const cid = candidates[0];
+          const deck = wt.battle.deck_info.deck || [];
+          const idx = deck.indexOf(cid);
+          if (idx < 0) break;
+          const ok = typeof wt.pushHand === "function"
+            ? wt.pushHand(cid, { isDraw: true, not_toast: true })
+            : (wt.battle.deck_info.hand.push(cid), true);
+          if (!ok) { handFull = true; break; }
+          deck.splice(idx, 1);
+          drawnIds.push(cid);
+        }
+        for (const cid of drawnIds) {
+          if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, cid, CP.CARD_PLACE_HAND, undefined, undefined, true);
+          else if (wt.battle.cardMap[cid]) wt.battle.cardMap[cid].card_place = CP.CARD_PLACE_HAND;
+          EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_DRAW, CP.CARD_PLACE_DECK, cid);
+        }
+        if (drawnIds.length) {
+          EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_AMOUNT, CP.CARD_PLACE_DECK);
+          EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_AMOUNT_SET, CP.CARD_PLACE_DECK);
+          for (const cid of drawnIds) {
+            EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_MOVE_TO, CP.CARD_PLACE_HAND, cid);
+            EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_MOVE_TO_NOT_FROM_USED, CP.CARD_PLACE_HAND, cid);
+          }
+          EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_AMOUNT, CP.CARD_PLACE_HAND);
+          EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_AMOUNT_SET, CP.CARD_PLACE_HAND);
+          EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_AMOUNT_COMPARE, CP.CARD_PLACE_NONE);
+          if (typeof wt.checkOrleaCreation === "function") { try { wt.checkOrleaCreation(); } catch (err) { this._recordWarning("checkOrleaCreation", err?.message || err); } }
+          if (typeof wt.checkCardBind === "function") { try { wt.checkCardBind(); } catch (err) { this._recordWarning("checkCardBind", err?.message || err); } }
+          if (typeof wt.checkLightDark === "function") { try { wt.checkLightDark(); } catch (err) { this._recordWarning("checkLightDark", err?.message || err); } }
+          if (typeof wt.settleReactions === "function") { try { wt.settleReactions(); } catch (err) { this._recordWarning("settleReactions", err?.message || err); } }
+          else if (typeof wt.procSkillTriggered === "function") { try { wt.procSkillTriggered(true, true); } catch (err) { this._recordWarning("procSkillTriggered", err?.message || err); } }
+        }
+        let battleInfo = null;
+        if (hasStart && typeof bp.finishBattleAction === "function" && wt.uctx) {
+          battleInfo = await bp.finishBattleAction(wt.uctx, wasGameEnd);
+        } else if (typeof wt.checkCards === "function") {
+          try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
+        }
+        const blocks = battleInfo?.action_blocks || wt.battle.action_blocks || [];
+        if (blocks.length) this._consumeActionBlocks(blocks, actCtx);
+        const names = drawnIds.map((cid) => this.db.getCardNameText(wt.battle.cardMap?.[cid]?.res_id || "")).filter(Boolean);
+        if (drawnIds.length) {
+          this._emit("lab", `[lab] Drew ${drawnIds.length} card${drawnIds.length === 1 ? "" : "s"}: ${names.join(", ")}`);
+        } else {
+          this._emit("lab", `[lab] Draw skipped (${handFull ? "hand full" : "no drawable cards in deck/discard"})`);
+        }
+        recordAction({ type: "lab_draw", count: reqCount });
       } else if (type === "stress" && (action.unit ?? action.owner) != null && (action.value ?? action.ap) != null) {
         const who = action.unit ?? action.owner;
         const rawVal = Math.max(0, Number(action.value ?? action.ap));

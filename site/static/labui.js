@@ -285,12 +285,12 @@ function _scrubLocalPaths(val){
   if(typeof val === "string"){
     return val
       .replace(/file:\/\/\/[^\s"'`)]+/gi, "file:///<redacted>")
-      .replace(/([A-Za-z]:\\Users\\)[^\\"'`\r\n]+(?=\\)/g, "$1<redacted>")
-      .replace(/([A-Za-z]:\/Users\/)[^\/"'`\r\n]+(?=\/)/g, "$1<redacted>")
-      .replace(/([A-Za-z]:\\Users\\)[^\\\s"'`]+/g, "$1<redacted>")
-      .replace(/([A-Za-z]:\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
-      .replace(/([A-Za-z]:\\(?!(?:Users\\<redacted>))[^\s"'`]+)/g, "<redacted-path>")
-      .replace(/([A-Za-z]:\/(?!(?:Users\/<redacted>))[^\s"'`]+)/g, "<redacted-path>")
+      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)[^\\"'`\r\n]+(?=\\)/g, "$1<redacted>")
+      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/Users\/)[^\/"'`\r\n]+(?=\/)/g, "$1<redacted>")
+      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)[^\\\s"'`]+/g, "$1<redacted>")
+      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
+      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\(?!(?:Users\\<redacted>))[^\s"'`]+)/g, "<redacted-path>")
+      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/(?!\/)(?!(?:Users\/<redacted>))[^\s"'`]+)/g, "<redacted-path>")
       .replace(/\\\\[A-Za-z0-9_.-]+\\[^\s"'`]+/g, "<redacted-path>")
       .replace(/(\/(?:Users|home|Volumes|mnt)\/)[^\/\s"'`]+/g, "$1<redacted>")
       .replace(/(\/run\/media\/)[^\/\s"'`]+/g, "$1<redacted>");

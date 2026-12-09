@@ -1766,6 +1766,10 @@ body.resizing-side *{pointer-events:none !important}
           <label class="lab-chk" title="Monster rage: from the stage's rage turn (normal 5 / elite 7 / boss 10) enemy damage x1.1, then x1.25 more every turn"><input id="rage" type="checkbox"><span>Enemy rage</span></label>
           <label class="lab-chk" title="Stages with their own team in the game (Trials, story fights): play that preset team with its cards, gear and buffs instead of yours"><input id="preset" type="checkbox"><span>Preset team</span></label>
         </div>
+        <div class="labset" style="margin-top:8px;margin-bottom:0">
+          <label class="lab-chk" style="flex:0 0 auto" title="Off: every new battle gets a random seed (shown here so you can replay it)"><input id="fixseed" type="checkbox"><span>Fixed seed</span></label>
+          <input id="seed" type="number" value="1" title="Seed of the current battle" style="flex:1;min-width:90px">
+        </div>
       </div>
 
       <div class="lab-sec">
@@ -1800,6 +1804,10 @@ body.resizing-side *{pointer-events:none !important}
           <div class="lab-chips">
             <button onclick="act({type:'ep_reroll'})" title="Reshuffle the ego and partner skills: a random 3 become the visible slots, like at battle start">Reroll</button>
           </div>
+        </div>
+        <div class="lab-inline" style="margin-top:8px">
+          <label>Deck</label>
+          <button onclick="act({type:'lab_draw',count:1})" title="Draw 1 card from the top of the draw pile (shuffles discard if empty, triggers native draw effects; replayable)" style="flex:1">Draw 1</button>
         </div>
         <div class="lab-inline" style="margin-top:8px">
           <label for="labStress">Stress</label>
@@ -1859,13 +1867,6 @@ body.resizing-side *{pointer-events:none !important}
       <details class="lab-adv">
         <summary>Advanced &amp; Developer Tools</summary>
         <div class="lab-adv-body">
-          <div>
-            <h4>Deterministic Seed</h4>
-            <div class="labset">
-              <label title="Off: every new battle gets a random seed (shown here so you can replay it)"><input id="fixseed" type="checkbox"><span>Fixed seed</span></label>
-              <input id="seed" type="number" value="1" title="Seed of the current battle">
-            </div>
-          </div>
           <div>
             <h4>Battlefield Overlays</h4>
             <div class="lab-grid dbgsw">
