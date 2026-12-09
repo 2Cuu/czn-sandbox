@@ -48,7 +48,8 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
         if (signal) signal.removeEventListener('abort', onAbort);
       };
       const onAbort = () => { done(); reject(signal.reason || new DOMException('Aborted', 'AbortError')); };
-      const timer = setTimeout(() => { done(); reject(Error('Local engine timed out')); }, 120000);
+      const timeoutMs = path.startsWith('/api/compare_rotation') ? 600000 : 120000;
+      const timer = setTimeout(() => { done(); reject(Error('Local engine timed out')); }, timeoutMs);
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       chan.port1.onmessage = ({ data }) => { done(); resolve(data); };
       parent.postMessage({ kind: 'czn-local-request', path, method, body }, location.origin, [chan.port2]);
@@ -138,7 +139,8 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
     _blobPending.set(apiPath, p);
     return p;
   }
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', e => {
+    if (e && e.persisted) return;
     for (const u of _createdBlobs) { try { URL.revokeObjectURL(u); } catch (_) {} }
     _createdBlobs.length = 0;
     _blobSync.clear();

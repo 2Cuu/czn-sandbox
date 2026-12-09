@@ -1,12 +1,12 @@
 'use strict';
-const BUILD_VERSION='0.1.3';
+const BUILD_VERSION='0.2.0';
 const STATIC_CACHE='czn-static-'+BUILD_VERSION;
 self.addEventListener('install', e=>e.waitUntil(self.skipWaiting()));
 // Activate clears all cached ?v= entries so updated builds never serve stale assets (rev 54).
 self.addEventListener('activate', e=>e.waitUntil((async()=>{
   if (typeof caches!=='undefined') {
     const keys=await caches.keys();
-    await Promise.all(keys.map(k=>caches.delete(k)));
+    await Promise.all(keys.filter(k=>k.startsWith('czn-')).map(k=>caches.delete(k)));
   }
   await self.clients.claim();
 })()));
@@ -36,7 +36,7 @@ self.addEventListener('fetch', event=>{
         const hit=await cache.match(event.request);
         if (hit) return hit;
         const res=await fetch(event.request,{cache:'no-cache'});
-        if (res && res.ok && res.type==='basic') cache.put(event.request, res.clone()).catch(()=>{});
+        if (res && res.ok && res.type==='basic') event.waitUntil(cache.put(event.request, res.clone()).catch(()=>{}));
         return res;
       })());
     }
@@ -49,7 +49,8 @@ self.addEventListener('fetch', event=>{
     const body=event.request.method==='GET' || event.request.method==='HEAD' ? '' : await event.request.text();
     const chan=new MessageChannel();
     const reply=new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{try{chan.port1.close();}catch(_){}reject(Error('Local engine timed out'));},120000);
+      const timeoutMs=path.startsWith('/api/compare_rotation') ? 600000 : 120000;
+      const timer=setTimeout(()=>{try{chan.port1.close();}catch(_){}reject(Error('Local engine timed out'));},timeoutMs);
       chan.port1.onmessage=({data})=>{clearTimeout(timer);chan.port1.close();resolve(data);};
     });
     client.postMessage({kind:'czn-local-request',path,method:event.request.method,body},[chan.port2]);

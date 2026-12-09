@@ -15,9 +15,9 @@
 //
 // No DOM: the editor, the offline renderer, the MCP server and games share this file.
 
-import { Affine, transform } from './math.js?v=0.1.3';
-import { makeSlot } from './model.js?v=0.1.3';
-import { Pose } from './pose.js?v=0.1.3';
+import { Affine, transform } from './math.js?v=0.2.0';
+import { makeSlot } from './model.js?v=0.2.0';
+import { Pose } from './pose.js?v=0.2.0';
 
 /** Default distance from the camera to the picture plane, in world units (parallax strength). */
 export const DEFAULT_FOCAL = 1000;

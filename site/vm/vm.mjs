@@ -43,16 +43,25 @@ function _walkCtx(c, depth) {
   return c;
 }
 
+const _internalErr = (msg, extra = null) => {
+  const err = new Error(msg);
+  err.__vmInternal = true;
+  if (extra) Object.assign(err, extra);
+  return err;
+};
+
 const JIT_THRESHOLD = 6;
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const TYPEOF_KINDS = ["number", "string", "symbol", "boolean", "bigint", "undefined", "function", "object"];
 const SAFE_BUILTINS = new Set([
   "Object", "Array", "Math", "Number", "String", "Boolean", "Map", "Set", "WeakMap", "WeakSet",
   "JSON", "Symbol", "RegExp", "Date", "Error", "TypeError", "RangeError", "ReferenceError",
-  "SyntaxError", "Promise", "Reflect", "Proxy", "BigInt", "Function",
+  "SyntaxError", "URIError", "EvalError", "AggregateError",
+  "Promise", "Reflect", "Proxy", "BigInt", "structuredClone",
   "parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity", "undefined",
   "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
-  "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "ArrayBuffer", "DataView",
+  "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array",
+  "Float32Array", "Float64Array", "ArrayBuffer", "DataView",
   "encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent",
 ]);
 const _hasOwn = Object.prototype.hasOwnProperty;
@@ -143,6 +152,7 @@ export class GamecoreVM {
     this.roTable = roTable;
     this.roOffset = Number(roOffset) || 0;
     this.globals = { ...globals };
+    if (!("globalThis" in this.globals)) this.globals.globalThis = this.globals;
     this.virtualModules = virtualModules;
     this.modules = new Map();
     this._jitDisabled = false;
@@ -257,17 +267,13 @@ export class GamecoreVM {
   }
 
   getGlobal(name) {
-    if (name in this.globals) return this.globals[name];
-    if (name in globalThis) return globalThis[name];
+    if (_hasOwn.call(this.globals, name)) return this.globals[name];
+    if (SAFE_BUILTINS.has(name)) return globalThis[name];
     return undefined;
   }
 
   setGlobal(name, val) {
-    if (name in this.globals) {
-      this.globals[name] = val;
-    } else {
-      globalThis[name] = val;
-    }
+    this.globals[name] = val;
   }
 
   parseModuleInfo(topFn) {
@@ -499,11 +505,16 @@ export class GamecoreVM {
     }
     for (let i = 0; i < insList.length; i++) {
       const ins = insList[i];
-      if (ins.j !== undefined) ins._jIdx = offMap.get(ins.j);
+      if (ins.j !== undefined) {
+        ins._jIdx = offMap.get(ins.j);
+        if (ins._jIdx === undefined) throw _internalErr(`Bad jump target @${ins.j} in ${fn.name}`);
+      }
       if (ins.sw) {
         const swMap = new Map();
         for (let k = 0; k < ins.sw.length; k++) {
-          swMap.set(ins.sw[k][0], offMap.get(ins.sw[k][1]));
+          const tIdx = offMap.get(ins.sw[k][1]);
+          if (tIdx === undefined) throw _internalErr(`Bad switch target @${ins.sw[k][1]} in ${fn.name}`);
+          swMap.set(ins.sw[k][0], tIdx);
         }
         ins._swMap = swMap;
       }
@@ -834,14 +845,15 @@ export class GamecoreVM {
     }
 
     let ip = startPc === 0 ? fn._zeroIp : offMap.get(startPc);
-    if (ip === undefined) throw new Error(`Bad startPc ${startPc} in ${mod.path}::${fn.name}`);
+    if (ip === undefined) throw _internalErr(`Bad startPc ${startPc} in ${mod.path}::${fn.name}`);
+
+    const chunkSize = this.onLoopBudget ? 100000 : 500000;
+    let stepBudget = chunkSize;
+    let totalSteps = 0;
+    let loopState = null;
 
     while (true) {
       try {
-        const chunkSize = this.onLoopBudget ? 100000 : 500000;
-        let stepBudget = chunkSize;
-        let totalSteps = 0;
-        let loopState = null;
         while (ip < insList.length) {
           const ins = insList[ip];
           if (--stepBudget <= 0) {
@@ -852,14 +864,10 @@ export class GamecoreVM {
                 loopState = grant.state;
                 stepBudget = grant.next || chunkSize;
               } else {
-                const err = new Error(grant?.reason || `Infinite loop guard in ${mod.path}::${fn.name} @${ins.o} (${ins.op}) acc=${String(acc)?.slice(0,40)}`);
-                err.isInfiniteLoop = true;
-                throw err;
+                throw _internalErr(grant?.reason || `Infinite loop guard in ${mod.path}::${fn.name} @${ins.o} (${ins.op}) acc=${String(acc)?.slice(0,40)}`, { isInfiniteLoop: true });
               }
             } else {
-              const err = new Error(`Infinite loop guard in ${mod.path}::${fn.name} @${ins.o} (${ins.op}) acc=${String(acc)?.slice(0,40)}`);
-              err.isInfiniteLoop = true;
-              throw err;
+              throw _internalErr(`Infinite loop guard in ${mod.path}::${fn.name} @${ins.o} (${ins.op}) acc=${String(acc)?.slice(0,40)}`, { isInfiniteLoop: true });
             }
           }
           const op = ins._op;
@@ -1095,16 +1103,23 @@ export class GamecoreVM {
             case "MulSmi": acc = acc * a[0][1]; break;
             case "DivSmi": acc = acc / a[0][1]; break;
             case "ModSmi": acc = acc % a[0][1]; break;
+            case "Exp": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) ** acc; break;
+            case "ExpSmi": acc = acc ** a[0][1]; break;
             case "Inc": acc = typeof acc === "bigint" ? acc + 1n : Number(acc) + 1; break;
-            case "Dec": acc = acc - 1; break;
+            case "Dec": acc = typeof acc === "bigint" ? acc - 1n : Number(acc) - 1; break;
             case "Negate": acc = -acc; break;
+            case "BitwiseNot": acc = ~acc; break;
             case "BitwiseAnd": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) & acc; break;
             case "BitwiseOr": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) | acc; break;
             case "BitwiseXor": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) ^ acc; break;
             case "ShiftLeft": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) << acc; break;
+            case "ShiftRight": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) >> acc; break;
+            case "ShiftRightLogical": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) >>> acc; break;
             case "BitwiseAndSmi": acc = acc & a[0][1]; break;
             case "BitwiseOrSmi": acc = acc | a[0][1]; break;
+            case "BitwiseXorSmi": acc = acc ^ a[0][1]; break;
             case "ShiftLeftSmi": acc = acc << a[0][1]; break;
+            case "ShiftRightSmi": acc = acc >> a[0][1]; break;
             case "ShiftRightLogicalSmi": acc = acc >>> a[0][1]; break;
 
             case "ToBoolean": acc = Boolean(acc); break;
@@ -1120,11 +1135,7 @@ export class GamecoreVM {
               break;
             }
             case "TypeOf": acc = typeof acc; break;
-            case "TestTypeOf": {
-              const kinds = ["number", "string", "symbol", "boolean", "bigint", "undefined", "function", "object"];
-              acc = typeof acc === kinds[a[0][1]];
-              break;
-            }
+            case "TestTypeOf": acc = typeof acc === TYPEOF_KINDS[a[0][1]]; break;
             case "TestEqual": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) == acc; break;
             case "TestEqualStrict": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) === acc; break;
             case "TestLessThan": acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) < acc; break;
@@ -1347,7 +1358,7 @@ export class GamecoreVM {
                 }
                 acc = dst;
               } else {
-                throw new Error(`Unhandled InvokeIntrinsic: ${intr}`);
+                throw _internalErr(`Unhandled InvokeIntrinsic: ${intr}`);
               }
               break;
             }
@@ -1356,11 +1367,12 @@ export class GamecoreVM {
               return acc;
 
             default:
-              throw new Error(`Unhandled opcode: ${op} at @${ins.o} in ${mod.path}::${fn.name}`);
+              throw _internalErr(`Unhandled opcode: ${op} at @${ins.o} in ${mod.path}::${fn.name}`);
           }
         }
         return acc;
       } catch (err) {
+        if (err && (err.__vmInternal || err.isInfiniteLoop)) throw err;
         const curOff = insList[ip - 1]?.o ?? -1;
         let best = null;
         for (const h of handlers) {
@@ -1973,16 +1985,23 @@ export class GamecoreVM {
           case "MulSmi": body.push(`a=a*${smiLit(a[0][1])};`); break;
           case "DivSmi": body.push(`a=a/${smiLit(a[0][1])};`); break;
           case "ModSmi": body.push(`a=a%${smiLit(a[0][1])};`); break;
+          case "Exp": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}**a;`); break; }
+          case "ExpSmi": body.push(`a=a**${smiLit(a[0][1])};`); break;
           case "Inc": body.push('a=typeof a==="bigint"?a+1n:Number(a)+1;'); break;
-          case "Dec": body.push("a=a-1;"); break;
+          case "Dec": body.push('a=typeof a==="bigint"?a-1n:Number(a)-1;'); break;
           case "Negate": body.push("a=-a;"); break;
+          case "BitwiseNot": body.push("a=~a;"); break;
           case "BitwiseAnd": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}&a;`); break; }
           case "BitwiseOr": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}|a;`); break; }
           case "BitwiseXor": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}^a;`); break; }
           case "ShiftLeft": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}<<a;`); break; }
+          case "ShiftRight": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}>>a;`); break; }
+          case "ShiftRightLogical": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}>>>a;`); break; }
           case "BitwiseAndSmi": body.push(`a=a&${smiLit(a[0][1])};`); break;
           case "BitwiseOrSmi": body.push(`a=a|${smiLit(a[0][1])};`); break;
+          case "BitwiseXorSmi": body.push(`a=a^${smiLit(a[0][1])};`); break;
           case "ShiftLeftSmi": body.push(`a=a<<${smiLit(a[0][1])};`); break;
+          case "ShiftRightSmi": body.push(`a=a>>${smiLit(a[0][1])};`); break;
           case "ShiftRightLogicalSmi": body.push(`a=a>>>${smiLit(a[0][1])};`); break;
           case "ToBoolean": body.push("a=Boolean(a);"); break;
           case "ToBooleanLogicalNot":
@@ -2149,7 +2168,7 @@ export class GamecoreVM {
     } else {
       body.push("default:return a;}");
       if (handlers.length > 0) {
-        body.push("}catch(_e){if(_hi<0)throw _e;a=_e;switch(_hi){");
+        body.push("}catch(_e){if(_e&&(_e.__vmInternal||_e.isInfiniteLoop))throw _e;if(_hi<0)throw _e;a=_e;switch(_hi){");
         for (let h = 0; h < handlers.length; h++) {
           const hd = handlers[h], hb = ipToBlock.get(hd._handlerIp), d = hd.data;
           const restore = (d >= 0 && d < regLimit)

@@ -1,32 +1,32 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.1.3">
+<meta name="czn-build" content="0.2.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.1.3"></script><script src="relay.js?v=0.1.3"></script><script src="static/bridge.js?v=0.1.3"></script>
+<script src="browser-setup.js?v=0.2.0"></script><script src="relay.js?v=0.2.0"></script><script src="static/bridge.js?v=0.2.0"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.1.3"></script>
-<script src="static/fx.js?v=0.1.3"></script>
-<script src="static/audio.js?v=0.1.3"></script>
-<script src="static/csbui.js?v=0.1.3"></script>
-<script src="static/hand.js?v=0.1.3"></script>
-<script src="static/linkfx.js?v=0.1.3"></script>
-<script src="static/theme.js?v=0.1.3"></script>
-<script src="static/ghud.js?v=0.1.3"></script>
-<script src="static/bxui.js?v=0.1.3"></script>
-<script src="static/teamui.js?v=0.1.3"></script>
-<script src="static/pieceui.js?v=0.1.3"></script>
-<script src="static/potui.js?v=0.1.3"></script>
-<script src="static/deckui.js?v=0.1.3"></script>
-<script src="static/pickui.js?v=0.1.3"></script>
-<script src="static/mobhud.js?v=0.1.3"></script>
-<script src="static/stageui.js?v=0.1.3"></script>
-<script src="static/compare.js?v=0.1.3"></script>
-<script src="static/labui.js?v=0.1.3"></script>
+<script src="static/postfx.js?v=0.2.0"></script>
+<script src="static/fx.js?v=0.2.0"></script>
+<script src="static/audio.js?v=0.2.0"></script>
+<script src="static/csbui.js?v=0.2.0"></script>
+<script src="static/hand.js?v=0.2.0"></script>
+<script src="static/linkfx.js?v=0.2.0"></script>
+<script src="static/theme.js?v=0.2.0"></script>
+<script src="static/ghud.js?v=0.2.0"></script>
+<script src="static/bxui.js?v=0.2.0"></script>
+<script src="static/teamui.js?v=0.2.0"></script>
+<script src="static/pieceui.js?v=0.2.0"></script>
+<script src="static/potui.js?v=0.2.0"></script>
+<script src="static/deckui.js?v=0.2.0"></script>
+<script src="static/pickui.js?v=0.2.0"></script>
+<script src="static/mobhud.js?v=0.2.0"></script>
+<script src="static/stageui.js?v=0.2.0"></script>
+<script src="static/compare.js?v=0.2.0"></script>
+<script src="static/labui.js?v=0.2.0"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
 <style>
 :root{
@@ -2154,7 +2154,7 @@ function gearNbNote(nb) {   // EV-142: equipment non-battle parts; only truly un
   if (nb.some(p => p.how === "unsupported")) out.push(`<span class="warn">(has an unknown out-of-battle part: not simulated)</span>`);
   return out.length ? " " + out.join(" ") : "";
 }
-function esc(s){ return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function ini(n){ return (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase(); }
 function chips(sts){ return (sts||[]).filter(s => s.shown !== false).map(s => `<span class="chip ${/weaken|impair|agony|curse|vulner/i.test(s.name)?'debuff':''}" title="${esc(s.cs_id)}">${esc(s.name)}${s.value>1?' ×'+s.value:''}</span>`).join(""); }
 
@@ -6606,6 +6606,7 @@ async function previewFetch(key, reqs){
     PV.ac = ac;
     const out = {}; let party = null;
     try{
+      let ok = true;
       if(reqs.length > 1){
         const items = reqs.map(([q, only, te], idx) => {
           const sp = new URLSearchParams(q);
@@ -6614,21 +6615,23 @@ async function previewFetch(key, reqs){
                   with_turn_end: sp.get("with_turn_end") === "true"};
         });
         const resp = await fetch("api/preview/batch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items}), signal: ac && ac.signal});
-        if(resp.ok){
-          const j = await resp.json(), res = (j && j.results) || {};
-          reqs.forEach(([, only, te], idx) => {
-            const r = res[String(idx)]; if(!r) return;
-            for(const [u, d] of Object.entries((r && r.targets) || {})) if(!only || u === only) out[u] = Object.assign(d, {kill: (r.kills || []).includes(u), te});
-            if(r && r.party_damage != null) party = r.party_damage;
-          });
-        }
-      } else {
-        await Promise.all(reqs.map(async ([q, only, te]) => { try{
-          const resp = await fetch("api/preview?" + q, {signal: ac && ac.signal}); if(!resp.ok) return; const r = await resp.json();
+        if(!resp.ok) return;
+        const j = await resp.json(), res = (j && j.results) || {};
+        reqs.forEach(([, only, te], idx) => {
+          const r = res[String(idx)]; if(!r) return;
           for(const [u, d] of Object.entries((r && r.targets) || {})) if(!only || u === only) out[u] = Object.assign(d, {kill: (r.kills || []).includes(u), te});
           if(r && r.party_damage != null) party = r.party_damage;
-        }catch(e){} }));
+        });
+      } else {
+        await Promise.all(reqs.map(async ([q, only, te]) => { try{
+          const resp = await fetch("api/preview?" + q, {signal: ac && ac.signal});
+          if(!resp.ok){ ok = false; return; }
+          const r = await resp.json();
+          for(const [u, d] of Object.entries((r && r.targets) || {})) if(!only || u === only) out[u] = Object.assign(d, {kill: (r.kills || []).includes(u), te});
+          if(r && r.party_damage != null) party = r.party_damage;
+        }catch(e){ ok = false; } }));
       }
+      if(!ok) return;
     }catch(e){ return; }
     if(seq !== PV.seq) return;
     if(PV.cache.size > 64) PV.cache.clear();
@@ -8080,9 +8083,10 @@ function bootNotify(phase, detail, ratio){
 (async function init(){
   if(new URLSearchParams(location.search).has("setup")){ window.openBrowserSetup(); return; }
   if(!_bootRevealed && typeof SND !== "undefined" && SND.setBgmHold) SND.setBgmHold(true);
+  let initFailed = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.1.3"), import("./rigby-adapter.mjs?v=0.1.3")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.0"), import("./rigby-adapter.mjs?v=0.2.0")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");
@@ -8137,12 +8141,20 @@ function bootNotify(phase, detail, ratio){
     await metaP;
     if(saved) setupApply(saved);
     playIntroLog(st);
+  } catch (err) {
+    initFailed = true;
+    const msg = String(err?.message || err || "Initialization failed");
+    console.error("[app init]", err);
+    if($("#err")) $("#err").textContent = msg;
+    bootNotify("error", msg);
   } finally {
     if(STAGE.loadingDeck){ STAGE.loadingDeck = false; $("#loading").textContent = ""; updateLock(); }
-    if(typeof requestAnimationFrame === "function"){
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if(!initFailed){
+      if(typeof requestAnimationFrame === "function"){
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      bootNotify("ready", "Battle stage ready");
     }
-    bootNotify("ready", "Battle stage ready");
     if(_inParentFrame){
       if(!_bootRevealed && !_bootRevealTimer) _bootRevealTimer = setTimeout(releaseBootBgm, 800);
     } else {

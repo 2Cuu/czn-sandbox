@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.1.3';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.2.0';
 
 const _td = new TextDecoder('utf-8');
 
@@ -568,10 +568,23 @@ function addRelicEffects(cat, r, star, lbl, res) {
   }
 }
 
+function isIndependentEngraveCS(cr) {
+  const ses = lst(cr?.link_skill_eff_id);
+  const ops = lst(cr?.operation_rule);
+  const ivs = lst(cr?.invoke_value_category);
+  return (
+    ses.length > 0 &&
+    String(cr?.overlay_rule || '') === 'OVERLAY_ADD_TERM_VALUE' &&
+    (!ops.length || ops.every(o => o === 'OPERATION_NONE')) &&
+    (!ivs.length || ivs.every(v => v === 'VALUE_CATEGORY_NONE'))
+  );
+}
+
 export function gearStats(cat, gear) {
   const res = {
     flat: { atk: 0, def: 0, hp: 0 }, statuses: [], unsupported: [], notes: [],
     items: [], stat_up: [], team_up: [], collapse_sub: 0.0, passives: [], descs: {},
+    engrave_independent: new Set(), sub_labels: {},
   };
   const used = new Set();
   for (const g of gear || []) {
@@ -599,9 +612,26 @@ export function gearStats(cat, gear) {
         continue;
       }
       const etxt = cat.text(er.description || '') || rr;
+      const eLbl = `${name} engraving ${rr}`;
       for (const cs of lst(er.link_cs_id)) {
-        res.statuses.push([cs, 1, `${name} engraving ${rr}`]);
+        res.statuses.push([cs, 1, eLbl]);
         if (!(cs in res.descs)) res.descs[cs] = etxt;
+        const cr = cat.row('cs', cs);
+        if (isIndependentEngraveCS(cr)) res.engrave_independent.add(cs);
+        for (const seId of lst(cr?.link_skill_eff_id)) {
+          const se = cat.row('skill_eff', seId);
+          for (const subCs of lst(se?.link_cs_id)) {
+            const subRow = cat.row('cs', subCs);
+            if (
+              subRow &&
+              (!subRow.link_tooltip_id || subRow.link_tooltip_id === 'none') &&
+              String(subRow.show_type || '') === 'SHOW_TYPE_NONE'
+            ) {
+              if (!(subCs in res.sub_labels)) res.sub_labels[subCs] = eLbl;
+              if (!(subCs in res.descs)) res.descs[subCs] = etxt;
+            }
+          }
+        }
       }
     }
     const hammers = Array.isArray(g.hammer) ? g.hammer : (g.hammer ? [g.hammer] : []);

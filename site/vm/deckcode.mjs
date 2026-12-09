@@ -2,8 +2,8 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.1.3';
-import { ownCardBases } from './setup_spec.mjs?v=0.1.3';
+import { lst } from './catalog.mjs?v=0.2.0';
+import { ownCardBases } from './setup_spec.mjs?v=0.2.0';
 
 const ENC = new TextEncoder();
 const KEY = 'ssr.bp.codec.v2';
@@ -471,15 +471,19 @@ export function encodeRaw(charId, cards) {
   return b64urlEncode(xorStream(packed));
 }
 
+const MAX_B64_LEN = Math.ceil((MAX_COMPRESSED + 3) * 4 / 3) + 4;
+
 export function decodeRaw(code) {
   const s = String(code || '').replace(/\s+/g, '');
   if (!s) throw new DeckCodeError('empty code');
+  if (s.length > MAX_B64_LEN) throw new DeckCodeError('Deck Code is too large');
   let raw;
   try { raw = b64urlDecode(s); } catch (_) { throw new DeckCodeError('not a Deck Code (base64url)'); }
+  if (raw.length > MAX_COMPRESSED + 3) throw new DeckCodeError('Deck Code is too large');
   const data = xorStream(raw);
   if (data.length < 2 || data[0] !== MAGIC0 || data[1] !== MAGIC1) throw new DeckCodeError('not a Deck Code (magic)');
   if (data[2] === LEGACY_VERSION) throw new DeckCodeError('old (version 3) Deck Code -- not supported yet (UNK-074)');
-  if (data[2] !== VERSION || data.length - 3 > MAX_COMPRESSED) throw new DeckCodeError(`unknown Deck Code version ${data.length > 2 ? data[2] : '?'}`);
+  if (data[2] !== VERSION) throw new DeckCodeError(`unknown Deck Code version ${data.length > 2 ? data[2] : '?'}`);
   const body = inflateSync(data.subarray(3), COMPRESS_DICT, MAX_BODY);
   const r = new Reader(body), charId = r.uint(), n = r.uint();
   if (n > MAX_CARDS) throw new DeckCodeError('damaged Deck Code (card count)');

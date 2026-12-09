@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.1.3';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.1.3';
-import {LabApi} from './vm/api.mjs?v=0.1.3';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.1.3';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.1.3';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.1.3';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.1.3';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.0';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.2.0';
+import {LabApi} from './vm/api.mjs?v=0.2.0';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.0';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.0';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.0';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.0';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -385,7 +385,7 @@ async function request(url, method = 'GET', body = '') {
         });
         return jsonResponse(res || {});
       } catch (e) {
-        return jsonResponse({error: String(e?.message || e)});
+        return jsonResponse({error: String(e?.message || e)}, 500);
       }
     }
     if (upper === 'POST' && path === '/api/preview/batch') {
@@ -394,7 +394,7 @@ async function request(url, method = 'GET', body = '') {
         const items = Array.isArray(data?.items) ? data.items : [];
         return jsonResponse(await vmBridge.previewBatch(items));
       } catch (e) {
-        return jsonResponse({results: {}, error: String(e?.message || e)});
+        return jsonResponse({results: {}, error: String(e?.message || e)}, 500);
       }
     }
     if (upper === 'GET' && path === '/api/art/scene') {
@@ -512,9 +512,9 @@ let draining = false;
 function queuePriority(msg) {
   if (msg.type === 'warmup' || msg.type === 'init') return 0;
   const u = msg.type === 'request' ? (msg.url || '') : '';
-  if (/(?:^|\/)api\/(?:action|new|undo|redo|preview|state)(?:\/|\?|$)/.test(u)) return 0;
+  if (/(?:^|\/)api\/(?:action|new|undo|redo|state)(?:\/|\?|$)/.test(u)) return 0;
   if (/(?:^|\/)api\/art\/scene(?:\?|$)/.test(u)) return 0;
-  if (/(?:^|\/)api\/(?:art\/status|meta|stats|statuses|pile|cards|vm\/status)(?:\/|\?|$)/.test(u)) return 1;
+  if (/(?:^|\/)api\/(?:preview|art\/status|meta|stats|statuses|pile|cards|vm\/status)(?:\/|\?|$)/.test(u)) return 1;
   return 2;
 }
 const yieldTask = (() => {

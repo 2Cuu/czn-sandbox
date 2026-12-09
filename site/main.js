@@ -155,6 +155,10 @@ function handleAppBootProgress(phase, detail, ratio){
     setBootProgress(98,'STEP 04 / 04','Finalizing roster & HUD',detail);
   } else if(phase==='ready'){
     if(appReveal) appReveal();
+  } else if(phase==='error'){
+    clearRevealTimer();
+    setStep(3,'err','failed');
+    showStatus(detail || 'Failed to initialize battle view.');
   }
 }
 
@@ -173,7 +177,7 @@ async function clearBrowserCaches(all=false) {
     if (typeof caches !== 'undefined') {
       const keep=metaBuild ? 'czn-static-'+metaBuild : '';
       const keys=await caches.keys();
-      await Promise.all(keys.filter(k=>all || !keep || k!==keep).map(k=>caches.delete(k)));
+      await Promise.all(keys.filter(k=>k.startsWith('czn-') && (all || !keep || k!==keep)).map(k=>caches.delete(k)));
     }
   } catch(_) {}
 }
@@ -206,8 +210,8 @@ const updateReady=(async()=>{
       await clearBrowserCaches(true);
       try {
         if('serviceWorker' in navigator) {
-          const regs=await navigator.serviceWorker.getRegistrations();
-          await Promise.all(regs.map(r=>r.unregister()));
+          const reg=await navigator.serviceWorker.getRegistration('./');
+          if(reg) await reg.unregister();
         }
       } catch(_) {}
       if(pickerOpen || started) {
@@ -307,7 +311,7 @@ async function startAssetPool(selected){
   stopAssetPool();
   const gen=assetPoolGen;
   try{
-    const mf=selected.find(f=>f.name==='manifest.ssra');
+    const mf=selected.find(f=>String(f.name||'').toLowerCase()==='manifest.ssra');
     if(!mf) return;
     const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
     const [manifestBuf, wasmBuf]=await Promise.all([
@@ -383,9 +387,8 @@ function startWorkerPrewarm(){
   if(location.protocol==='file:' || typeof Worker==='undefined' || typeof fetch!=='function' || worker || warmEngine) return;
   setEngineBadge(false, false);
   connectWorker();
-  warmEngine=call('warmup').then(()=>{ warmDone=true; setEngineBadge(true); }).catch(()=>{
-    if(worker) worker.terminate();
-    worker=null; warmEngine=null; warmDone=false;
+  warmEngine=call('warmup').then(()=>{ warmDone=true; setEngineBadge(true); }).catch(err=>{
+    resetWorkerSession(err?.message || 'Runtime warmup failed');
     setEngineBadge(false, true);
   });
 }

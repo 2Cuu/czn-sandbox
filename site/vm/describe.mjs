@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.1.3';
-import { gearStats } from './domain_core.mjs?v=0.1.3';
-import { gFloor, gRound } from './stages.mjs?v=0.1.3';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.0';
+import { gearStats } from './domain_core.mjs?v=0.2.0';
+import { gFloor, gRound } from './stages.mjs?v=0.2.0';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {

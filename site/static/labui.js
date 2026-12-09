@@ -284,11 +284,16 @@ function _detectWebGLRenderer(){
 function _scrubLocalPaths(val){
   if(typeof val === "string"){
     return val
+      .replace(/file:\/\/\/[^\s"'`)]+/gi, "file:///<redacted>")
+      .replace(/([A-Za-z]:\\Users\\)[^\\"'`\r\n]+(?=\\)/g, "$1<redacted>")
+      .replace(/([A-Za-z]:\/Users\/)[^\/"'`\r\n]+(?=\/)/g, "$1<redacted>")
       .replace(/([A-Za-z]:\\Users\\)[^\\\s"'`]+/g, "$1<redacted>")
       .replace(/([A-Za-z]:\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
-      .replace(/(\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
-      .replace(/(\/home\/)[^\/\s"'`]+/g, "$1<redacted>")
-      .replace(/file:\/\/\/[^\s"'`)]+/g, "file:///<redacted>");
+      .replace(/([A-Za-z]:\\(?!(?:Users\\<redacted>))[^\s"'`]+)/g, "<redacted-path>")
+      .replace(/([A-Za-z]:\/(?!(?:Users\/<redacted>))[^\s"'`]+)/g, "<redacted-path>")
+      .replace(/\\\\[A-Za-z0-9_.-]+\\[^\s"'`]+/g, "<redacted-path>")
+      .replace(/(\/(?:Users|home|Volumes|mnt)\/)[^\/\s"'`]+/g, "$1<redacted>")
+      .replace(/(\/run\/media\/)[^\/\s"'`]+/g, "$1<redacted>");
   }
   if(Array.isArray(val)) return val.map(_scrubLocalPaths);
   if(val && typeof val === "object"){

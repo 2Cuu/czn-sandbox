@@ -196,8 +196,10 @@ export class SSRAArchive {
 
   async readRange(path, start = 0, length = null) {
     const e = this._entry(path);
-    const s0 = Math.max(0, Math.min(e.length, start | 0));
-    const want = length == null ? (e.length - s0) : Math.max(0, Math.min(e.length - s0, length | 0));
+    const sRaw = Math.trunc(Number(start) || 0);
+    const s0 = Math.max(0, Math.min(e.length, sRaw));
+    const lRaw = length == null ? (e.length - s0) : Math.trunc(Number(length) || 0);
+    const want = Math.max(0, Math.min(e.length - s0, lRaw));
     if (want === 0) return new Uint8Array(0);
     if (e.compressed) {
       const full = await this.read(path);

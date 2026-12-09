@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.1.3';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.0';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerEgoPassives, partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.1.3';
+} from './domain_core.mjs?v=0.2.0';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.1.3';
-import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.1.3';
+} from './stages.mjs?v=0.2.0';
+import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.0';
 import {
   activeSynergies, allSparks, applySparks, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   luxUmbra, markup, memoryGrades, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.1.3';
+} from './describe.mjs?v=0.2.0';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -575,6 +575,8 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
     m._corruption_labels[c] = lbl;
   }
   for (const [c, , eid] of potCs) if (!(c in m._gear_labels)) m._gear_labels[c] = 'Potential ' + eid.split('_').slice(1, 3).join('_');
+  m._engrave_independent = gear.engrave_independent;
+  m._gear_sub_labels = gear.sub_labels || {};
   m._gear_descs = { ...(gear.descs || {}), ...(corr.descs || {}) };
   for (const [c, n] of [...frag.statuses, ...gear.statuses, ...corr.statuses]) statuses.push([c, n]);
   m._b2_unsupported = [...frag.unsupported, ...gear.unsupported, ...corr.unsupported];
@@ -1106,6 +1108,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     for (const [csId, lvl] of Object.entries(m._ego_labels || {})) csLabelOverrides[csId] ||= `${m.name} E${lvl} passive`;
     for (const [csId, pname] of Object.entries(m._partner_labels || {})) csLabelOverrides[csId] ||= `${pname} (partner of ${m.name})`;
     for (const [csId, lbl] of Object.entries(m._gear_labels || {})) csLabelOverrides[csId] ||= `${lbl} (${m.name})`;
+    for (const [csId, lbl] of Object.entries(m._gear_sub_labels || {})) csLabelOverrides[csId] ||= `${lbl} (${m.name})`;
     for (const [csId, txt] of Object.entries(m._gear_descs || {})) if (txt) csDescOverrides[csId] ||= txt;
     for (const [csId, v] of startStatuses[i]) addRoot(m.uid, csId, v, m.uid, 'ego manifestation');
   }
@@ -1116,6 +1119,9 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     rs.origin = classifyOrigin(membersByUid, rs.target, rs.cs_id, rs.source);
     delete rs.source;
     const holder = membersByUid.get(rs.target);
+    if (rs.origin === 'RELIC' && holder?._engrave_independent?.has(rs.cs_id)) {
+      rs.force_independent = true;
+    }
     if (rs.origin === 'TACTIC_PASSIVE') {
       rs.from_tactic_passive = holder?._partner_passive_ids?.[rs.cs_id] || true;
     } else if (rs.origin === 'POTENTIAL') {

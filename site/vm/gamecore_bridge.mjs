@@ -13,11 +13,11 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.1.3";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.1.3";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.1.3";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.1.3";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.1.3";
+import { SSRAArchive } from "./ssra.mjs?v=0.2.0";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.0";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.0";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.0";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.2.0";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -32,7 +32,7 @@ function _collectCondStacks(se, ei, stackMap, out) {
   }
   return out;
 }
-import { runReplaySummary } from "./replay.mjs?v=0.1.3";
+import { runReplaySummary } from "./replay.mjs?v=0.2.0";
 
 export const EXPECTED_GAMECORE_BUILD = 198;
 const MAX_DIAG_ENTRIES = 64;
@@ -106,7 +106,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.1.3";
+    const tag = (preloaded && preloaded.buildTag) || "0.2.0";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -134,9 +134,10 @@ export class GamecoreBridge {
       const blob = f.data || f;
       const rawName = (f.name || f.webkitRelativePath || blob.name || "").replace(/\\/g, "/");
       const baseName = rawName.split("/").pop();
-      if (baseName === "manifest.ssra") {
+      const baseLower = baseName.toLowerCase();
+      if (baseLower === "manifest.ssra") {
         manifestBlob = blob;
-      } else if (baseName.endsWith(".ssrc")) {
+      } else if (baseLower.endsWith(".ssrc")) {
         // SSRAArchive expects objects with `.name` and `.slice()`
         chunkFiles.push(blob.name === baseName ? blob : {
           name: baseName,
@@ -263,7 +264,6 @@ export class GamecoreBridge {
 
     const { GameConstants: gcInst } = vm.importModule("gamecore/contents/game_constants.js");
     vm.globals.GameConstants = gcInst;
-    globalThis.GameConstants = gcInst;
     gcInst.loadConstants();
 
     const { ClientGameDataStore: cdsInst } = vm.importModule("data/client_game_data_store.js");
@@ -944,6 +944,7 @@ export class GamecoreBridge {
         const origin = resolveOrigin(st.origin);
         const addOpts = { origin };
         if (st.from_potential) addOpts.fromPotential = String(st.from_potential);
+        if (st.force_independent) addOpts.forceIndependent = true;
         try {
           const isPieceSet = st.origin === "RELIC" && (csId.startsWith("cs07_") || /\b[246]-set\b/i.test(String(st.source || "")));
           const addedId = csp.procAddCS(wt, targetId, csId, val, caster, false, MATHSIGN.MATHSIGN_ADD, false, !isPieceSet, caster, -1, addOpts);
@@ -5805,7 +5806,19 @@ export class GamecoreBridge {
       const shSample = sampleCard(mv.uid, "CARD_SKILL", SH_EFFS) || sampleCard(mv.uid, null, SH_EFFS);
       const hlSample = sampleCard(mv.uid, "CARD_SKILL", HL_EFFS) || sampleCard(mv.uid, null, HL_EFFS);
 
-      const gather = (effType, { sample, targetObj, targetName, includeTake = false, catWanted = "", isShield = false, forceFinal = false, acc = null }) => {
+      const gather = (effType, {
+        sample,
+        targetObj,
+        targetName,
+        includeTake = false,
+        catWanted = "",
+        isShield = false,
+        forceFinal = false,
+        acc = null,
+        seen: sharedSeen = null,
+        requireAttr = null,
+        dmgAttrOverride = null,
+      }) => {
         const a = acc || mkAcc();
         const seen = new Set();
         const rows = [];
@@ -5813,7 +5826,7 @@ export class GamecoreBridge {
           if (sid == null) continue;
           const isCard = Boolean(sample?.vm && sid === sample.vm.id);
           for (const sk of queryPassives(sid, effType, { isCard, charId: vmId, casterId: vmId })) {
-            if (!sk || sk.removed || seen.has(sk.skill_id)) continue;
+            if (!sk || sk.removed || seen.has(sk.skill_id) || sharedSeen?.has(sk.skill_id)) continue;
             seen.add(sk.skill_id);
             rows.push([sk, false]);
           }
@@ -5821,7 +5834,7 @@ export class GamecoreBridge {
         collectAllyTeamPassives(vmId, effType, seen, rows);
         if (includeTake && targetObj) {
           for (const sk of queryPassives(targetObj.id, effType, { charId: targetObj.id, casterId: vmId })) {
-            if (!sk || sk.removed || seen.has(sk.skill_id)) continue;
+            if (!sk || sk.removed || seen.has(sk.skill_id) || sharedSeen?.has(sk.skill_id)) continue;
             seen.add(sk.skill_id);
             rows.push([sk, true]);
           }
@@ -5832,7 +5845,7 @@ export class GamecoreBridge {
             vmCard: sample?.vm || null,
             targetObj,
             skillId: sample?.skillId,
-            dmgAttr: sample?.attrs || [],
+            dmgAttr: dmgAttrOverride || sample?.attrs || [],
             egoColor: ego,
             qPass: queryPassives,
             sep,
@@ -5847,19 +5860,25 @@ export class GamecoreBridge {
           destroy: false,
           ego_type: ego || "NONE",
           first_hit: true,
-          dmg_attr: isShield ? [] : (sample?.attrs || []),
+          dmg_attr: dmgAttrOverride || (isShield ? [] : (sample?.attrs || [])),
           shield_attr: isShield ? (sample?.attrs || []) : [],
         };
         for (const [sk, take] of rows) {
+          if (sharedSeen?.has(sk.skill_id)) continue;
           const er = this.db.get("skill_eff", sk.res_id) || {};
           if (take !== isTake(sk, er)) continue;
+          if (requireAttr) {
+            const attrs = parseArr(er?.eff_attr).map((x) => x.toUpperCase());
+            if (!attrs.includes(requireAttr)) continue;
+          }
           const cs = sk.parent?.type === "CS" ? b.csMap?.[sk.parent.id] : null;
           if (cs && cs.removed) continue;
           if (take && cs) {
             const crow = this.db.get("cs", cs.res_id);
             if (String(crow?.own_type || "") === "OWN_CASTER" && Number(cs.caster_id) !== Number(vmId)) continue;
           }
-          if (!checkPassive(sk, er, probeArgs, { fallbackNoCard: !take && Boolean(catWanted), ego, catWanted })) continue;
+          if (!checkPassive(sk, er, probeArgs, { fallbackNoCard: !take && !requireAttr && Boolean(catWanted), ego, catWanted })) continue;
+          sharedSeen?.add(sk.skill_id);
           const val = effValueOf(sk, er, cs, {
             charId: take ? targetObj?.id : vmId,
             casterId: vmId,
@@ -5884,8 +5903,20 @@ export class GamecoreBridge {
       const finAcc = gather("SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", {
         sample: atkSample, targetObj: firstMonObj, targetName: firstMonName, includeTake: true, catWanted: "CARD_ATK", forceFinal: true,
       });
+      const addSeen = new Set();
       const addAcc = gather("SKILL_EFF_DMG_VALUE_ADD_ADDITIONAL", {
-        sample: atkSample, targetObj: firstMonObj, targetName: firstMonName, includeTake: true, catWanted: "CARD_ATK",
+        sample: atkSample, targetObj: firstMonObj, targetName: firstMonName, includeTake: true, catWanted: "CARD_ATK", seen: addSeen,
+      });
+      gather("SKILL_EFF_DAMAGE_VALUE_ADD", {
+        sample: null,
+        targetObj: firstMonObj,
+        targetName: firstMonName,
+        includeTake: true,
+        catWanted: "",
+        acc: addAcc,
+        seen: addSeen,
+        requireAttr: "DMG_ATTR_ADDITIONAL_ATTACK",
+        dmgAttrOverride: ["DMG_ATTR_ADDITIONAL_ATTACK"],
       });
       const critAcc = gather("SKILL_EFF_CRITICAL_PCT_VALUE_ADD", {
         sample: atkSample, targetObj: firstMonObj, targetName: firstMonName, catWanted: "CARD_ATK",
