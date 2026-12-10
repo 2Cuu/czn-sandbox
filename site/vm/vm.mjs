@@ -987,17 +987,7 @@ export class GamecoreVM {
             case "CreateArrayLiteral": acc = this.materializeArrBp(cp[a[0][1]]); break;
             case "CreateRegExpLiteral": {
               const pat = (cpCache[a[0][1]] === NOT_CACHED ? this.materializeConst(cp[a[0][1]]) : cpCache[a[0][1]]);
-              const fb = a[2][1];
-              let flags = "";
-              if (fb & 1) flags += "g";
-              if (fb & 2) flags += "i";
-              if (fb & 4) flags += "m";
-              if (fb & 8) flags += "y";
-              if (fb & 16) flags += "u";
-              if (fb & 32) flags += "s";
-              if (fb & 128) flags += "d";
-              if (fb & 256) flags += "v";
-              acc = new RegExp(pat, flags);
+              acc = new RegExp(pat, _regexFlags(a[2][1]));
               break;
             }
             case "CreateClosure":

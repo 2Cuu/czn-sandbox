@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.0';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.2.0';
-import {LabApi} from './vm/api.mjs?v=0.2.0';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.0';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.0';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.0';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.0';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.1';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.2.1';
+import {LabApi} from './vm/api.mjs?v=0.2.1';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.1';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.1';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.1';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.1';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -422,8 +422,7 @@ async function request(url, method = 'GET', body = '') {
         const meta = labApi.meta || {};
         const members = (meta.members || []).map(m => ({uid: m.uid, char_id: m.char_id}));
         const mons = [];
-        for (const m of (meta.monsters || [])) mons.push(m);
-        for (const w of (meta.waves || [])) for (const m of (w || [])) mons.push(m);
+        for (const w of (meta.allWaves || [])) for (const m of (w || [])) mons.push(m);
         try {
           for (const lm of (vmBridge.getState()?.monsters || [])) mons.push(lm);
         } catch (_) {}

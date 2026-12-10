@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.2.0";
-import { fastClone } from "./vm.mjs?v=0.2.0";
+import { round2, round4 } from "./catalog.mjs?v=0.2.1";
+import { fastClone } from "./vm.mjs?v=0.2.1";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -441,7 +441,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         const used = slotEntry(slot);
         const rid = used ? String(used.card_res_id || used.res_id || used.skill?.res_id || "") : "";
         const sv = this._epStateView?.()?.slots?.[slot];
-        const canUse = Boolean(used) && (sv?.playable !== undefined ? Boolean(sv.playable) : Number(this.wt?.battle?.ep ?? 0) >= (sv?.cost != null ? Number(sv.cost) * 100 : 0));
+        const canUse = Boolean(used) && (sv ? (!sv.empty && !sv.blocked) : Number(this.wt?.battle?.ep ?? 0) >= 0);
         return {
           slot, rid, canUse,
           label: rid ? (this.db?.getCardNameText?.(rid) || rid) : `Ego slot ${slot + 1}`,

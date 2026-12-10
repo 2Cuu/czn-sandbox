@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.2.0';
+import { lst, num } from './catalog.mjs?v=0.2.1';
 import {
   battleRow,
   challengeSource,
@@ -15,8 +15,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.2.0';
-import { storyStages } from './roster.mjs?v=0.2.0';
+} from './stages.mjs?v=0.2.1';
+import { storyStages } from './roster.mjs?v=0.2.1';
 
 export { templateId };
 
@@ -585,13 +585,16 @@ export function deckMotionsFromView(cat, view, allCards = null) {
   };
 
   const cards = allCards || [
+    ...(view.deck || []),
     ...(view.hand || []),
     ...(view.piles_detail?.draw || []),
+    ...(view.piles_detail?.graveyard || []),
     ...(view.piles_detail?.discard || []),
     ...(view.piles_detail?.exhaust || []),
-    ...(view.piles_detail?.grave || []),
+    ...(view.piles_detail?.used || []),
   ];
   for (const c of cards) {
+    if (!c || typeof c !== 'object') continue;
     const own = String(c.owner || '');
     visitCard(c.card_id || c.id, own);
     for (const f of ['eff_ids', 'spark_eff_ids', 'spark_passive_ids', 'eid_auto']) {
@@ -599,17 +602,31 @@ export function deckMotionsFromView(cat, view, allCards = null) {
     }
     for (const st of c.statuses || []) visitStatus(String(st.caster || own), st.cs_id || st.id);
   }
-  const ep = view.ep || {};
-  for (const e of [...(ep.slots || []), ...(ep.extra || []), ...(ep.used || []), ep.temp].filter(Boolean)) {
+  const ep = (view.ep && typeof view.ep === 'object') ? view.ep : {};
+  const epList = [
+    ...(view.ep_deck || []),
+    ...(view.ep_slots || []),
+    ...(view.ep_extra || []),
+    ...(ep.slots || []),
+    ...(ep.extra || []),
+    ...(ep.used || []),
+    ep.temp,
+  ].filter(e => e && typeof e === 'object' && !e.empty);
+  for (const e of epList) {
     visitCard(e.card_id || e.id, String(e.owner || ''));
   }
+  for (const st of view.root_statuses || []) visitStatus(String(st.caster || st.target || ''), st.cs_id || st.id);
   for (const st of view.party?.statuses || []) visitStatus(String(st.caster || ''), st.cs_id || st.id);
   for (const m of members) {
     for (const st of m.statuses || []) visitStatus(String(st.caster || m.uid), st.cs_id || st.id);
   }
-  for (const mon of view.monsters || []) {
+  const monList = (Array.isArray(view.all_waves) && view.all_waves.length)
+    ? view.all_waves.flat()
+    : (view.monsters || []);
+  for (const mon of monList) {
+    if (!mon || typeof mon !== 'object') continue;
     for (const st of mon.statuses || []) visitStatus(String(st.caster || ''), st.cs_id || st.id);
-    const nextCards = [mon.intent?.card_id, mon.next_card, mon.next_next_card];
+    const nextCards = [mon.intent?.card_id, mon.intent_card, mon.next_intent_card, mon.next_card, mon.next_next_card];
     for (const cid of nextCards) {
       if (!cid || String(cid).toLowerCase() === 'none' || String(cid).toLowerCase() === 'null') continue;
       const row = cat.row('monster_card', cid) || {};

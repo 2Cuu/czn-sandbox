@@ -1,4 +1,4 @@
-CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.1.3)
+CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.2.1)
 =======================================================
 
 Required Notice: Copyright (c) 2026 2Cuu
