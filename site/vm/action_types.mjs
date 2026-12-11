@@ -579,7 +579,10 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
               const types = Array.isArray(info.type) ? info.type : [];
               const crit = Boolean(info.crit || info.is_crit || types.includes("CRIT") || types.includes(1));
               const sysEff = (info.system_eff && String(info.system_eff) !== "none") ? String(info.system_eff) : "";
-              const isDot = Boolean(types.includes("DMG_ATTR_DOT_ATTACK") || (t === "action_damage_auto" && (info.is_auto || a.byCard === false) && sysEff));
+              const hasCard = a.byCard === true || (a.card_id != null && a.card_id !== "" && Number(a.card_id) >= 0);
+              const isAuto = (t === "action_damage_auto" || t === "action_fatal_auto_attack") && !hasCard;
+              const isDot = Boolean(isAuto || (types.includes("DMG_ATTR_DOT_ATTACK") && !hasCard));
+              const isExtra = Boolean(info.dmg_additional);
               const oldHp = info.old_hp != null ? Math.round(Number(info.old_hp)) : null;
               const newHp = info.new_hp != null ? Math.round(Number(info.new_hp)) : null;
               const hpLost = (oldHp != null && newHp != null) ? Math.max(0, oldHp - newHp) : null;
@@ -610,6 +613,7 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
                   ...(evaded > 0 ? { evaded, raw_damage: rawDmg } : {}),
                   crit,
                   ...(isDot ? { dot: true } : {}),
+                  ...(isExtra ? { extra: true } : {}),
                   ...(sysEff ? { system_effect: sysEff } : {}),
                   ...(itemCritProb != null ? { crit_prob: itemCritProb } : {}),
                   attacker: attackerUi,

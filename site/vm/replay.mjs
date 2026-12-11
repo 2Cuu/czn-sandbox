@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.2.2";
-import { fastClone } from "./vm.mjs?v=0.2.2";
+import { round2, round4 } from "./catalog.mjs?v=0.2.3";
+import { fastClone } from "./vm.mjs?v=0.2.3";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));

@@ -2,8 +2,8 @@
 // Evaluated skeleton state: local and world transforms of every bone, slot state, mesh
 // deformation, draw order and constraints (IK, transform and path).
 
-import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.2.2';
-import { ease } from './curve.js?v=0.2.2';
+import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.2.3';
+import { ease } from './curve.js?v=0.2.3';
 import {
   applyConstraintTimelines,
   compileConstraints,
@@ -14,10 +14,10 @@ import {
   solvePhysics,
   solveSlider,
   solveTransform,
-} from './constraints.js?v=0.2.2';
-import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.2.2';
-import { sequenceFrameName, sequenceIndexAt, sequenceSetupIndex } from './sequence.js?v=0.2.2';
-import { vertexCount } from './model.js?v=0.2.2';
+} from './constraints.js?v=0.2.3';
+import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.2.3';
+import { sequenceFrameName, sequenceIndexAt, sequenceSetupIndex } from './sequence.js?v=0.2.3';
+import { vertexCount } from './model.js?v=0.2.3';
 
 // U180 experimental compatibility patch: interpolate shortest rotation path.
 function sampleAngle(keys, time) {
