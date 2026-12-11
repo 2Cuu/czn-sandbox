@@ -11,11 +11,11 @@
 // Transform, path and physics constraints and sequences are carried through unchanged (the
 // constraints are evaluated by the runtime from that data).
 
-import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from './animation.js?v=0.2.3';
-import { Clipper } from './clipping.js?v=0.2.3';
-import { LINEAR, STEPPED, bezierFor } from './curve.js?v=0.2.3';
-import { Pose } from './pose.js?v=0.2.3';
-import { INHERIT_MODES, Skeleton, makeBone } from './model.js?v=0.2.3';
+import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from './animation.js?v=0.2.4';
+import { Clipper } from './clipping.js?v=0.2.4';
+import { LINEAR, STEPPED, bezierFor } from './curve.js?v=0.2.4';
+import { Pose } from './pose.js?v=0.2.4';
+import { INHERIT_MODES, Skeleton, makeBone } from './model.js?v=0.2.4';
 
 // ---- helpers ----------------------------------------------------------------------------------
 

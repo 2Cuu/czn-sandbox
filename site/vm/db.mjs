@@ -1,17 +1,17 @@
 /**
  * db.mjs — In-memory GameResDB adapter, WASM V8/zstd wrapper, PLPcK table loader,
- * and server-only GameDataStore cache polyfills for Build 196 `gamecore/`.
+ * and server-only GameDataStore cache polyfills for native `gamecore/`.
  *
  * Why `installServerDataStoreCaches` exists:
  *   The client build's `data/client_game_data_store.js` stubs server-computed caches
  *   (`CONDITION_USER`, `CARD_R_SPARK_CARD_CHANGE`, etc.) to `"[]"`. Without the real
- *   58 `CONDITION_USER` condition IDs, `BattleWorktable.initData()` leaves
+ *   `CONDITION_USER` condition IDs, `BattleWorktable.initData()` leaves
  *   `wt.battle.userStackMap` empty and `SkillEffectProc.createSkill()` crashes with
  *   `Cannot read properties of undefined (reading 'res_id')` on cards belonging to
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.3";
+import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.4";
 
 const dec = new TextDecoder();
 
@@ -384,9 +384,9 @@ export async function loadAllDbTables(archive, emitProgress = () => {}) {
  *
  * Supplies:
  *   - `CONDITION_USER` / `CONDITION_USER:default`: sorted JSON array of all `condition.id`
- *     rows whose `condition_type === "CONDITION_USER"` (58 rows in Build 196).
+ *     rows whose `condition_type === "CONDITION_USER"`.
  *   - `CARD_R_SPARK_CARD_CHANGE:<card_id>`: JSON array of unique `change_link_card_id`
- *     IDs from `card_r_spark` for `<card_id>` (989 rows in Build 196).
+ *     IDs from `card_r_spark` for `<card_id>`.
  */
 export function installServerDataStoreCaches(cdsInst, db) {
   const origGetCache = cdsInst.getCache.bind(cdsInst);

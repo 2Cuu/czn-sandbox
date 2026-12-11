@@ -10,8 +10,8 @@
 //     // light: [r, g, b, a] tint; dark: [r, g, b] dark tint or null; blend: normal / additive / multiply / screen
 //   });
 
-import { regionPlacement } from './atlas.js?v=0.2.3';
-import { Clipper } from './clipping.js?v=0.2.3';
+import { regionPlacement } from './atlas.js?v=0.2.4';
+import { Clipper } from './clipping.js?v=0.2.4';
 
 export const QUAD = [0, 1, 2, 0, 2, 3];
 const identity = (u, v, out) => ((out[0] = u), (out[1] = v), out);

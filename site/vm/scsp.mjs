@@ -4,9 +4,9 @@
 // Zero JSON serialization, zero JSON.parse(), integer bone/slot/IK indexing, and lazy
 // per-animation timeline decoding (only parses an animation when first played).
 
-import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.2.3';
-import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.2.3';
-import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.2.3';
+import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.2.4';
+import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.2.4';
+import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.2.4';
 
 const td = new TextDecoder('utf-8');
 const TRANSFORM_MODES = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'];

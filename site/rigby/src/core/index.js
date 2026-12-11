@@ -20,13 +20,13 @@
 //
 // Licensed under MIT OR Apache-2.0 so it can be embedded in any game.
 
-export * from './animation.js?v=0.2.3';
-export * as curve from './curve.js?v=0.2.3';
-export { Affine, transform, identityTransform, cloneTransform, toAffine, lerpTransform, lerp, wrapDegrees } from './math.js?v=0.2.3';
-export * from './model.js?v=0.2.3';
-export { Pose, applyDrawOrder } from './pose.js?v=0.2.3';
-export { AnimationState } from './state.js?v=0.2.3';
-export { isSkeletonJson, readSkeletonJson, writeSkeletonJson } from './interop.js?v=0.2.3';
-export { parseAtlas, writeAtlas, regionPlacement } from './atlas.js?v=0.2.3';
-export { atlasLookup, imageLookup, drawSkeletonGeometry, regionEntry, QUAD } from './draw.js?v=0.2.3';
-export { ScenePlayer, loadScene, readSceneManifest, sceneDrawList, actorSlots } from './scene.js?v=0.2.3';
+export * from './animation.js?v=0.2.4';
+export * as curve from './curve.js?v=0.2.4';
+export { Affine, transform, identityTransform, cloneTransform, toAffine, lerpTransform, lerp, wrapDegrees } from './math.js?v=0.2.4';
+export * from './model.js?v=0.2.4';
+export { Pose, applyDrawOrder } from './pose.js?v=0.2.4';
+export { AnimationState } from './state.js?v=0.2.4';
+export { isSkeletonJson, readSkeletonJson, writeSkeletonJson } from './interop.js?v=0.2.4';
+export { parseAtlas, writeAtlas, regionPlacement } from './atlas.js?v=0.2.4';
+export { atlasLookup, imageLookup, drawSkeletonGeometry, regionEntry, QUAD } from './draw.js?v=0.2.4';
+export { ScenePlayer, loadScene, readSceneManifest, sceneDrawList, actorSlots } from './scene.js?v=0.2.4';

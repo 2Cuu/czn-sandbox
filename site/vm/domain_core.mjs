@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.2.3';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.2.4';
 
 const _td = new TextDecoder('utf-8');
 

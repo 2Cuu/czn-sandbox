@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.3';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.4';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.2.3';
-import { customMeta, stagePreview } from './stages.mjs?v=0.2.3';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.2.3';
-import { cardArt, deckMotionsFromView, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.2.3';
+} from './domain_core.mjs?v=0.2.4';
+import { customMeta, stagePreview } from './stages.mjs?v=0.2.4';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.2.4';
+import { cardArt, deckMotionsFromView, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.2.4';
 import {
   applySparks, describeCard, divineMeta, egoCommon, egoLabel, gameDataFor,
   itemSeason, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.2.3';
+} from './describe.mjs?v=0.2.4';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
   outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments,
-} from './setup_spec.mjs?v=0.2.3';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.2.3';
+} from './setup_spec.mjs?v=0.2.4';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.2.4';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;

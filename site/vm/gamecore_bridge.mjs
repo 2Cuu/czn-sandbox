@@ -1,8 +1,8 @@
 /**
- * gamecore_bridge.mjs — Live Build 196 `gamecore/` VM bridge for the full animated CZN web UI.
+ * gamecore_bridge.mjs — Live `gamecore/` VM bridge for the full animated CZN web UI.
  *
  * Uses the verified SSRA + PLPcK + WASM V8 12.4 bytecode decoder + GamecoreVM pipeline
- * to execute real Build 196 `gamecore/` bytecode straight from the user's locally selected
+ * to execute real `gamecore/` bytecode straight from the user's locally selected
  * `manifest.ssra` + `chunks/*.ssrc` (zero hosted game code/data), and maps live `wt.battle`
  * state + `res.battle_info.action_blocks` into the JSON schema & animation log stream
  * expected by the Rigby2D WebGL / FX / Audio frontend.
@@ -13,13 +13,13 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.2.3";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.3";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.3";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.3";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.2.3";
-import { runReplaySummary } from "./replay.mjs?v=0.2.3";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.2.3";
+import { SSRAArchive } from "./ssra.mjs?v=0.2.4";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.4";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.4";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.4";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.2.4";
+import { runReplaySummary } from "./replay.mjs?v=0.2.4";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.2.4";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -169,7 +169,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.2.3";
+    const tag = (preloaded && preloaded.buildTag) || "0.2.4";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -343,7 +343,7 @@ export class GamecoreBridge {
     const { BattleCardProc } = vm.importModule("gamecore/contents/battle_card_proc.js");
     const { CardProc } = vm.importModule("gamecore/battle/card_proc.js");
     if (CardProc) {
-      // Native Build 196 hook checked in BattleProc.handleBattleEnd: skips redundant ~19x
+      // Native `gamecore` hook checked in BattleProc.handleBattleEnd: skips redundant ~19x
       // getCardPreview() simulations computed solely for unused card.outline hints.
       // Preserves exact RNG seed, combat state, cleanupPendingRemovals, and action_blocks.
       CardProc.deferPreview = () => true;
@@ -1533,7 +1533,7 @@ export class GamecoreBridge {
         [STAT_TYPE.S_WEAK_EGO_DMG_RATE]: Number(m.weak_rate ?? 125),
         [STAT_TYPE.S_DMG_DECREASE_RATE]: 1,
       };
-      // Seed full Build 196 stat layers so BattleWorktable.getStatus() -> computeBattle{Atk,Def,Hp}()
+      // Seed full native stat layers so BattleWorktable.getStatus() -> computeBattle{Atk,Def,Hp}()
       // works accurately whenever SKILL_EFF_STAT_{ATK,DEF,HP}_VALUE_ADD buffs are active (instead of returning 0!).
       const atkL = layers?.atk;
       if (atkL && typeof atkL === "object") {
@@ -2049,7 +2049,7 @@ export class GamecoreBridge {
       throw err;
     }
 
-    // Match official Build 196 select handlers: call finishBattleAction so wt.checkCards()
+    // Match native `gamecore` select handlers: call finishBattleAction so wt.checkCards()
     // refreshes card.available / cost_result / outlines on cards drawn or moved into hand
     // during the interrupt, plus stage actions, forced turn-over, and game-end checks.
     let battleInfo = null;
@@ -2140,7 +2140,7 @@ export class GamecoreBridge {
         ? ci.candidates_res
         : (Array.isArray(subBlk.cards) ? subBlk.cards : []);
       const srcChars = Array.isArray(ci.candidates_res_source_chars) ? ci.candidates_res_source_chars : [];
-      // Build 196 CARD_RES candidates_res may contain bare card ids OR [resId, count] tuples (e.g. Sereniel c_30075_uni2_rsp5).
+      // Native CARD_RES candidates_res may contain bare card ids OR [resId, count] tuples (e.g. Sereniel c_30075_uni2_rsp5).
       const normRes = resList.map((entry) => {
         if (Array.isArray(entry)) return { rid: String(entry[0] ?? ""), qty: Number(entry[1] ?? 1) };
         if (entry && typeof entry === "object") {
@@ -2259,7 +2259,7 @@ export class GamecoreBridge {
   }
 
   /**
-   * Execute a player action inside live Build 196 `gamecore/`.
+   * Execute a player action inside live `gamecore/`.
    */
   _makeLoopGuard(wt) {
     const isPreview = Boolean(wt?.isPreview || wt?.turnEndHpPreviewing);
@@ -4292,7 +4292,7 @@ export class GamecoreBridge {
       }
       _pushSpark(ldOriginSparks, c.light_dark_origin_r_spark.god_r_spark_res_id);
     }
-    // Build 196 gamecore stores bind_count 0-based (start - 1, max bind_max_count - 1);
+    // Native `gamecore` stores bind_count 0-based (start - 1, max bind_max_count - 1);
     // display stack count is 1-based (1..bind_max, e.g. Sword Tassel 1/20..20/20, Shadow of the Moon+ 3/5..5/5).
     const bindMax = Math.max(0, Number(c.bind_max_count ?? 0));
     const bindDisp = bindMax > 0 ? Math.min(bindMax, Math.max(1, Number(c.bind_count ?? 0) + 1)) : 0;
@@ -5360,11 +5360,30 @@ export class GamecoreBridge {
       return Number.isFinite(weakRate) && weakRate > 0 ? weakRate : 1;
     };
 
+    const LIVE_CALC_VALUE_TYPES = new Set([
+      "VALUE_COMMON",
+      "",
+      "NONE",
+      "VALUE_NONE",
+      "VALUE_CARD_AMOUNT_ADD",
+      "VALUE_THIS_CARD_TALENT_UNIQUE_OLGA_STACK_ADD",
+      "VALUE_X_COST_ADD",
+    ]);
+    const LIVE_PER_UNIT_VALUE_TYPES = new Set([
+      "VALUE_X_COST_MULTIPLY",
+      "VALUE_CARD_AMOUNT_MULTIPLY",
+      "VALUE_THIS_CARD_COST_APPLIED_MULTIPLY",
+      "VALUE_CARD_TARGET_GET_CSTYPE_COUNT_MULTIPLE",
+      "VALUE_HAND_CARD_AMOUNT_MULTIPLY",
+      "VALUE_THIS_CARD_TALENT_BIND_STACK_MULTIPLY",
+    ]);
     const readBaseVal = (vmId, vmCard, sk, er, targetObj, isPct) => {
       const vt = String(er.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
-      if (vt !== "VALUE_COMMON" && vt !== "" && vt !== "NONE") return null;
+      const isCalc = LIVE_CALC_VALUE_TYPES.has(vt);
+      const isPerUnit = !isCalc && LIVE_PER_UNIT_VALUE_TYPES.has(vt);
+      if (!isCalc && !isPerUnit) return null;
       const dbBase = Number(er.eff_value ?? 0);
-      if (sep && typeof sep.calcValue === "function") {
+      if (isCalc && sep && typeof sep.calcValue === "function") {
         try {
           const cv = Number(sep.calcValue(wt, sk.skill_id, {
             is_pre: true, skip_error: true,
@@ -5377,7 +5396,9 @@ export class GamecoreBridge {
         } catch (_) {}
       }
       const evAdd = Number(this.memberSpecByVm.get(vmId)?.skill_ev_add?.[er.id] || 0);
-      const raw = Number(sk.eff_value ?? er.eff_value ?? 0) + evAdd;
+      const raw = sk.eff_value != null
+        ? Number(sk.eff_value)
+        : Number(er.eff_value ?? 0) + evAdd;
       return Number.isFinite(raw) ? raw : null;
     };
 
@@ -5988,7 +6009,7 @@ export class GamecoreBridge {
   }
 
   /**
-   * Read authoritative live stats directly from Build 196 `wt.getStatus()`
+   * Read authoritative live stats directly from live `wt.getStatus()`
    * and `_extractStatuses()` for party, members, and alive monsters.
    */
   getLiveStats() {
@@ -6169,7 +6190,7 @@ export class GamecoreBridge {
   }
 
   /**
-   * Replay a recorded action list on a spec in the live Build 196 VM without
+   * Replay a recorded action list on a spec in the live VM without
    * mutating the user's active battle. Used by /api/compare_rotation{,/substats}.
    */
   _baseCardId(resId) {

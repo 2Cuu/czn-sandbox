@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.3';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.4';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerEgoPassives, partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.2.3';
+} from './domain_core.mjs?v=0.2.4';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.2.3';
-import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.3';
+} from './stages.mjs?v=0.2.4';
+import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.4';
 import {
   activeSynergies, allSparks, applySparks, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   luxUmbra, markup, memoryGrades, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.2.3';
+} from './describe.mjs?v=0.2.4';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -1572,7 +1572,7 @@ export function analyzeDeckProfile(cat, mem) {
   const ownerElem = OPT_EGO_TO_STAT[ownerEgo] || null;
   const bucketMap = new Map();
   let dmgTotal = 0, defDmg = 0, addiDmg = 0, dotDmg = 0, basicDmg = 0, supTotal = 0;
-  let hasAgony = false, hasFracture = false;
+  let hasAgony = false;
 
   const addBucket = (w, wDef, wAtk, elemKey, isAddi, isDot, canCrit, cost, isBasic) => {
     if (!(w > 0)) return;
@@ -1635,14 +1635,13 @@ export function analyzeDeckProfile(cat, mem) {
       for (const csid of lst(se.link_cs_id)) {
         if (!csid || csid === 'none') continue;
         if (csid === 'cs00_0004') hasAgony = true;
-        if (csid === 'cs00_0369') hasFracture = true;
         const csk = `cs:${csid}`;
         if (seen.has(csk)) continue;
         const cr = cat.row('cs', csid);
         if (!cr) continue;
         seen.add(csk);
         const csEffs = lst(cr.link_skill_eff_id);
-        const isDotCs = csid === 'cs00_0004' || csid === 'cs00_0369'
+        const isDotCs = cr.cs_buff_type === 'CS_DEBUFF_DOT'
           || csEffs.some(id => lst(cat.row('skill_eff', id)?.eff_attr).includes('DMG_ATTR_DOT_ATTACK'));
         const mult = isDotCs ? Math.max(1, Math.min(5, Math.abs(val) || 1)) * 1.5 : 1.0;
         for (const sub of csEffs) walkEff(sub, weight * cnt * mult, elemKey, cost, isBasic, depth + 1, seen);
@@ -1709,7 +1708,7 @@ export function analyzeDeckProfile(cat, mem) {
 
   return {
     buckets, dmgTotal, supTotal, defFrac, addiFrac, dotFrac, basicFrac,
-    hasAgony, hasFracture, ownerElem, cardCount: cards.length, isSupport, summary,
+    hasAgony, ownerElem, cardCount: cards.length, isSupport, summary,
   };
 }
 
@@ -1797,7 +1796,7 @@ function buildManualDeckProfile(mem, manual, fallbackCardCount = 0) {
   if (mode === 'support') {
     return {
       buckets: [], dmgTotal: 0, supTotal: 100, defFrac: 0, addiFrac: 0, dotFrac: 0, basicFrac: 0,
-      hasAgony: false, hasFracture: false, ownerElem, cardCount: fallbackCardCount,
+      hasAgony: false, ownerElem, cardCount: fallbackCardCount,
       isSupport: true, manualMode: 'support', summary: 'Support · DEF / EP',
     };
   }
@@ -1846,7 +1845,7 @@ function buildManualDeckProfile(mem, manual, fallbackCardCount = 0) {
   return {
     buckets, dmgTotal: 1000, supTotal: 0, defFrac, addiFrac, dotFrac,
     basicFrac: directFrac > 0 ? directFrac * 0.25 : 0,
-    hasAgony: dotFrac > 0, hasFracture: false, ownerElem,
+    hasAgony: dotFrac > 0, ownerElem,
     cardCount: fallbackCardCount, isSupport: false, manualMode: 'manual',
     useElem, canCrit, summary: parts.join(' · '),
   };
@@ -2157,7 +2156,6 @@ export function recommendFragments(cat, mem, {
       use_elem: prof.manualMode === 'manual' ? Boolean(prof.useElem) : Boolean(prof.ownerElem && prof.buckets.some(b => b.elemKey === prof.ownerElem)),
       can_crit: prof.manualMode === 'manual' ? Boolean(prof.canCrit) : (prof.isSupport ? true : prof.buckets.some(b => b.canCrit)),
       has_agony: prof.hasAgony,
-      has_fracture: prof.hasFracture,
       sets_kept: kept,
       auto_summary: autoProf.summary,
     },

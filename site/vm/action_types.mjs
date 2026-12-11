@@ -1,5 +1,5 @@
 /**
- * action_types.mjs — Exhaustive Build 196 `BATTLE_ACTION_TYPE` catalog (all 170 entries)
+ * action_types.mjs — Exhaustive native `BATTLE_ACTION_TYPE` catalog (all 170 entries)
  * and action-block translator (`consumeActionBlocks`).
  *
  * Every `action_*` constant in `gamecore/battle/battle_actiontype.js` is explicitly
@@ -7,7 +7,7 @@
  *   - `"handled"`   — Translated into combat log / FX events and/or unit-ID sync
  *   - `"interrupt"` — Captured into `bridge.lastInterruptBlock` for user choice resolution
  *   - `"visual"`    — Pure presentation / client UI sync / state-already-in-wt.battle notification
- *   - `"unused"`    — Declared in `BATTLE_ACTION_TYPE` enum but never emitted by Build 196 gamecore
+ *   - `"unused"`    — Declared in `BATTLE_ACTION_TYPE` enum but never emitted by native `gamecore`
  *
  * `tests/audit_bytecode.mjs` verifies that every `BATTLE_ACTION_TYPE` string in `main.jbin`
  * exists in `BATTLE_ACTION_CATALOG`, and at runtime any unrecognized `action.type` is
@@ -20,7 +20,7 @@ export const HIDDEN_LOG_SHOW_TYPES = new Set([
   "SHOW_TYPE_ICON_NOT_LOG",
 ]);
 
-/** Complete 170-entry Build 196 BATTLE_ACTION_TYPE classification table. */
+/** Complete 170-entry native `BATTLE_ACTION_TYPE` classification table. */
 export const BATTLE_ACTION_CATALOG = Object.freeze({
   // --- Handled gameplay, state-sync & combat log actions ---
   action_player_card_use: "handled",
@@ -174,7 +174,7 @@ export const BATTLE_ACTION_CATALOG = Object.freeze({
   action_video: "visual",
   action_view_return: "visual",
 
-  // --- Declared in BATTLE_ACTION_TYPE enum, never emitted in Build 196 ---
+  // --- Declared in BATTLE_ACTION_TYPE enum, never emitted by native gamecore ---
   action_battle_break_in: "unused",
   action_battle_event_auto: "unused",
   action_battle_restart: "unused",

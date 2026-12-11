@@ -1,4 +1,4 @@
-// Ignition Bytecode -> Executable JS VM & ES Module Loader for Build 196 gamecore
+// Ignition Bytecode -> Executable JS VM & ES Module Loader for native `gamecore`
 // Pure JS (works identically in Node.js and browsers!).
 function posixNormalize(p) {
   const parts = p.split("/");

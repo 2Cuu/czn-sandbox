@@ -5,12 +5,12 @@
 // The model is a superset of the common skeleton JSON format, so those files load natively
 // (see interop.js). Bones, slots and constraints reference each other by array index.
 
-import { pruneConstraints } from './constraintdata.js?v=0.2.3';
-import { Animation, BONE_CHANNELS, SLOT_CHANNELS, emptyBoneTimeline, emptySlotTimeline, makeKey } from './animation.js?v=0.2.3';
-import { LINEAR, cloneCurve } from './curve.js?v=0.2.3';
-import { identityTransform, toAffine } from './math.js?v=0.2.3';
-import { readControllers, readPoses } from './poses.js?v=0.2.3';
-import { readScene } from './scene.js?v=0.2.3';
+import { pruneConstraints } from './constraintdata.js?v=0.2.4';
+import { Animation, BONE_CHANNELS, SLOT_CHANNELS, emptyBoneTimeline, emptySlotTimeline, makeKey } from './animation.js?v=0.2.4';
+import { LINEAR, cloneCurve } from './curve.js?v=0.2.4';
+import { identityTransform, toAffine } from './math.js?v=0.2.4';
+import { readControllers, readPoses } from './poses.js?v=0.2.4';
+import { readScene } from './scene.js?v=0.2.4';
 
 /** Version tag of the internal snapshot format. */
 export const FORMAT = 'rigby-snapshot/1';
