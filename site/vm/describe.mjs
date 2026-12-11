@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.1';
-import { gearStats } from './domain_core.mjs?v=0.2.1';
-import { gFloor, gRound } from './stages.mjs?v=0.2.1';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.2';
+import { gearStats } from './domain_core.mjs?v=0.2.2';
+import { gFloor, gRound } from './stages.mjs?v=0.2.2';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -1075,6 +1075,7 @@ export function describeCard(ctx, card, { live = false, raw = null } = {}) {
       const out = fmtNum(tag === 'cal_nrd' ? val : round2(val)) + (hasPct && tag !== 'cal_wop' ? '%' : '');
       return mark ? (mark + out + '\x07') : out;
     }
+    if (/[X?]/.test(expr)) return '\x08';
     return mark ? (mark + expr + '\x07') : expr;
   };
 
@@ -1097,7 +1098,9 @@ export function describeCard(ctx, card, { live = false, raw = null } = {}) {
     const mark = sid.startsWith('p_rsp_') ? '\u2605 ' : (r && isDivine(r) ? '\u2726 ' : '\u25c6 ');
     text += (text ? '<br>' : '') + SKY + mark + resolveSparkText(data, sid) + END;
   }
-  let out = markup(text, data, calc);
+  let out = markup(text, data, calc)
+    .replace(/\((?:<span class="cc">)?\x08(?:<\/span>)?\)/g, '')
+    .replaceAll('\x08', '');
   for (const sid of extras) {
     const r = reward(data, sid);
     if (!r) out += '<br><span class="sky">\u25c6 ' + escapeHtml(resolveSparkText(data, sid)) + '</span>';

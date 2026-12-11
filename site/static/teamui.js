@@ -91,7 +91,7 @@ const TEAMUI = (() => {
       dl.addEventListener("click", e => { if(e.target === dl) dl.close(); }); }
     dl.innerHTML = `<div class="tph"><b>${esc(title)}</b><input class="tpf" placeholder="Filter by name, class, rarity…"><button class="tpc">Close</button></div><div class="tpg"></div>`;
     const g = dl.querySelector(".tpg");
-    g.innerHTML = items.map(it => `<button class="tpi${it.id === cur ? " on" : ""}${it.used ? " used" : ""}" data-id="${it.id}" data-n="${esc((it.name + " " + (it.sub || "")).toLowerCase())}" title="${esc(it.name)}${it.used ? " (in slot " + it.used + " — swaps)" : ""}">
+    g.innerHTML = items.map(it => `<button class="tpi${it.id === cur ? " on" : ""}${it.used ? " used" : ""}" data-id="${esc(it.id)}" data-n="${esc((it.name + " " + (it.sub || "")).toLowerCase())}" title="${esc(it.name)}${it.used ? " (in slot " + it.used + " — swaps)" : ""}">
       ${it.face ? `<span class="tpface" style="background-image:url('${img(it.face)}')${it.face2 ? `, url('${img(it.face2)}')` : ""}"></span>` : `<span class="tpface none">—</span>`}
       ${it.icons || ""}<span class="tpn">${esc(it.name)}</span>${it.sub ? `<span class="tps">${esc(it.sub)}</span>` : ""}${it.used ? `<span class="tpu">slot ${it.used}</span>` : ""}</button>`).join("");
     for(const b of g.querySelectorAll(".tpi")) b.onclick = () => { dl.close(); onPick(b.dataset.id); };

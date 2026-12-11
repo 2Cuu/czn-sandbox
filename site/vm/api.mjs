@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.1';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.2';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.2.1';
-import { customMeta, stagePreview } from './stages.mjs?v=0.2.1';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.2.1';
-import { cardArt, deckMotionsFromView, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.2.1';
+} from './domain_core.mjs?v=0.2.2';
+import { customMeta, stagePreview } from './stages.mjs?v=0.2.2';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.2.2';
+import { cardArt, deckMotionsFromView, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.2.2';
 import {
   applySparks, describeCard, divineMeta, egoCommon, egoLabel, gameDataFor,
   itemSeason, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.2.1';
+} from './describe.mjs?v=0.2.2';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
   outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments,
-} from './setup_spec.mjs?v=0.2.1';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.2.1';
+} from './setup_spec.mjs?v=0.2.2';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.2.2';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;
@@ -163,31 +163,49 @@ export class LabApi {
     }
   }
 
+  _sysFxEntry(row) {
+    if (!row) return null;
+    const fx = row.effect_name || '';
+    if (!fx || fx === 'none') return null;
+    const fxIn = row.effect_name_in || '';
+    return {
+      id: row.id || '', effect_type: row.effect_type || 'NORMAL',
+      effect_name: fx, effect_name_in: (fxIn && fxIn !== 'none') ? fxIn : null,
+      play_type: row.play_type || 'LOOP_TYPE_ONCE', attach_type: row.attach_type || 'ATTACH',
+      bone_name: row.bone_name || 'root', effect_target: row.effect_target || 'SELF',
+      is_unique: (row.is_unique || 'YES') !== 'NO',
+      ui_name: (row.ui_name && row.ui_name !== 'none') ? row.ui_name : null,
+      grade_follow: (row.monster_scale_grade_follow_flag || 'NO') === 'YES',
+      screen_eff: (row.screen_eff_set_name && row.screen_eff_set_name !== 'none') ? row.screen_eff_set_name : null,
+      end_delay: num(row.effect_end_delay, 0),
+      in_scale_rate: num(row.effect_in_scale_rate, 1),
+    };
+  }
+
   _sysFxMap() {
     if (this._csSysFx) return this._csSysFx;
     const m = new Map();
     for (const row of this.cat.rows('battle_system_effect')) {
       if (row.object_type !== 'OBJECT_TYPE_CS') continue;
-      const fx = row.effect_name || '';
-      if (!fx || fx === 'none' || fx === 'curse_impact') continue;
+      if ((row.effect_name || '') === 'curse_impact') continue;
       const links = lst(row.object_multiple_link).filter(x => x && x !== 'none');
       if (!links.length) continue;
-      const fxIn = row.effect_name_in || '';
-      const entry = {
-        id: row.id || '', effect_type: row.effect_type || 'NORMAL',
-        effect_name: fx, effect_name_in: (fxIn && fxIn !== 'none') ? fxIn : null,
-        play_type: row.play_type || 'LOOP_TYPE_ONCE', attach_type: row.attach_type || 'ATTACH',
-        bone_name: row.bone_name || 'root', effect_target: row.effect_target || 'SELF',
-        is_unique: (row.is_unique || 'YES') !== 'NO',
-        ui_name: (row.ui_name && row.ui_name !== 'none') ? row.ui_name : null,
-        grade_follow: (row.monster_scale_grade_follow_flag || 'NO') === 'YES',
-        screen_eff: (row.screen_eff_set_name && row.screen_eff_set_name !== 'none') ? row.screen_eff_set_name : null,
-        end_delay: num(row.effect_end_delay, 0),
-        in_scale_rate: num(row.effect_in_scale_rate, 1),
-      };
+      const entry = this._sysFxEntry(row);
+      if (!entry) continue;
       for (const cid of links) if (!m.has(cid)) m.set(cid, entry);
     }
     return (this._csSysFx = m);
+  }
+
+  _sysFxById() {
+    if (this._bseById) return this._bseById;
+    const m = new Map();
+    for (const row of this.cat.rows('battle_system_effect')) {
+      if (!row?.id) continue;
+      const entry = this._sysFxEntry(row);
+      if (entry && !m.has(row.id)) m.set(row.id, entry);
+    }
+    return (this._bseById = m);
   }
 
   statusFxMeta(csId) {
@@ -785,6 +803,9 @@ export class LabApi {
         if (art) e.data = { ...d, art: { motion: art.motion, no_motion: Boolean(art.no_motion), cat: art.cat, ego: art.ego } };
       } else if (kind === 'exhibit' && d.view && typeof d.view === 'object') {
         this.decorateCard(d.view);
+      } else if (kind === 'damage' && typeof d.system_effect === 'string' && d.system_effect) {
+        const sfx = this._sysFxById().get(d.system_effect);
+        if (sfx) e.data = { ...d, system_effect: sfx };
       } else if (kind === 'status' && d.cs_id) {
         const csId = String(d.cs_id);
         const fxm = this.statusFxMeta(csId);
@@ -1062,7 +1083,8 @@ export class LabApi {
       if (!r || typeof r !== 'object') continue;
       const cid = String(r.id || ''), nm = stripMarkup(r.name || '');
       if (!cid || !nm || nm.includes('@') || nm === cid || nm.toLowerCase() === 'none') continue;
-      byId.set(cid, { id: cid, name: nm, kind: String(r.kind || ''), common: Boolean(r.common || cid.startsWith('cs00_') || cid.startsWith('cs_')) });
+      const rk = String(r.kind || '');
+      byId.set(cid, { id: cid, name: nm, kind: rk, signed: Boolean(r.signed ?? (rk.toUpperCase() === 'CS_BUFF_DEBUFF')), timed: Boolean(r.timed), common: Boolean(r.common || cid.startsWith('cs00_') || cid.startsWith('cs_')) });
     }
     const cand = new Set(this.tips.byCs.keys());
     for (let i = 1; i < 350; i++) cand.add(`cs00_${String(i).padStart(4, '0')}`);
@@ -1075,7 +1097,9 @@ export class LabApi {
       if (String(crow.show_type || '').toUpperCase() === 'SHOW_TYPE_NONE') continue;
       let nm = stripMarkup(this.tips.csTitle(cid) || '');
       if (!nm || nm === cid || nm.includes('@') || nm.toLowerCase() === 'none') continue;
-      byId.set(cid, { id: cid, name: nm, kind: String(crow.cs_buff_type || crow.cs_type || ''), common: cid.startsWith('cs00_') || cid.startsWith('cs_') });
+      const ck = String(crow.cs_buff_type || crow.cs_type || '');
+      const sl = String(crow.show_link_cs_id || '').trim();
+      byId.set(cid, { id: cid, name: nm, kind: ck, signed: ck.toUpperCase() === 'CS_BUFF_DEBUFF', timed: String(crow.term_type_1 || '').toUpperCase().includes('TURN') && Boolean(sl && sl.toLowerCase() !== 'none'), common: cid.startsWith('cs00_') || cid.startsWith('cs_') });
     }
     return (this._statusCatalog = Array.from(byId.values()).sort((a, b) => (a.common ? 0 : 1) - (b.common ? 0 : 1) || cmpStr(a.name.toLowerCase(), b.name.toLowerCase()) || cmpStr(a.id, b.id)));
   }

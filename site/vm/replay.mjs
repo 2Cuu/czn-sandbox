@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.2.1";
-import { fastClone } from "./vm.mjs?v=0.2.1";
+import { round2, round4 } from "./catalog.mjs?v=0.2.2";
+import { fastClone } from "./vm.mjs?v=0.2.2";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -75,7 +75,7 @@ function buildRotationProfile(steps) {
   return { turns, cardStats, playedBases, alwaysHeld, closerCardIds };
 }
 
-function hasBaseInZones(br, baseId, owner, zoneKeys = ["hand", "deck", "discard", "grave"]) {
+function hasBaseInZones(br, baseId, owner, zoneKeys = ["hand", "deck", "discard"]) {
   if (!baseId || !br.wt?.battle) return false;
   const di = br.wt.battle.deck_info || {}, cm = br.wt.battle.cardMap || {};
   for (const k of zoneKeys) {
@@ -299,7 +299,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           if (b.game_result.game_result) b.game_result.game_result = "BATTLE_RESULT_TYPE_NONE";
         }
         const LS = this.mods?.LogicState;
-        if (LS && (b.current_state === LS.Win || b.current_state === LS.Lose || b.current_state === LS.proc_death_event || b.current_state === 33)) {
+        if (LS && (b.current_state === LS.Win || b.current_state === LS.Lose || b.current_state === LS.proc_death_event)) {
           b.current_state = LS.MainPhaseAutoAvailable;
         }
         if (this.result === "lose" || this.result === "win") this.result = null;

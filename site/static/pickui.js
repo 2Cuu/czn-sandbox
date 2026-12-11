@@ -165,7 +165,7 @@ const PICKUI = (() => {
     B.querySelector(".pk-deck").innerHTML = "";
     B.querySelector(".sx-midhead").innerHTML = "";
     B.querySelector(".sx-det").innerHTML = "";
-    $("#poolOpts").innerHTML = `<div class="bx-empty">${message}</div>`;
+    $("#poolOpts").innerHTML = `<div class="bx-empty">${esc(message)}</div>`;
   }
   async function pool(){
     poolShell();

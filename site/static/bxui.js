@@ -303,7 +303,7 @@ const BX = (() => {
       const list = matches();
       const total = GEAR.meta.gear.filter(x => x.type === ty && (GEAR.chaos || !x.chaos || (it && it.id === x.id))).length;
       inp.placeholder = `search ${total} items…`;
-      pkl.innerHTML = list.map(x => `<button class="bx-g ${it && it.id === x.id ? "on" : ""}" data-id="${x.id}" title="${esc(stripMarkup((x.stars[4] || {}).text || ""))}">
+      pkl.innerHTML = list.map(x => `<button class="bx-g ${it && it.id === x.id ? "on" : ""}" data-id="${esc(x.id)}" title="${esc(stripMarkup((x.stars[4] || {}).text || ""))}">
         <i class="bx-gi r-${rarOf(x)}" style="${gStyle(x)}"></i><span><b>${esc(x.name)}</b><small><em class="rr r-${rarOf(x)}">${RARN[rarOf(x)] || esc(rarOf(x))}</em>${x.chaos ? ` · ${esc(x.chaos_kind || "chaos")}` : ""}</small></span></button>`).join("")
         || `<div class="bx-empty">nothing matches</div>`;
       for(const g of pkl.querySelectorAll(".bx-g")) g.onclick = () => equip(g.dataset.id);

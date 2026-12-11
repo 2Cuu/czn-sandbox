@@ -68,20 +68,23 @@ const _hasOwn = Object.prototype.hasOwnProperty;
 const _objToString = Object.prototype.toString;
 const _CLONE_BAIL = Symbol("CLONE_BAIL");
 
-function _fastClone(v, depth) {
+function _fastClone(v, depth, seen) {
   if (v === null || typeof v !== "object") {
     if (typeof v === "function" || typeof v === "symbol") throw _CLONE_BAIL;
     return v;
   }
+  const prev = seen.get(v);
+  if (prev !== undefined) return prev;
   if (depth > 48) throw _CLONE_BAIL;
   if (Array.isArray(v)) {
     const len = v.length;
     const out = new Array(len);
+    seen.set(v, out);
     for (let i = 0; i < len; i++) {
       if (i in v) {
         const el = v[i];
         out[i] = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
-          ? _fastClone(el, depth + 1)
+          ? _fastClone(el, depth + 1, seen)
           : el;
       }
     }
@@ -89,15 +92,20 @@ function _fastClone(v, depth) {
   }
   const proto = Object.getPrototypeOf(v);
   if (proto !== Object.prototype && proto !== null) {
-    if (_objToString.call(v) !== "[object Object]") return structuredClone(v);
+    if (_objToString.call(v) !== "[object Object]") {
+      const cloned = structuredClone(v);
+      seen.set(v, cloned);
+      return cloned;
+    }
   }
   const out = proto === null ? Object.create(null) : {};
+  seen.set(v, out);
   const keys = Object.keys(v);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
     const el = v[k];
     const cv = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
-      ? _fastClone(el, depth + 1)
+      ? _fastClone(el, depth + 1, seen)
       : el;
     if (k === "__proto__") {
       Object.defineProperty(out, k, { value: cv, writable: true, enumerable: true, configurable: true });
@@ -109,17 +117,16 @@ function _fastClone(v, depth) {
 }
 
 /**
- * Fast deep clone matching HTML `structuredClone` for primitives, arrays, plain objects,
- * and plain user class instances (whose prototype `structuredClone` strips to `{}`),
- * falling back to native `structuredClone` from the root for cyclic graphs, Map/Set/Date/RegExp/TypedArrays,
- * exotic host objects, or non-cloneable values.
+ * Fast deep clone matching HTML `structuredClone` (including shared DAG references and cycles)
+ * for primitives, arrays, plain objects, and plain user class instances, falling back to native
+ * `structuredClone` for Map/Set/Date/RegExp/TypedArrays, exotic host objects, or non-cloneable values.
  */
 export function fastClone(v) {
   if (v === null || typeof v !== "object") {
     return (typeof v === "function" || typeof v === "symbol") ? structuredClone(v) : v;
   }
   try {
-    return _fastClone(v, 0);
+    return _fastClone(v, 0, new Map());
   } catch (err) {
     if (err === _CLONE_BAIL) return structuredClone(v);
     throw err;

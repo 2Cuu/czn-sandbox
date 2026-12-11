@@ -13,13 +13,13 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.2.1";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.1";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.1";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.1";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.2.1";
-import { runReplaySummary } from "./replay.mjs?v=0.2.1";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.2.1";
+import { SSRAArchive } from "./ssra.mjs?v=0.2.2";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.2";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.2";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.2";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.2.2";
+import { runReplaySummary } from "./replay.mjs?v=0.2.2";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.2.2";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -169,7 +169,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.2.1";
+    const tag = (preloaded && preloaded.buildTag) || "0.2.2";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -2916,7 +2916,6 @@ export class GamecoreBridge {
         this.immortal = action.enabled !== undefined ? Boolean(action.enabled) : !this.immortal;
         recordAction({ type: "lab_immortal", enabled: this.immortal });
       } else if (type === "lab_cs" && action.cs_id) {
-        const SIGNED_BALANCE_CS = new Set(["cs00_0001", "cs00_0057", "cs00_0008", "cs00_0058", "cs00_0012", "cs00_0059"]);
         const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
         const partyId = wt.battle.char.id;
         const tKey = String(action.target || "party");
@@ -2924,7 +2923,8 @@ export class GamecoreBridge {
         const csId = String(action.cs_id).trim();
         const rawVal = Number(action.value ?? 1);
         const val = Number.isFinite(rawVal) ? Math.trunc(rawVal) : 1;
-        const allowNeg = SIGNED_BALANCE_CS.has(csId);
+        const csRow = this.db?.get?.("cs", csId);
+        const allowNeg = String(csRow?.cs_buff_type || "").toUpperCase() === "CS_BUFF_DEBUFF";
         const isSet = action.mode === "set";
         if (action.remove || val === 0 || (val < 0 && !allowNeg)) {
           for (const [k, v] of Object.entries(wt.battle.csMap || {})) {
@@ -3922,7 +3922,7 @@ export class GamecoreBridge {
 
   _isMonAlive(m) {
     const { STAT_TYPE } = this.mods;
-    if (!m || m.state === "death") return false;
+    if (!m || m.state === false || m.state === "death" || m.state === "run" || m.state === "changed") return false;
     return Number(m.status?.info?.[STAT_TYPE.S_CURRENT_HP] ?? 0) > 0;
   }
 
@@ -4547,6 +4547,7 @@ export class GamecoreBridge {
         untargetable: !alive || Boolean(m.untargetable || m.dormant),
         half_dead: m.half_dead ?? null,
         dormant: Boolean(m.dormant),
+        fled: m.state === "run" || m.state === "changed",
         model_id: modelId,
         skin: vis.skin,
         stance: vis.stance,
@@ -6098,10 +6099,14 @@ export class GamecoreBridge {
       const nm = this._resolveCsDisplayName(cid, r, tipTbl);
       if (!nm) continue;
       seen.add(cid);
+      const kind = String(r.cs_buff_type || "");
+      const showLink = String(r.show_link_cs_id || "").trim();
       rows.push({
         id: String(cid),
         name: nm,
-        kind: String(r.cs_buff_type || ""),
+        kind,
+        signed: kind.toUpperCase() === "CS_BUFF_DEBUFF",
+        timed: String(r.term_type_1 || "").toUpperCase().includes("TURN") && Boolean(showLink && showLink.toLowerCase() !== "none"),
         common: cid.startsWith("cs00_") || cid.startsWith("cs_"),
       });
     }

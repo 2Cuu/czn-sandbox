@@ -1,32 +1,32 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.2.1">
+<meta name="czn-build" content="0.2.2">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.2.1"></script><script src="relay.js?v=0.2.1"></script><script src="static/bridge.js?v=0.2.1"></script>
+<script src="browser-setup.js?v=0.2.2"></script><script src="relay.js?v=0.2.2"></script><script src="static/bridge.js?v=0.2.2"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.2.1"></script>
-<script src="static/fx.js?v=0.2.1"></script>
-<script src="static/audio.js?v=0.2.1"></script>
-<script src="static/csbui.js?v=0.2.1"></script>
-<script src="static/hand.js?v=0.2.1"></script>
-<script src="static/linkfx.js?v=0.2.1"></script>
-<script src="static/theme.js?v=0.2.1"></script>
-<script src="static/ghud.js?v=0.2.1"></script>
-<script src="static/bxui.js?v=0.2.1"></script>
-<script src="static/teamui.js?v=0.2.1"></script>
-<script src="static/pieceui.js?v=0.2.1"></script>
-<script src="static/potui.js?v=0.2.1"></script>
-<script src="static/deckui.js?v=0.2.1"></script>
-<script src="static/pickui.js?v=0.2.1"></script>
-<script src="static/mobhud.js?v=0.2.1"></script>
-<script src="static/stageui.js?v=0.2.1"></script>
-<script src="static/compare.js?v=0.2.1"></script>
-<script src="static/labui.js?v=0.2.1"></script>
+<script src="static/postfx.js?v=0.2.2"></script>
+<script src="static/fx.js?v=0.2.2"></script>
+<script src="static/audio.js?v=0.2.2"></script>
+<script src="static/csbui.js?v=0.2.2"></script>
+<script src="static/hand.js?v=0.2.2"></script>
+<script src="static/linkfx.js?v=0.2.2"></script>
+<script src="static/theme.js?v=0.2.2"></script>
+<script src="static/ghud.js?v=0.2.2"></script>
+<script src="static/bxui.js?v=0.2.2"></script>
+<script src="static/teamui.js?v=0.2.2"></script>
+<script src="static/pieceui.js?v=0.2.2"></script>
+<script src="static/potui.js?v=0.2.2"></script>
+<script src="static/deckui.js?v=0.2.2"></script>
+<script src="static/pickui.js?v=0.2.2"></script>
+<script src="static/mobhud.js?v=0.2.2"></script>
+<script src="static/stageui.js?v=0.2.2"></script>
+<script src="static/compare.js?v=0.2.2"></script>
+<script src="static/labui.js?v=0.2.2"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
 <style>
 :root{
@@ -5222,7 +5222,7 @@ function spawnSystemEffect(a, fxName, opts = {}){
   return fx;
 }
 function playBattleSystemEffect(a, sfx){
-  if(!a || !sfx) return;   // entity_actor.gainCS: SystemEffect.cs_map rows play effect_name (+ effect_name_in) even when ui_name is set
+  if(!a || !sfx || typeof sfx !== "object") return;   // entity_actor.gainCS: SystemEffect.cs_map rows play effect_name (+ effect_name_in) even when ui_name is set
   if(sfx.effect_type === "PRESET" && PRESET && PRESET.command && PRESET.command[sfx.effect_name]){
     presetFx(a, sfx.effect_name);
     return;
@@ -5352,10 +5352,10 @@ function showVolley(v, part){
   v.events.forEach((e, k) => {
     const d = e.data || {};
     if(e.kind === "damage"){
-      if((!part || part.i === 0) && d.system_effect_sound){
+      if((!part || part.i === 0) && (d.system_effect || d.system_effect_sound)){
         const hs = (d.system_effect && ART.ok) ? (d.target === "party" ? partyActors() : [liveUnit(d.target)].filter(Boolean)) : [];
         if(hs.length) hs.forEach(a => playBattleSystemEffect(a, d.system_effect));
-        else if(typeof SND !== "undefined") SND.effect("effect/" + d.system_effect_sound);
+        else if(d.system_effect_sound && typeof SND !== "undefined") SND.effect("effect/" + d.system_effect_sound);
       }
       // a DAMAGE piece shows the running total of this hit so far on the hit's one number (U65)
       const piece = part && typeof d.amount === "number" ? Math.floor(d.amount * part.c1 + 1e-9) - Math.floor(d.amount * part.c0 + 1e-9) : d.amount;
@@ -5807,7 +5807,16 @@ function animate(entries, prev){
     if(e.kind === "card" || e.kind === "monster" || e.kind === "ego"){ flush(); cur = {kind:e.kind, head:e, events:[]}; acts.push(cur); }
     else if(e.kind === "turn" || e.kind === "wave"){ flush(); cur = {kind:"misc", events:[e]}; acts.push(cur); }
     else{
-      cur.events.push(e);
+      const dotTail = (cur.kind !== "misc" && pend.length && pend[pend.length - 1].dotMisc) ? pend[pend.length - 1] : null;
+      if(e.kind === "damage" && d.dot && cur.kind !== "misc"){
+        let tail = dotTail;
+        if(!tail){ tail = {kind:"misc", dotMisc:true, events:[]}; pend.push(tail); }
+        tail.events.push(e);
+      } else if(e.kind === "kill" && !d.fled && dotTail && d.target && dotTail.events.some(x => x.kind === "damage" && x.data && x.data.target === d.target && (x.data.hp_after == null || x.data.hp_after <= 0))){
+        dotTail.events.push(e);
+      } else {
+        cur.events.push(e);
+      }
       // a monster's move ends with its next intent; what follows (turn-over Agony, DoTs, deaths) is its own step
       if(e.kind === "intent" && cur.kind === "monster"){ flush(); cur = {kind:"misc", events:[]}; acts.push(cur); }
     }
@@ -8087,7 +8096,7 @@ function bootNotify(phase, detail, ratio){
   let initFailed = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.1"), import("./rigby-adapter.mjs?v=0.2.1")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.2"), import("./rigby-adapter.mjs?v=0.2.2")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

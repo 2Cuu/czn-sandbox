@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.1';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.2.1';
-import {LabApi} from './vm/api.mjs?v=0.2.1';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.1';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.1';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.1';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.1';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.2';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.2.2';
+import {LabApi} from './vm/api.mjs?v=0.2.2';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.2';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.2';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.2';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.2';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -153,6 +153,10 @@ async function request(url, method = 'GET', body = '') {
     if (upper === 'POST' && path === '/api/new') {
       const priorCfg = structuredClone(labApi.config);
       const priorMeta = labApi.meta;
+      const priorSpec = labApi.lastSpec;
+      const priorCsMods = labApi._csMods;
+      const priorCsModsKey = labApi._csModsKey;
+      const priorViewCache = labApi._viewCache;
       const priorVm = vmActive ? vmBridge._snapshotBridgeFields() : null;
       let parsed = {};
       try { parsed = parseObjBody(body); }
@@ -165,6 +169,10 @@ async function request(url, method = 'GET', body = '') {
         console.warn('[gamecore_bridge] /api/new VM error:', e);
         labApi.config = priorCfg;
         labApi.meta = priorMeta;
+        labApi.lastSpec = priorSpec;
+        labApi._csMods = priorCsMods;
+        labApi._csModsKey = priorCsModsKey;
+        labApi._viewCache = priorViewCache;
         if (priorVm) vmBridge._restoreBridgeFields(priorVm);
         labApi.error = `could not build battle: ${e?.message || e}`;
         return jsonResponse({error: `battle engine start failed: ${e?.message || e}`}, 500);
@@ -225,6 +233,10 @@ async function request(url, method = 'GET', body = '') {
       }
       const priorCfg = structuredClone(labApi.config);
       const priorMeta = labApi.meta;
+      const priorSpec = labApi.lastSpec;
+      const priorCsMods = labApi._csMods;
+      const priorCsModsKey = labApi._csModsKey;
+      const priorViewCache = labApi._viewCache;
       const priorVm = vmActive ? vmBridge._snapshotBridgeFields() : null;
       let started = false;
       try {
@@ -239,6 +251,10 @@ async function request(url, method = 'GET', body = '') {
         if (!started) {
           if (priorCfg) labApi.setConfig(priorCfg);
           labApi.meta = priorMeta;
+          labApi.lastSpec = priorSpec;
+          labApi._csMods = priorCsMods;
+          labApi._csModsKey = priorCsModsKey;
+          labApi._viewCache = priorViewCache;
           if (priorVm) vmBridge._restoreBridgeFields(priorVm);
         }
         console.warn('[gamecore_bridge] /api/replay/import VM error:', e);

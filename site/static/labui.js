@@ -42,8 +42,13 @@ function _parseLabCsId(raw){
   return sp;
 }
 
-const LAB_SIGNED_CS = new Set(["cs00_0001", "cs00_0057", "cs00_0008", "cs00_0058", "cs00_0012", "cs00_0059"]);
-const LAB_TURN_CS = new Set(["cs00_0057", "cs00_0058", "cs00_0059"]);
+function _labCsRow(cid){
+  return Array.isArray(LAB_STATUSES) ? LAB_STATUSES.find(x => x && x.id === cid) || null : null;
+}
+function _isSignedLabCs(cid){
+  const r = _labCsRow(cid);
+  return r ? Boolean(r.signed ?? (String(r.kind || "").toUpperCase() === "CS_BUFF_DEBUFF")) : false;
+}
 
 function _syncLabCsChips(){
   const box = $("#labCsPresets"); if(!box) return;
@@ -51,7 +56,7 @@ function _syncLabCsChips(){
   const neg = Number.isFinite(rawV) && rawV < 0;
   for(const b of box.querySelectorAll("[data-cs]")){
     const cid = b.dataset.cs;
-    if(!LAB_SIGNED_CS.has(cid)) continue;
+    if(!_isSignedLabCs(cid)) continue;
     const nm = b.dataset.name || cid;
     b.textContent = `${neg ? "−" : "+"} ${nm}`;
     b.classList.toggle("deb", neg);
@@ -69,7 +74,7 @@ function applyLabCs(modeOrRemove, overrideId){
   const mode = modeOrRemove === true || modeOrRemove === "remove" ? "remove" : (modeOrRemove === "set" ? "set" : "add");
   const rawStr = $("#labCsVal")?.value;
   const parsed = rawStr === "" || rawStr == null ? 1 : Number(rawStr);
-  const allowNeg = LAB_SIGNED_CS.has(cs_id);
+  const allowNeg = LAB_STATUSES === null || _isSignedLabCs(cs_id);
   if(mode === "remove"){
     act({type: "lab_cs", target, cs_id, value: 1, remove: true});
     return;
@@ -108,7 +113,7 @@ function ensureLabStatuses(){
           const k = x.common ? x.id : x.name.toLowerCase();
           if(!x.common && seenNm.has(k)) continue;
           seenNm.add(k);
-          const lbl = LAB_TURN_CS.has(x.id) ? `${x.name} (1-turn)` : x.name;
+          const lbl = x.timed ? `${x.name} (1-turn)` : x.name;
           opts.push(`<option value="${esc(x.id)}">${esc(lbl)}</option>`);
           if(opts.length >= 450) break;
         }
@@ -152,7 +157,7 @@ function filterLabCards(){
   const selEl = $("#labCard"); if(!selEl) return;
   const cur = selEl.value;
   const filtered = q ? LAB_CARDS.filter(c => (c.name + " " + c.id).toLowerCase().includes(q)) : LAB_CARDS;
-  selEl.innerHTML = filtered.map(c => `<option value="${c.id}">${esc(c.name)} (${+c.cost === -1 ? "X" : +c.cost < 0 ? "—" : c.cost}) · ${c.id}</option>`).join("");
+  selEl.innerHTML = filtered.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${+c.cost === -1 ? "X" : +c.cost < 0 ? "—" : c.cost}) · ${esc(c.id)}</option>`).join("");
   if(cur && filtered.some(c => c.id === cur)) selEl.value = cur;
 }
 
@@ -161,8 +166,8 @@ function renderLab(s){
   $("#replay").value = JSON.stringify(s.replay, null, 1);
   const own = $("#labOwner"); const cur = own.value;
   const mems = s.members || [];
-  own.innerHTML = mems.map(m => `<option value="${m.uid}" data-key="${esc(labOwnerKey(m))}">${esc(m.name)}</option>`).join("");
-  { const sw = $("#labStressWho"), cw = sw.value; sw.innerHTML = s.members.map(m => `<option value="${m.uid}">${esc(m.name)}</option>`).join(""); if(cw && s.members.some(m => m.uid === cw)) sw.value = cw; }
+  own.innerHTML = mems.map(m => `<option value="${esc(m.uid)}" data-key="${esc(labOwnerKey(m))}">${esc(m.name)}</option>`).join("");
+  { const sw = $("#labStressWho"), cw = sw.value; sw.innerHTML = s.members.map(m => `<option value="${esc(m.uid)}">${esc(m.name)}</option>`).join(""); if(cw && s.members.some(m => m.uid === cw)) sw.value = cw; }
   if($("#labMon")){
     const lm = $("#labMon"), cm = lm.value;
     const mons = s.monsters || [];
@@ -175,7 +180,7 @@ function renderLab(s){
   if($("#labCsWho")){
     const lc = $("#labCsWho"), cc = lc.value;
     const opts = [{uid: "party", name: "Party"}, ...(s.members || []), ...(s.monsters || [])];
-    lc.innerHTML = opts.map(u => `<option value="${u.uid}">${esc(u.name)}</option>`).join("");
+    lc.innerHTML = opts.map(u => `<option value="${esc(u.uid)}">${esc(u.name)}</option>`).join("");
     if(cc && opts.some(u => u.uid === cc)) lc.value = cc;
   }
   if($("#labCritLive") && s.crit_mode){
