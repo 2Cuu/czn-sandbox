@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.4";
+import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.5";
 
 const dec = new TextDecoder();
 
@@ -119,7 +119,7 @@ export class BrowserGameResDB {
   }
 
   toArray(s) {
-    if (!s) return [];
+    if (s === null || s === undefined || s === "") return [];
     const key = String(s);
     let c = this._arrCache;
     if (!c) c = this._arrCache = new Map();
@@ -133,7 +133,7 @@ export class BrowserGameResDB {
   }
 
   toArrayNumber(s) {
-    if (!s) return [];
+    if (s === null || s === undefined || s === "") return [];
     const key = String(s);
     let c = this._numArrCache;
     if (!c) c = this._numArrCache = new Map();
@@ -288,8 +288,10 @@ export async function loadAllDbTables(archive, emitProgress = () => {}) {
   const parseRawTable = (raw) => {
     const { columns, rows } = parseTable(raw, masterKey);
     const idIdx = columns.indexOf("id");
+    const noUseIdx = columns.indexOf("no_use");
     const obj = {};
     for (let i = 0; i < rows.length; i++) {
+      if (noUseIdx >= 0 && rows[i][noUseIdx] === "YES") continue;
       const r = coerceRow(columns, rows[i]);
       const key = idIdx >= 0 ? String(rows[i][idIdx]) : String(i);
       obj[key] = r;

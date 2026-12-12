@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.4';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.5';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerEgoPassives, partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.2.4';
+} from './domain_core.mjs?v=0.2.5';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.2.4';
-import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.4';
+} from './stages.mjs?v=0.2.5';
+import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.5';
 import {
   activeSynergies, allSparks, applySparks, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   luxUmbra, markup, memoryGrades, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.2.4';
+} from './describe.mjs?v=0.2.5';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -556,7 +556,7 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
     hp: st.hp.parts.map(([src, a]) => [src, round2(a)]),
   };
   m._pot_bought = { ...bought };
-  m._pot_node_ids = Object.keys(bought).length ? prows.map(r => String(r.id)).filter(Boolean) : [];
+  m._pot_node_ids = prows.map(r => String(r.id)).filter(Boolean);
   m._pot_info = {
     bought: { ...bought }, ascend: asc, stat: { ...peff.stat }, another: adds,
     skill_ev_add: { ...m.skill_ev_add }, cs: potCs.map(([c, n]) => [c, n]),

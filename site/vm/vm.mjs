@@ -18,6 +18,34 @@ function posixDirname(p) {
 const HOLE = Symbol("V8_THE_HOLE");
 const NOT_CACHED = Symbol("not_cached");
 const WIDE_RE = /\.(Wide|ExtraWide)$/;
+const WELL_KNOWN_SYMBOLS = {
+  "Symbol:async_iterator_symbol": Symbol.asyncIterator,
+  "Symbol:has_instance_symbol": Symbol.hasInstance,
+  "Symbol:is_concat_spreadable_symbol": Symbol.isConcatSpreadable,
+  "Symbol:iterator_symbol": Symbol.iterator,
+  "Symbol:match_all_symbol": Symbol.matchAll,
+  "Symbol:match_symbol": Symbol.match,
+  "Symbol:replace_symbol": Symbol.replace,
+  "Symbol:search_symbol": Symbol.search,
+  "Symbol:species_symbol": Symbol.species,
+  "Symbol:split_symbol": Symbol.split,
+  "Symbol:to_primitive_symbol": Symbol.toPrimitive,
+  "Symbol:to_string_tag_symbol": Symbol.toStringTag,
+  "Symbol:unscopables_symbol": Symbol.unscopables,
+};
+const _internalSymbols = new Map();
+function _resolveRootSymbol(name) {
+  if (name in WELL_KNOWN_SYMBOLS) return WELL_KNOWN_SYMBOLS[name];
+  let sym = _internalSymbols.get(name);
+  if (!sym) {
+    sym = Symbol(name.slice(7));
+    _internalSymbols.set(name, sym);
+  }
+  return sym;
+}
+function _defineOwn(obj, key, val) {
+  Object.defineProperty(obj, key, { value: val, writable: true, enumerable: true, configurable: true });
+}
 
 function _readReg(r, idx, cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) {
   if (idx >= 0) return r[idx];
@@ -199,7 +227,7 @@ export class GamecoreVM {
       case "arr":
         return c.v.map((x) => this.materializeConst(x));
       case "dbl_arr":
-        return c.v.map((x) => (x.t === "hole" ? undefined : this.materializeConst(x)));
+        return c.v.map((x) => (x.t === "hole" ? HOLE : this.materializeConst(x)));
       case "fixed_arr":
         return c.v.map((x) => this.materializeConst(x));
       case "obj_bp":
@@ -214,15 +242,27 @@ export class GamecoreVM {
         if (c.name === "EmptyObjectBoilerplateDescription") return {};
         if (c.name === "EmptyArrayBoilerplateDescription") return [];
         if (c.name === "EmptyFixedArray") return [];
-        if (c.name === "TheHoleValue" || c.name === "UninitializedValue") return HOLE;
+        if (c.name === "TheHoleValue" || c.name === "UninitializedValue" || c.name === "HoleNanValue") return HOLE;
         if (c.name === "UndefinedValue") return undefined;
         if (c.name === "NullValue") return null;
         if (c.name === "TrueValue") return true;
         if (c.name === "FalseValue") return false;
+        if (c.name === "NanValue") return NaN;
+        if (c.name === "MinusZeroValue") return -0;
+        if (c.name === "InfinityValue") return Infinity;
+        if (c.name === "MinusInfinityValue") return -Infinity;
+        if (typeof c.name === "string" && c.name.startsWith("Symbol:")) return _resolveRootSymbol(c.name);
         return c;
       default:
         return c;
     }
+  }
+
+  _materializeBpElem(x) {
+    if (x === null || x === undefined) return undefined;
+    if (x.t === "arr_bp") return this.materializeArrBp(x);
+    if (x.t === "arr" || x.t === "fixed_arr" || x.t === "dbl_arr") return this._materializeArrayElems(x);
+    return this.materializeConst(x);
   }
 
   materializeObjBp(bp) {
@@ -230,15 +270,25 @@ export class GamecoreVM {
     const v = bp.v || [];
     for (let i = 2; i + 1 < v.length; i += 2) {
       const k = this.materializeConst(v[i]);
-      const rawV = v[i + 1];
-      const val = (rawV && rawV.t === "arr_bp") ? this.materializeArrBp(rawV) : this.materializeConst(rawV);
+      const val = this._materializeBpElem(v[i + 1]);
       obj[k] = val === HOLE ? undefined : val;
     }
     return obj;
   }
 
   _materializeArrayElems(node) {
-    const raw = (node && node.t === "arr_bp") ? this.materializeArrBp(node) : this.materializeConst(node);
+    if (!node) return [];
+    if (node.t === "arr_bp") return this.materializeArrBp(node);
+    if (node.t === "arr" || node.t === "fixed_arr" || node.t === "dbl_arr") {
+      const v = node.v || [];
+      const out = new Array(v.length);
+      for (let i = 0; i < v.length; i++) {
+        const val = this._materializeBpElem(v[i]);
+        if (val !== HOLE) out[i] = val;
+      }
+      return out;
+    }
+    const raw = this.materializeConst(node);
     if (!Array.isArray(raw)) return raw;
     let hasHole = false;
     for (let i = 0; i < raw.length; i++) {
@@ -265,7 +315,7 @@ export class GamecoreVM {
       }
       const out = new Array(c.v.length);
       for (let i = 0; i < c.v.length; i++) {
-        const val = this.materializeConst(c.v[i]);
+        const val = this._materializeBpElem(c.v[i]);
         if (val !== HOLE) out[i] = val;
       }
       return out;
@@ -568,11 +618,16 @@ export class GamecoreVM {
           break;
         }
         case "root":
-          if (c.name === "TheHoleValue" || c.name === "UninitializedValue") cpCache[i] = HOLE;
+          if (c.name === "TheHoleValue" || c.name === "UninitializedValue" || c.name === "HoleNanValue") cpCache[i] = HOLE;
           else if (c.name === "UndefinedValue") cpCache[i] = undefined;
           else if (c.name === "NullValue") cpCache[i] = null;
           else if (c.name === "TrueValue") cpCache[i] = true;
           else if (c.name === "FalseValue") cpCache[i] = false;
+          else if (c.name === "NanValue") cpCache[i] = NaN;
+          else if (c.name === "MinusZeroValue") cpCache[i] = -0;
+          else if (c.name === "InfinityValue") cpCache[i] = Infinity;
+          else if (c.name === "MinusInfinityValue") cpCache[i] = -Infinity;
+          else if (typeof c.name === "string" && c.name.startsWith("Symbol:")) cpCache[i] = _resolveRootSymbol(c.name);
           else cpCache[i] = NOT_CACHED;
           break;
         default:
@@ -630,8 +685,6 @@ export class GamecoreVM {
       };
       if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
       if (fn._arity > 0) Object.defineProperty(wrapped, "length", { value: fn._arity, configurable: true });
-      wrapped.__sfi = fn;
-      wrapped.__mod = mod;
       return wrapped;
     }
     const jf = fn._jitFactory;
@@ -711,8 +764,6 @@ export class GamecoreVM {
       Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
     }
     if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
-    wrapped.__sfi = fn;
-    wrapped.__mod = mod;
     return wrapped;
   }
 
@@ -759,7 +810,7 @@ export class GamecoreVM {
       Object.setPrototypeOf(ctor.prototype, superClass.prototype);
       Object.setPrototypeOf(ctor, superClass);
     }
-    const applyDescArray = (descObj, target) => {
+    const applyDescArray = (descObj, target, isCtor) => {
       if (!descObj || !descObj.slots) return;
       const slots = descObj.slots;
       const sm = new Map(slots.map((s) => [s.i, s.v]));
@@ -770,7 +821,7 @@ export class GamecoreVM {
         if (!kNode || !vNode) continue;
         const key = this.materializeConst(kNode);
         if (typeof key !== "string" && typeof key !== "symbol") continue;
-        if (key === "constructor" || key === "length" || key === "name" || key === "prototype") continue;
+        if (isCtor ? (key === "length" || key === "name" || key === "prototype") : key === "constructor") continue;
         let details = 0, argIdx = -1, accObj = null;
         if (vNode.t === "smis" && vNode.v.length >= 2) {
           details = vNode.v[0];
@@ -821,8 +872,8 @@ export class GamecoreVM {
       }
     };
     const bpElems = bp?.v || [];
-    if (bpElems[0]) applyDescArray(bpElems[0], ctor);
-    if (bpElems[3]) applyDescArray(bpElems[3], ctor.prototype);
+    if (bpElems[0]) applyDescArray(bpElems[0], ctor, true);
+    if (bpElems[3]) applyDescArray(bpElems[3], ctor.prototype, false);
     return ctor;
   }
 
@@ -973,8 +1024,10 @@ export class GamecoreVM {
               acc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)[acc];
               break;
             case "SetNamedProperty":
-            case "DefineNamedOwnProperty":
               _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)[(cpCache[a[1][1]] === NOT_CACHED ? this.materializeConst(cp[a[1][1]]) : cpCache[a[1][1]])] = acc;
+              break;
+            case "DefineNamedOwnProperty":
+              _defineOwn(_readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args), (cpCache[a[1][1]] === NOT_CACHED ? this.materializeConst(cp[a[1][1]]) : cpCache[a[1][1]]), acc);
               break;
             case "SetKeyedProperty":
             case "DefineKeyedOwnProperty":
@@ -1058,7 +1111,7 @@ export class GamecoreVM {
               const callArgs = [];
               for (let k = 1; k < count - 1; k++) callArgs.push(_readReg(r, first + k, cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args));
               const spread = _readReg(r, first + count - 1, cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args);
-              if (spread != null) callArgs.push(...spread);
+              callArgs.push(...spread);
               acc = fnVal.apply(recv, callArgs);
               break;
             }
@@ -1345,15 +1398,7 @@ export class GamecoreVM {
                 if (src != null) Object.assign(dst, src);
                 acc = dst;
               } else if (intr === "CopyDataPropertiesWithExcludedPropertiesOnStack") {
-                const src = iArgs[0];
-                const excluded = new Set(iArgs.slice(1).map((x) => (typeof x === "symbol" ? x : String(x))));
-                const dst = {};
-                if (src != null) {
-                  for (const k of Object.keys(src)) {
-                    if (!excluded.has(k)) dst[k] = src[k];
-                  }
-                }
-                acc = dst;
+                acc = this._copyDataExcl(iArgs[0], iArgs.slice(1));
               } else {
                 throw _internalErr(`Unhandled InvokeIntrinsic: ${intr}`);
               }
@@ -1441,7 +1486,7 @@ export class GamecoreVM {
   }
 
   _callSpread(fnVal, recv, headArgs, spread) {
-    if (spread != null) headArgs.push(...spread);
+    headArgs.push(...spread);
     return fnVal.apply(recv, headArgs);
   }
 
@@ -1472,11 +1517,23 @@ export class GamecoreVM {
     const excluded = new Set(exclList.map((x) => (typeof x === "symbol" ? x : String(x))));
     const dst = {};
     if (src != null) {
-      for (const k of Object.keys(src)) {
-        if (!excluded.has(k)) dst[k] = src[k];
+      const obj = Object(src);
+      for (const k of Object.keys(obj)) {
+        if (!excluded.has(k)) dst[k] = obj[k];
+      }
+      const syms = Object.getOwnPropertySymbols(obj);
+      for (let i = 0; i < syms.length; i++) {
+        const s = syms[i];
+        if (!excluded.has(s) && Object.prototype.propertyIsEnumerable.call(obj, s)) {
+          dst[s] = obj[s];
+        }
       }
     }
     return dst;
+  }
+
+  _defineOwn(obj, key, val) {
+    Object.defineProperty(obj, key, { value: val, writable: true, enumerable: true, configurable: true });
   }
 
   _compileLitVal(v, extra) {
@@ -1538,8 +1595,7 @@ export class GamecoreVM {
     }
     if (mode === "arr_elems") {
       if (c.t === "arr_bp") return this._compileBpNode(c, "arr_bp", extra, depth + 1);
-      if (c.t === "arr" || c.t === "fixed_arr") return this._compileArrList(c.v, false, extra, depth + 1);
-      if (c.t === "dbl_arr") return this._compileArrList(c.v, true, extra, depth + 1);
+      if (c.t === "arr" || c.t === "fixed_arr" || c.t === "dbl_arr") return this._compileArrList(c.v, false, extra, depth + 1);
       if (c.t === "root" && (c.name === "EmptyArrayBoilerplateDescription" || c.name === "EmptyFixedArray")) return "[]";
       return null;
     }
@@ -1564,17 +1620,23 @@ export class GamecoreVM {
         } catch { return null; }
       }
       case "obj_bp": return this._compileBpNode(c, "obj_bp", extra, depth + 1);
+      case "arr_bp": return this._compileBpNode(c, "arr_bp", extra, depth + 1);
       case "arr":
-      case "fixed_arr": return this._compileArrList(c.v, false, extra, depth + 1);
-      case "dbl_arr": return this._compileArrList(c.v, true, extra, depth + 1);
+      case "fixed_arr":
+      case "dbl_arr": return this._compileArrList(c.v, false, extra, depth + 1);
       case "root":
         if (c.name === "EmptyObjectBoilerplateDescription") return "{}";
         if (c.name === "EmptyArrayBoilerplateDescription" || c.name === "EmptyFixedArray") return "[]";
-        if (c.name === "TheHoleValue" || c.name === "UninitializedValue") return mode === "val_obj" ? "undefined" : "_H";
+        if (c.name === "TheHoleValue" || c.name === "UninitializedValue" || c.name === "HoleNanValue") return mode === "val_obj" ? "undefined" : "_H";
         if (c.name === "UndefinedValue") return "undefined";
         if (c.name === "NullValue") return "null";
         if (c.name === "TrueValue") return "true";
         if (c.name === "FalseValue") return "false";
+        if (c.name === "NanValue") return "NaN";
+        if (c.name === "MinusZeroValue") return "(-0)";
+        if (c.name === "InfinityValue") return "Infinity";
+        if (c.name === "MinusInfinityValue") return "(-Infinity)";
+        if (typeof c.name === "string" && c.name.startsWith("Symbol:")) return this._compileLitVal(_resolveRootSymbol(c.name), extra);
         return null;
       default: return null;
     }
@@ -1848,8 +1910,8 @@ export class GamecoreVM {
           }
           case "GetNamedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${propExpr(sr, a[1][1])};`); break; }
           case "GetKeyedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}[a];`); break; }
-          case "SetNamedProperty":
-          case "DefineNamedOwnProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`${propExpr(sr, a[1][1])}=a;`); break; }
+          case "SetNamedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`${propExpr(sr, a[1][1])}=a;`); break; }
+          case "DefineNamedOwnProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`_vm._defineOwn(${sr},${cpExpr(a[1][1])},a);`); break; }
           case "SetKeyedProperty":
           case "DefineKeyedOwnProperty":
           case "DefineKeyedOwnPropertyInLiteral":
