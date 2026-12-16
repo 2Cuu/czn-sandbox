@@ -586,3 +586,28 @@ if($('crashRestart')) $('crashRestart').onclick=()=>{
 if($('chooseBtn') && $('folder') && !('webkitdirectory' in $('folder'))){
   showStatus('Your browser does not support folder selection (webkitdirectory). Please use a recent Chromium, Firefox, or Safari desktop browser.');
 }
+(function(){
+  const dlg=$('landingFeedbackDlg'), openBtn=$('landingFeedbackBtn'), closeBtn=$('landingFeedbackClose');
+  if(!dlg || !openBtn) return;
+  openBtn.onclick=()=>{ if(!dlg.open) dlg.showModal(); };
+  if(closeBtn) closeBtn.onclick=()=>dlg.close();
+  dlg.onclick=(e)=>{ if(e.target===dlg) dlg.close(); };
+  dlg.querySelectorAll('button[data-copy]').forEach(btn=>{
+    btn.onclick=async()=>{
+      const val=btn.getAttribute('data-copy')||'';
+      if(!val) return;
+      const old=btn.textContent;
+      let ok=false;
+      try{ if(navigator.clipboard && navigator.clipboard.writeText){ await navigator.clipboard.writeText(val); ok=true; } }catch(_){}
+      if(!ok){
+        try{
+          const ta=document.createElement('textarea');
+          ta.value=val; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;left:-9999px';
+          document.body.appendChild(ta); ta.select(); ok=document.execCommand('copy'); ta.remove();
+        }catch(_){}
+      }
+      btn.textContent=ok?'Copied':'Failed';
+      setTimeout(()=>{ btn.textContent=old; }, 1800);
+    };
+  });
+})();

@@ -1,4 +1,4 @@
-CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.2.1)
+CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.2.6)
 =======================================================
 
 Required Notice: Copyright (c) 2026 2Cuu
@@ -33,12 +33,12 @@ Privacy & Copyright
   - Strictly read-only: nothing is written to, patched in, or deleted from
     your local installation.
   - No telemetry or tracking: no analytics scripts, ads, or external API calls.
-  - Bug reports ("Copy Bug Report" in the Lab tab) are copied locally to your
-    clipboard only when you click the button, and automatically redact local
-    OS usernames and file paths before formatting.
+  - Bug reports ("Feedback" button in the top bar) are copied or downloaded
+    locally only when you explicitly click a button, and automatically redact
+    local OS usernames and file paths before formatting.
 
 Compatibility
-  - Tested against PC Build 198. If you select a newer or older version, the
+  - Tested against PC Build 210. If you select a newer or older version, the
     header badge warns upfront.
   - Must be served over HTTPS (or localhost); opening index.html via file://
     cannot register the local Service Worker router.
@@ -51,6 +51,8 @@ Takedown / Rights Holder Notice
   please open an issue at https://github.com/2Cuu/czn-sandbox/issues and it
   will be reviewed or removed promptly.
 
-Repository & Bug Reports
-  https://github.com/2Cuu/czn-sandbox
-  https://github.com/2Cuu/czn-sandbox/issues
+Repository, Feedback & Contact
+  GitHub:  https://github.com/2Cuu/czn-sandbox
+  Issues:  https://github.com/2Cuu/czn-sandbox/issues
+  Discord: @2cuu.github.io (https://discord.com/users/1580282457109037179)
+  Email:   hodosh83@gmail.com

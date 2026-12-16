@@ -1,32 +1,32 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.2.5">
+<meta name="czn-build" content="0.2.6">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.2.5"></script><script src="relay.js?v=0.2.5"></script><script src="static/bridge.js?v=0.2.5"></script>
+<script src="browser-setup.js?v=0.2.6"></script><script src="relay.js?v=0.2.6"></script><script src="static/bridge.js?v=0.2.6"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.2.5"></script>
-<script src="static/fx.js?v=0.2.5"></script>
-<script src="static/audio.js?v=0.2.5"></script>
-<script src="static/csbui.js?v=0.2.5"></script>
-<script src="static/hand.js?v=0.2.5"></script>
-<script src="static/linkfx.js?v=0.2.5"></script>
-<script src="static/theme.js?v=0.2.5"></script>
-<script src="static/ghud.js?v=0.2.5"></script>
-<script src="static/bxui.js?v=0.2.5"></script>
-<script src="static/teamui.js?v=0.2.5"></script>
-<script src="static/pieceui.js?v=0.2.5"></script>
-<script src="static/potui.js?v=0.2.5"></script>
-<script src="static/deckui.js?v=0.2.5"></script>
-<script src="static/pickui.js?v=0.2.5"></script>
-<script src="static/mobhud.js?v=0.2.5"></script>
-<script src="static/stageui.js?v=0.2.5"></script>
-<script src="static/compare.js?v=0.2.5"></script>
-<script src="static/labui.js?v=0.2.5"></script>
+<script src="static/postfx.js?v=0.2.6"></script>
+<script src="static/fx.js?v=0.2.6"></script>
+<script src="static/audio.js?v=0.2.6"></script>
+<script src="static/csbui.js?v=0.2.6"></script>
+<script src="static/hand.js?v=0.2.6"></script>
+<script src="static/linkfx.js?v=0.2.6"></script>
+<script src="static/theme.js?v=0.2.6"></script>
+<script src="static/ghud.js?v=0.2.6"></script>
+<script src="static/bxui.js?v=0.2.6"></script>
+<script src="static/teamui.js?v=0.2.6"></script>
+<script src="static/pieceui.js?v=0.2.6"></script>
+<script src="static/potui.js?v=0.2.6"></script>
+<script src="static/deckui.js?v=0.2.6"></script>
+<script src="static/pickui.js?v=0.2.6"></script>
+<script src="static/mobhud.js?v=0.2.6"></script>
+<script src="static/stageui.js?v=0.2.6"></script>
+<script src="static/compare.js?v=0.2.6"></script>
+<script src="static/labui.js?v=0.2.6"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
 <style>
 :root{
@@ -82,10 +82,11 @@ header .brand .bsub{font-family:var(--mono);color:var(--mut);font-weight:500;fon
 .hdr-spd select{height:30px;min-width:74px;padding:0 22px 0 8px}
 header .h-err{flex:1 1 24px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--warn);font-size:12px;padding:0 6px}
 .hdr-right{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
-#sidebtn,#sndbtn,#gamebtn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;font-size:12px;font-weight:500;white-space:nowrap;flex:none}
+#sidebtn,#sndbtn,#gamebtn,#feedbackBtn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;font-size:12px;font-weight:500;white-space:nowrap;flex:none}
 #sidebtn.is-open{border-color:rgba(242,116,31,.38);color:var(--text)}
 #sndbtn{color:var(--mut)} #sndbtn.is-on{color:var(--text)}
-#sndbtn svg,#sidebtn svg,#teamQuickBtn svg{flex:none;opacity:.85}
+#sndbtn svg,#sidebtn svg,#teamQuickBtn svg,#feedbackBtn svg{flex:none;opacity:.85}
+#feedbackBtn:hover{border-color:rgba(242,116,31,.5);color:var(--text)}
 
 /* ---------- shared Obsidian controls ---------- */
 button,select,input{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:var(--r);padding:5px 10px;font:inherit;font-size:12.5px;transition:background .12s,border-color .12s,color .12s,opacity .12s}
@@ -1611,12 +1612,141 @@ body.resizing-side *{pointer-events:none !important}
 .btn-gh-issue:hover{border-color:rgba(242,116,31,.55);background:var(--panel3,#1e2330)}
 .hdr-gh{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:var(--r,6px);border:1px solid var(--line,rgba(255,255,255,.1));background:var(--panel2,#171b24);color:var(--mut,#8e97a8);text-decoration:none;transition:color .14s,border-color .14s,background .14s}
 .hdr-gh:hover{color:var(--text,#eceff4);border-color:var(--line2,rgba(255,255,255,.22));background:var(--panel3,#1e2330)}
+
+/* ---------- v14 Side Panel & Header Compact Layout Layer ---------- */
+/* Team tab: pinned footer + compact slots & 3-up / 2-up steppers */
+#t-team.on{display:flex;flex-direction:column;overflow:hidden;padding:0}
+#t-team .team-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:8px 12px 10px}
+#t-team .tab-note{font-size:11px;margin:0 0 6px;line-height:1.3}
+#slots .trow{gap:3px;margin:0 0 7px}
+#slots .tm{grid-template-columns:12px 40px minmax(0,1fr) auto 34px;gap:8px;padding:4px 7px;border-radius:7px}
+#slots .tm-por{width:40px;height:40px;border-radius:6px}
+#slots .tm-por.sm{width:34px;height:34px;border-radius:6px;flex:none}
+#slots .tm-t b{font-size:13px;line-height:1.2}
+#slots .tm-t small{font-size:10.5px}
+#slots .tm-lv b{font-size:14px}
+#slots .tm-pt{width:34px;height:34px;font-size:16px}
+#slots .tdet{padding:8px 10px;border-radius:8px}
+#slots .thead{gap:8px;padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid var(--line)}
+#slots .thead b{font-size:14px;display:block;line-height:1.2}
+#slots .thead .mut{font-size:10.5px;gap:3px;margin-top:1px}
+#slots .thead .mut span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#slots .tchg{padding:3px 9px;font-size:11.5px;height:26px}
+#slots .tdet .tsec{margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
+#slots .tdet .tsec>.sx-k{margin:0 0 4px}
+#slots .tsteps{display:grid;gap:5px}
+#slots .tsteps.tsteps-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+#slots .tsteps.tsteps-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+#slots .tstep{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:11px}
+#slots .tstep-h{display:flex;align-items:baseline;justify-content:space-between;gap:3px;padding:0 1px}
+#slots .tstep .tl{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#slots .tstep .tmax{font-size:9.5px;color:var(--mut2);white-space:nowrap}
+#slots .tstep-c{display:grid;grid-template-columns:24px minmax(0,1fr) 24px;gap:2px;align-items:center}
+#slots .tstep button{height:24px;font-size:13px;line-height:1;padding:0;border-radius:5px}
+#slots .tstep input{height:24px;font-size:12px;padding:0 2px;border-radius:5px;min-width:0}
+#slots .tprow{gap:8px;margin-bottom:5px}
+#slots .tface{width:34px;height:34px}
+#slots .tpn b{font-size:12.5px}
+#slots .tx{padding:2px 8px;height:24px;font-size:13px;line-height:1}
+#slots .tadd{padding:4px 10px;font-size:11.5px;height:27px}
+#slots .tpas{font-size:10.5px;line-height:1.35;margin-top:5px;cursor:pointer;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;border-radius:4px;padding:3px 5px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05)}
+#slots .tpas:hover{border-color:var(--line2);color:#cfd6e6}
+#slots .tpas.open{display:block;-webkit-line-clamp:unset;overflow:visible}
+#slots .tbuild{gap:3px}
+#slots .tb{padding:6px 9px;border-radius:7px;gap:0 8px}
+#slots .tb b{font-size:12.5px}
+#slots .tb small{font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#slots .tb .tgo{font-size:17px}
+#t-team .team-foot-wrap{flex:none;padding:8px 12px 7px;border-top:1px solid var(--line);background:var(--panel)}
+#t-team .team-foot{margin-top:0;padding-top:0;border-top:0;flex-wrap:nowrap}
+#t-team .team-saved{margin-top:4px;font-size:10px}
+
+/* Compare tab: compact 2-column form so results stay in view */
+#t-compare{padding:10px 12px}
+#t-compare .cmp-meta{padding:5px 9px;margin-bottom:7px;font-size:11px}
+#t-compare .cmp-form{padding:8px 10px;gap:7px;margin-bottom:8px}
+#t-compare .cmp-top2{display:grid;grid-template-columns:1fr 1fr;gap:7px;align-items:end}
+#t-compare .cmp-fg{gap:3px}
+#t-compare .cmp-fg>label{font-size:10px}
+#t-compare .cmp-ov-hd{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#t-compare .cmp-chk-inline{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--text);cursor:pointer;white-space:nowrap}
+#t-compare .cmp-ov4{gap:5px}
+#side .tab#t-compare .cmp-ov4 .mf input{height:27px;font-size:11.5px}
+#side .tab#t-compare .cmp-fg select{height:27px;font-size:11.5px}
+#t-compare .cmp-acts{margin-top:0}
+#side .tab#t-compare .cmp-acts button{height:28px;font-size:11.5px}
+
+/* Stats tab: sticky top bar + tighter cards */
+#t-stats{padding:0 12px 12px}
+#t-stats>.mut{padding-top:10px}
+#t-stats .st-top{position:sticky;top:0;z-index:4;margin:0 -12px 8px;padding:7px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+#t-stats .sc{padding:8px 10px;margin-bottom:7px}
+#t-stats .sc h4{margin:0 0 6px;padding-bottom:5px;font-size:12.5px}
+#t-stats .kv{gap:2.5px 10px;font-size:11.5px}
+
+/* Lab tab: compact rows, paired Draw+Immortal, collapsible Bug Report note */
+#t-lab{padding:9px 12px 12px}
+#t-lab h4{margin:0 0 5px}
+#t-lab .lab-sec{padding-bottom:8px;margin-bottom:8px}
+#t-lab .lab-grid{gap:3px 10px}
+#t-lab .lab-chk{padding:1.5px 0;font-size:11.5px;gap:6px}
+#t-lab .lab-inline{margin:4px 0;gap:5px}
+#t-lab .lab-inline label{min-width:48px;font-size:11.5px}
+#t-lab .lab-card-col{gap:4px}
+#t-lab .lab-qrow{grid-template-columns:48px 58px 44px 1fr;gap:5px;margin:4px 0}
+#t-lab .lab-qrow>span{font-size:11.5px}
+#t-lab .lab-pair{display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center;margin:5px 0}
+#t-lab .lab-imm{margin-top:0;height:27px;padding:0 8px !important;justify-content:center}
+#side .tab#t-lab :is(input[type="text"],input[type="number"],input[type="search"],select){height:27px;font-size:11.5px}
+#side .tab#t-lab button{height:27px;font-size:11.5px}
+#side .tab#t-lab .btn-gh-issue{height:27px}
+#side .tab#t-lab .lab-chips button{height:25px;padding:0 8px}
+#t-lab .lab-subbox{margin-top:6px;padding:7px 8px;gap:5px}
+#side .tab#t-lab .lab-mon-grid input,#side .tab#t-lab .lab-mon-grid button{height:26px}
+#side .tab#t-lab .lab-cs-row button{padding:0}
+#t-lab .lab-auto{margin-top:6px;gap:5px}
+#t-lab details.lab-adv>summary{padding:7px 10px}
+
+/* Unified Feedback & Bug Report dialog */
+#feedbackDlg{width:min(500px,94vw);max-width:none;padding:14px 16px 16px}
+#feedbackDlg>.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+#feedbackDlg>.bar h3{margin:0;font-size:15px;font-weight:600}
+#feedbackDlg .fb-intro{margin:0 0 11px;font-size:12px;color:var(--mut);line-height:1.45}
+#feedbackDlg .fb-list{display:flex;flex-direction:column;gap:6px;margin-bottom:13px}
+#feedbackDlg .fb-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r)}
+#feedbackDlg .fb-info{display:flex;align-items:center;gap:9px;min-width:0}
+#feedbackDlg .fb-ico{width:28px;height:28px;border-radius:6px;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;color:var(--mut);flex:none}
+#feedbackDlg .fb-txt{display:flex;flex-direction:column;gap:1px;min-width:0}
+#feedbackDlg .fb-lbl{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+#feedbackDlg .fb-val{font-family:var(--mono);font-size:12.5px;color:var(--text);user-select:all;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#feedbackDlg .fb-acts{display:flex;align-items:center;gap:5px;flex:none}
+#feedbackDlg .fb-acts button,#feedbackDlg .fb-acts a{height:27px;padding:0 9px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;text-decoration:none}
+#feedbackDlg .fb-rep{padding-top:11px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:7px}
+#feedbackDlg .fb-rep-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+#feedbackDlg .fb-rep-hd h4{margin:0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)}
+#feedbackDlg .fb-rep-hd small{font-size:10.5px;color:var(--mut2)}
+#feedbackDlg textarea{width:100%;min-height:48px;max-height:120px;resize:vertical;font-size:12px;padding:6px 8px;border-radius:var(--r);border:1px solid var(--line2);background:var(--bg);color:var(--text);font-family:inherit;box-sizing:border-box}
+#feedbackDlg .fb-rep-acts{display:flex;gap:6px;align-items:center}
+#feedbackDlg .fb-rep-acts button{height:30px;font-size:12px}
+#feedbackDlg .lab-rep-st{font-size:11px;color:var(--mut);line-height:1.4}
+
+/* Narrow-screen top header protection (prevent right-side clipping) */
+@media (max-width:1280px){
+  header{gap:4px;padding:0 8px}
+  .hsep{margin:0}
+  #stageBtn{max-width:148px;min-width:88px;padding:0 7px}
+  .hdr-spd>span{display:none}
+  .hdr-spd select{min-width:58px;padding:0 18px 0 6px}
+  header button,#teamQuickBtn,#sidebtn,#gamebtn,#feedbackBtn{padding:0 7px;font-size:11.5px;gap:4px}
+  .hdr-chk{padding:0 6px;font-size:11.5px}
+  .hdr-right{gap:4px}
+}
 </style>
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="brand"><span class="zmark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/></svg></span><span>C<span class="z-acc">Z</span>N</span><span class="bsep" aria-hidden="true">/</span><span class="bsub" id="czn-vm-badge" title="CZN Sandbox · Build 198">SANDBOX · 198</span></div>
+    <div class="brand"><span class="zmark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/></svg></span><span>C<span class="z-acc">Z</span>N</span><span class="bsep" aria-hidden="true">/</span><span class="bsub" id="czn-vm-badge" title="CZN Sandbox · Build 210">SANDBOX · 210</span></div>
     <span class="hsep" aria-hidden="true"></span>
     <button id="stageBtn" class="stage-btn" onclick="openStages()" title="Choose the stage: Battle Missions (Normal / Hard / Abyss), Story fights (Main / Characters / Events), Simulation, or a Custom Fight"><span class="sdot" aria-hidden="true"></span><span id="stageName">—</span><span class="schev" aria-hidden="true">▾</span></button>
     <select id="node" hidden onchange="stageLabel()"></select>
@@ -1630,6 +1760,7 @@ body.resizing-side *{pointer-events:none !important}
     <span id="err" class="h-err" onclick="this.textContent=''" title="Click to dismiss"></span>
     <div class="hdr-right">
       <button id="sidebtn" class="is-open" onclick="toggleSide()" title="Hide or show the side panel (\)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="10" y1="2.5" x2="10" y2="13.5"/></svg><span class="sbl">Panel</span></button>
+      <button id="feedbackBtn" onclick="openFeedback()" title="Report a bug, send suggestions, or contact via Discord, Email, or GitHub"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.2V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></svg><span>Feedback</span></button>
       <button id="gamebtn" onclick="window.parent.postMessage({kind:'czn-change-folder'}, location.origin)" title="Change game folder"><span class="dot"></span><span>Game folder</span></button>
       <a class="hdr-gh" href="https://github.com/2Cuu/czn-sandbox" target="_blank" rel="noopener" title="CZN Sandbox on GitHub" aria-label="GitHub repository"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
     </div>
@@ -1678,43 +1809,48 @@ body.resizing-side *{pointer-events:none !important}
       <button class="on" data-t="team" title="Edit team, levels, partners, decks, fragments, and potentials">Team</button>
       <button data-t="totals" title="Total damage, DPS breakdown by character, card, and turn">Damage</button>
       <button data-t="compare" title="Replay your recorded rotation with variant builds or rank +1 substat rolls">Compare</button>
-      <button data-t="stats" title="Live Build 198 stats for party, combatants, and enemies">Stats</button>
+      <button id="statsTabBtn" data-t="stats" title="Live Build 210 stats for party, combatants, and enemies">Stats</button>
       <button data-t="log" title="Step-by-step combat log with expandable native hit details">Log</button>
       <button data-t="lab" title="Battle options, give cards, AP/EP/Stress, enemy & status overrides">Lab</button>
     </div>
     <div class="tab on" id="t-team">
-      <div class="tab-note">Click a slot to edit stats &amp; build, click again to swap combatant, or click the circle to assign a partner.</div>
-      <div id="slots"></div>
-      <div class="team-foot">
-        <button class="primary" onclick="newBattle()" title="Start a new battle with this team">Apply &amp; Start</button>
-        <button onclick="setupExport()" title="Copy or download the whole setup: team, levels, partners, decks and epiphanies, fragments, gear, potentials, stage, seed and options">Export</button>
-        <button onclick="setupImportOpen()" title="Load a setup code or file (also accepts the Lab replay text)">Import</button>
+      <div class="team-scroll">
+        <div class="tab-note">Click slot to edit, click again to swap, circle for partner.</div>
+        <div id="slots"></div>
       </div>
-      <div class="team-saved"><span id="setupSaved" title="The last used setup is kept in this browser and loaded when you open the app">auto-saved in this browser</span></div>
+      <div class="team-foot-wrap">
+        <div class="team-foot">
+          <button class="primary" onclick="newBattle()" title="Start a new battle with this team">Apply &amp; Start</button>
+          <button onclick="setupExport()" title="Copy or download the whole setup: team, levels, partners, decks and epiphanies, fragments, gear, potentials, stage, seed and options">Export</button>
+          <button onclick="setupImportOpen()" title="Load a setup code or file (also accepts the Lab replay text)">Import</button>
+        </div>
+        <div class="team-saved"><span id="setupSaved" title="The last used setup is kept in this browser and loaded when you open the app">auto-saved in this browser</span></div>
+      </div>
     </div>
     <div class="tab" id="t-totals"></div>
     <div class="tab" id="t-compare">
-      <div class="tab-note">Replay your exact recorded actions on the live Build 198 VM without changing the current fight.</div>
       <div id="cmpRotMeta" class="cmp-meta"><span class="mut">No actions recorded yet.</span></div>
       <div class="cmp-form">
-        <div class="cmp-fg">
-          <label for="cmpSlot">Combatant</label>
-          <select id="cmpSlot" onchange="updateComparePlaceholders()"></select>
-        </div>
-        <div class="cmp-row2">
+        <div class="cmp-top2">
+          <div class="cmp-fg">
+            <label for="cmpSlot">Combatant</label>
+            <select id="cmpSlot" onchange="updateComparePlaceholders()"></select>
+          </div>
           <div class="cmp-fg">
             <label for="cmpCrit">Crit model</label>
             <select id="cmpCrit">
-              <option value="expected">Expected crit (weighted)</option>
+              <option value="expected">Expected crit</option>
               <option value="always">Always crit (100%)</option>
               <option value="never">Never crit (0%)</option>
               <option value="random">Locked RNG seed</option>
             </select>
           </div>
-          <label class="cmp-chk" title="Keep party &amp; enemy HP topped up so fragile variants complete and strong variants do not clip damage on an early kill"><input id="cmpInf" type="checkbox"><span>Inf HP</span></label>
         </div>
         <div class="cmp-fg">
-          <label>Quick overrides <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--mut2)">(blank = current)</span></label>
+          <div class="cmp-ov-hd">
+            <label style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)">Quick overrides <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--mut2)">(blank = current)</span></label>
+            <label class="cmp-chk-inline" title="Keep party &amp; enemy HP topped up so fragile variants complete and strong variants do not clip damage on an early kill"><input id="cmpInf" type="checkbox"><span>Inf HP</span></label>
+          </div>
           <div class="cmp-ov4">
             <label class="mf"><span>Char Lv</span><input id="cmpLv" type="number" min="1" max="80" placeholder="keep"></label>
             <label class="mf"><span>Ego (0–6)</span><input id="cmpLim" type="number" min="0" max="6" placeholder="keep"></label>
@@ -1760,13 +1896,13 @@ body.resizing-side *{pointer-events:none !important}
           <label for="crit">Crit mode</label>
           <select id="crit" style="flex:1"><option value="random">Random (normal)</option><option value="expected">Expected crit (weighted)</option><option value="never">Never crit</option><option value="always">Always crit</option></select>
         </div>
-        <div class="lab-grid" style="margin-top:8px">
+        <div class="lab-grid" style="margin-top:5px">
           <label class="lab-chk" title="Full-screen cut-ins for Unique 4 cards and ego skills (the game's cut-in option)"><input id="cutinOpt" type="checkbox" checked onchange="lsSet('czn_cutin', this.checked ? '1' : '0')"><span>Cut-ins</span></label>
           <label class="lab-chk" title="Hit Stress and Mental Breakdowns, as in every game battle (off = the game's stress-off stages)"><input id="stress" type="checkbox" checked><span>Stress</span></label>
           <label class="lab-chk" title="Monster rage: from the stage's rage turn (normal 5 / elite 7 / boss 10) enemy damage x1.1, then x1.25 more every turn"><input id="rage" type="checkbox"><span>Enemy rage</span></label>
           <label class="lab-chk" title="Stages with their own team in the game (Trials, story fights): play that preset team with its cards, gear and buffs instead of yours"><input id="preset" type="checkbox"><span>Preset team</span></label>
         </div>
-        <div class="labset" style="margin-top:8px;margin-bottom:0">
+        <div class="labset" style="margin-top:5px;margin-bottom:0">
           <label class="lab-chk" style="flex:0 0 auto" title="Off: every new battle gets a random seed (shown here so you can replay it)"><input id="fixseed" type="checkbox"><span>Fixed seed</span></label>
           <input id="seed" type="number" value="1" title="Seed of the current battle" style="flex:1;min-width:90px">
         </div>
@@ -1776,7 +1912,7 @@ body.resizing-side *{pointer-events:none !important}
         <h4>Add Card to Hand</h4>
         <div class="lab-card-col">
           <div class="lab-card-row">
-            <select id="labOwner" onchange="loadCards()" style="max-width:136px"></select>
+            <select id="labOwner" onchange="loadCards()" style="max-width:130px"></select>
             <input id="labCardFilter" type="text" placeholder="Filter cards…" oninput="filterLabCards()" style="flex:1;min-width:0">
           </div>
           <div class="lab-card-row">
@@ -1805,22 +1941,21 @@ body.resizing-side *{pointer-events:none !important}
             <button onclick="act({type:'ep_reroll'})" title="Reshuffle the ego and partner skills: a random 3 become the visible slots, like at battle start">Reroll</button>
           </div>
         </div>
-        <div class="lab-inline" style="margin-top:8px">
-          <label>Deck</label>
-          <button onclick="act({type:'lab_draw',count:1})" title="Draw 1 card from the top of the draw pile (shuffles discard if empty, triggers native draw effects; replayable)" style="flex:1">Draw 1</button>
+        <div class="lab-pair">
+          <button onclick="act({type:'lab_draw',count:1})" title="Draw 1 card from the top of the draw pile (shuffles discard if empty, triggers native draw effects; replayable)">Draw 1</button>
+          <label class="lab-chk lab-imm" title="Reduce all enemy damage (attacks, counters, DoT) to 0 immediately and on New battle (replayable)"><input id="labImmortal" type="checkbox" onchange="act({type:'lab_immortal',enabled:this.checked});setupSave()"><span>Immortal <small class="mut">(0 DMG)</small></span></label>
         </div>
-        <div class="lab-inline" style="margin-top:8px">
+        <div class="lab-inline">
           <label for="labStress">Stress</label>
           <select id="labStressWho" style="flex:1"></select>
-          <input id="labStress" type="number" value="50" min="0" max="50" step="1" style="width:58px;text-align:center">
+          <input id="labStress" type="number" value="50" min="0" max="50" step="1" style="width:54px;text-align:center">
           <button onclick="act({type:'stress',owner:labStressWho.value,ap:+labStress.value})" title="Sets the combatant's Stress like the game's FORCE_STRESS_SET: reaching 50 starts a Mental Breakdown">Set</button>
         </div>
-        <div class="lab-inline" style="margin-top:8px">
+        <div class="lab-inline">
           <label for="labCritLive">Crit</label>
           <select id="labCritLive" style="flex:1"><option value="random">Random</option><option value="expected">Expected</option><option value="always">Always</option><option value="never">Never</option></select>
           <button onclick="act({type:'lab_crit',mode:labCritLive.value})" title="Switch crit mode mid-battle (replayable)">Apply</button>
         </div>
-        <label class="lab-chk lab-imm" title="Reduce all enemy damage (attacks, counters, DoT) to 0 immediately and on New battle (replayable)"><input id="labImmortal" type="checkbox" onchange="act({type:'lab_immortal',enabled:this.checked});setupSave()"><span>Immortal <small class="mut">(0 enemy DMG)</small></span></label>
         <div class="lab-subbox">
           <div class="lab-subhd">Enemy Override</div>
           <select id="labMon" onchange="updateLabMonPlaceholders()"></select>
@@ -1849,18 +1984,6 @@ body.resizing-side *{pointer-events:none !important}
           <button onclick="act({type:'auto_step'})" title="Bot plays one card">Auto 1</button>
           <button onclick="act({type:'auto_turn'})" title="Bot plays the rest of this turn">Auto turn</button>
           <button onclick="act({type:'auto_battle'})" title="Bot plays the whole battle">Auto battle</button>
-        </div>
-      </div>
-
-      <div class="lab-sec">
-        <h4>Bug Report <small class="mut" style="font-weight:400;text-transform:none;letter-spacing:0">(copies everything to clipboard)</small></h4>
-        <div class="lab-rep-box">
-          <textarea id="labReportNote" rows="2" placeholder="Optional note: what happened vs expected…"></textarea>
-          <div class="lab-rep-row">
-            <button id="labReportBtn" class="primary" type="button" onclick="copyBugReport(this)" title="Copy build version, team/stage/seed, live stats, recent log, console errors, last compare result, and full replay JSON to clipboard" style="flex:1">Copy Bug Report</button>
-            <a class="btn-gh-issue" href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener" title="Open a new bug report on GitHub">Open Issue ↗</a>
-          </div>
-          <div id="labReportSt" class="lab-rep-st">Includes build, team/stage/seed, live stats, last compare, recent log, errors &amp; replay JSON.</div>
         </div>
       </div>
 
@@ -1962,6 +2085,65 @@ body.resizing-side *{pointer-events:none !important}
   <input id="pileFilter" type="search" placeholder="Filter cards…" oninput="paintPile()"><select id="pileWho" onchange="paintPile()" title="Show one character's cards"></select><button onclick="pileDlg.close()">Close</button></div></div>
   <div id="pileNote" class="mut" style="font-size:11px;margin:4px 2px"></div><div id="pileCards" class="pcards"></div></dialog>
 <dialog id="dlg"><div id="dlgBody"></div><div style="text-align:right;margin-top:10px"><button onclick="dlg.close()">Close</button></div></dialog>
+<dialog id="feedbackDlg" onclick="if(event.target===this)this.close()">
+  <div class="bar">
+    <h3>Feedback &amp; Bug Reports</h3>
+    <button type="button" onclick="feedbackDlg.close()">Close</button>
+  </div>
+  <p class="fb-intro">Found a combat mismatch, bug, or have a suggestion? Reach out via Discord, Email, or GitHub.</p>
+  <div class="fb-list">
+    <div class="fb-row">
+      <div class="fb-info">
+        <span class="fb-ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M13.545 2.907a13.2 13.2 0 0 0-3.257-1.011.05.05 0 0 0-.052.025c-.141.25-.297.577-.406.833a12.2 12.2 0 0 0-3.658 0 8 8 0 0 0-.412-.833.05.05 0 0 0-.052-.025c-1.125.194-2.22.534-3.257 1.011a.04.04 0 0 0-.021.018C.356 6.024-.213 9.047.066 12.032q.003.022.021.037a13.3 13.3 0 0 0 3.995 2.02.05.05 0 0 0 .056-.019q.463-.63.818-1.329a.05.05 0 0 0-.01-.059l-.018-.011a9 9 0 0 1-1.248-.595.05.05 0 0 1-.02-.066l.015-.019q.127-.095.248-.195a.05.05 0 0 1 .051-.007c2.619 1.196 5.454 1.196 8.041 0a.05.05 0 0 1 .053.007q.121.1.248.195a.05.05 0 0 1-.004.085 8 8 0 0 1-1.249.594.05.05 0 0 0-.03.03.05.05 0 0 0 .003.041c.24.465.515.909.817 1.329a.05.05 0 0 0 .056.019 13.2 13.2 0 0 0 4.001-2.02.05.05 0 0 0 .021-.037c.334-3.451-.559-6.449-2.366-9.106a.03.03 0 0 0-.02-.019m-8.198 7.307c-.789 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.45.73 1.438 1.613 0 .888-.637 1.612-1.438 1.612m5.316 0c-.788 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.451.73 1.438 1.613 0 .888-.631 1.612-1.438 1.612"/></svg></span>
+        <div class="fb-txt">
+          <span class="fb-lbl">Discord</span>
+          <span class="fb-val">@2cuu.github.io</span>
+        </div>
+      </div>
+      <div class="fb-acts">
+        <a class="btn-gh-issue" href="https://discord.com/users/1580282457109037179" target="_blank" rel="noopener" title="Open Discord profile">Open ↗</a>
+        <button type="button" onclick="copyFeedbackContact('@2cuu.github.io', this)" title="Copy Discord username">Copy</button>
+      </div>
+    </div>
+    <div class="fb-row">
+      <div class="fb-info">
+        <span class="fb-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="M2 4l6 4.5L14 4"/></svg></span>
+        <div class="fb-txt">
+          <span class="fb-lbl">Email</span>
+          <span class="fb-val">hodosh83@gmail.com</span>
+        </div>
+      </div>
+      <div class="fb-acts">
+        <a class="btn-gh-issue" href="mailto:hodosh83@gmail.com?subject=CZN%20Sandbox%20Feedback" title="Open your email app">Mail ↗</a>
+        <button type="button" onclick="copyFeedbackContact('hodosh83@gmail.com', this)" title="Copy email address">Copy</button>
+      </div>
+    </div>
+    <div class="fb-row">
+      <div class="fb-info">
+        <span class="fb-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>
+        <div class="fb-txt">
+          <span class="fb-lbl">GitHub Issues</span>
+          <span class="fb-val">2Cuu/czn-sandbox</span>
+        </div>
+      </div>
+      <div class="fb-acts">
+        <a class="btn-gh-issue" href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener" title="Open a new bug report on GitHub">Open Issue ↗</a>
+      </div>
+    </div>
+  </div>
+  <div id="feedbackRepBody" class="fb-rep">
+    <div class="fb-rep-hd">
+      <h4>Battle Diagnostic Report</h4>
+      <small>optional · local paths scrubbed</small>
+    </div>
+    <textarea id="labReportNote" rows="2" placeholder="Optional note: what happened vs what you expected in-game…"></textarea>
+    <div class="fb-rep-acts">
+      <button id="labReportBtn" class="primary" type="button" onclick="copyBugReport(this)" title="Copy build version, team/stage/seed, live stats, recent log, console errors, last compare result, and full replay JSON to clipboard" style="flex:1">Copy Bug Report</button>
+      <button id="labReportDlBtn" type="button" onclick="downloadBugReport(this)" title="Download the battle diagnostic report as a .txt file to attach to Discord or Email">Download .txt</button>
+    </div>
+    <div id="labReportSt" class="lab-rep-st">Copies build, team/stage/seed, stats, compare, log, errors &amp; replay JSON. Nothing is copied or sent automatically.</div>
+  </div>
+</dialog>
 
 <script>
 (function(){
@@ -8095,7 +8277,7 @@ function bootNotify(phase, detail, ratio){
   let initFailed = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.5"), import("./rigby-adapter.mjs?v=0.2.5")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.6"), import("./rigby-adapter.mjs?v=0.2.6")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");
@@ -8173,6 +8355,6 @@ function bootNotify(phase, detail, ratio){
 })();
 </script>
 
-<script>(async()=>{try{const r=await fetch("api/vm/status",{cache:"no-store"});if(!r.ok)return;const d=await r.json();const el=document.getElementById("czn-vm-badge");if(el&&d.ready){el.textContent=d.buildMismatch?`SANDBOX · ${d.build} (!)`:`SANDBOX · ${d.build}`;el.title=d.buildWarning||`CZN Sandbox · Build ${d.build} (${d.decodedModules} modules loaded)`;if(d.buildMismatch){el.style.color="#fbbf24";const errEl=document.getElementById("err");if(errEl&&!errEl.textContent)errEl.textContent=d.buildWarning;}}}catch(_){}})();</script>
+<script>(async()=>{try{const r=await fetch("api/vm/status",{cache:"no-store"});if(!r.ok)return;const d=await r.json();if(d.build!=null){window.__cznLiveBuild=d.build;const stBtn=document.getElementById("statsTabBtn");if(stBtn)stBtn.title=`Live Build ${d.build} stats for party, combatants, and enemies`;}const el=document.getElementById("czn-vm-badge");if(el&&d.ready){el.textContent=d.buildMismatch?`SANDBOX · ${d.build} (!)`:`SANDBOX · ${d.build}`;el.title=d.buildWarning||`CZN Sandbox · Build ${d.build} (${d.decodedModules} modules loaded)`;if(d.buildMismatch){el.style.color="#fbbf24";const errEl=document.getElementById("err");if(errEl&&!errEl.textContent)errEl.textContent=d.buildWarning;}}}catch(_){}})();</script>
 </body>
 </html>

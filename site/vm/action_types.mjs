@@ -221,7 +221,7 @@ function fmtEgo(v) {
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, "");
 }
 
-function buildHitTrace({ srcName, cardName, tgtName, dmg, rawDmg, blocked, evaded, oldHp, newHp, oldSh, newSh, crit, types, actionType }) {
+function buildHitTrace({ srcName, cardName, tgtName, dmg, rawDmg, blocked, evaded, oldHp, newHp, oldSh, newSh, crit, types, actionType, build }) {
   const lines = [];
   lines.push(`Action: ${actionType}`);
   lines.push(`Source: ${cardName ? `${srcName} · ${cardName}` : srcName} → ${tgtName}`);
@@ -240,7 +240,7 @@ function buildHitTrace({ srcName, cardName, tgtName, dmg, rawDmg, blocked, evade
   if (types.length) {
     lines.push(`Engine flags: ${types.map((x) => String(x)).join(", ")}`);
   }
-  lines.push("Source: live Build 198 gamecore VM (exact native calculation)");
+  lines.push(`Source: live${build ? ` Build ${build}` : ""} gamecore VM (exact native calculation)`);
   return lines;
 }
 
@@ -600,7 +600,7 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
               const tagStr = tags.length ? ` (${tags.join(", ")})` : "";
               const trace = buildHitTrace({
                 srcName, cardName, tgtName, dmg, rawDmg, blocked, evaded,
-                oldHp, newHp, oldSh, newSh, crit, types, actionType: t,
+                oldHp, newHp, oldSh, newSh, crit, types, actionType: t, build: bridge.build,
               });
               bridge._emit(
                 "damage",

@@ -309,215 +309,263 @@ function _scrubLocalPaths(val){
   return val;
 }
 
+function openFeedback(){
+  const d = $("#feedbackDlg");
+  if(d && !d.open) d.showModal();
+}
+
+async function copyFeedbackContact(text, btn){
+  if(!text) return;
+  const oldLabel = btn ? btn.textContent : "";
+  const ok = await _writeClipboardText(text);
+  if(btn){
+    btn.textContent = ok ? "Copied" : "Failed";
+    setTimeout(() => { btn.textContent = oldLabel; }, 1800);
+  }
+}
+
+async function _buildBugReport(){
+  const noteEl = $("#labReportNote");
+  const userNote = noteEl ? noteEl.value.trim() : "";
+  const metaBuild = document.querySelector('meta[name="czn-build"]')?.content
+    || document.getElementById("czn-vm-badge")?.textContent
+    || "unknown";
+  let versionInfo = null;
+  try{
+    const vr = await fetch("version.json", {cache: "no-store"});
+    if(vr.ok) versionInfo = await vr.json();
+  }catch(_){}
+  let vmStatus = null;
+  try{
+    const sr = await fetch("api/vm/status", {cache: "no-store"});
+    if(sr.ok) vmStatus = await sr.json();
+  }catch(_){}
+  let statsSnap = null;
+  try{
+    const ac = new AbortController();
+    const tm = setTimeout(() => ac.abort(), 2000);
+    const stR = await fetch("api/stats", {signal: ac.signal});
+    clearTimeout(tm);
+    if(stR.ok) statsSnap = await stR.json();
+  }catch(_){}
+
+  const st = (typeof S === "object" && S) ? S : {};
+  const rep = st.replay || {};
+  const cfg = rep.config || {};
+  const acts = Array.isArray(rep.actions) ? rep.actions : [];
+  const buildVer = (versionInfo && versionInfo.version) || metaBuild;
+  const swActive = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+
+  const summarizeSt = (list) => (list || []).map(x => ({
+    id: x.cs_id,
+    name: x.name,
+    value: x.value,
+  }));
+
+  const summary = {
+    report_schema: "czn-sandbox-bug-report/v1",
+    generated_at_utc: new Date().toISOString(),
+    build: {
+      site_version: buildVer,
+      gamecore_build: vmStatus?.build ?? null,
+      expected_build: vmStatus?.expectedBuild ?? null,
+      build_mismatch: vmStatus?.buildMismatch ?? null,
+      decoded_modules: vmStatus?.decodedModules ?? null,
+      condition_user_stacks: vmStatus?.conditionUserStacks ?? null,
+      vm_ready: vmStatus?.ready ?? null,
+      data_id: rep.data_id ?? null,
+      sw_controlled: swActive,
+      vm_diagnostics: vmStatus?.diagnostics ?? null,
+    },
+    environment: {
+      url: location.origin + location.pathname,
+      user_agent: navigator.userAgent,
+      platform: navigator.platform || "",
+      language: navigator.language || "",
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      dpr: window.devicePixelRatio || 1,
+      webgl: _detectWebGLRenderer(),
+    },
+    battle: {
+      node: cfg.node || null,
+      seed: cfg.seed ?? null,
+      turn: st.turn ?? null,
+      wave: st.wave ?? null,
+      result: st.result ?? null,
+      crit_mode: st.crit_mode ?? cfg.crit_mode ?? null,
+      ap: st.ap ?? null,
+      ep: st.ep ?? null,
+      stress_on: st.stress_on ?? null,
+      rage_on: st.rage_on ?? null,
+      dummy: st.dummy ?? null,
+      active_error: st.error || ($("#err") ? $("#err").textContent.trim() : "") || null,
+      pending: st.pending ? {
+        kind: st.pending.kind,
+        ui: st.pending.ui,
+        skill_type: st.pending.skill_type,
+        count: st.pending.count,
+        min: st.pending.min,
+        options_count: (st.pending.options || []).length,
+      } : null,
+      party: st.party ? {
+        hp: st.party.hp,
+        max_hp: st.party.max_hp,
+        shield: st.party.shield,
+        def: st.party.def,
+        statuses: summarizeSt(st.party.statuses),
+      } : null,
+      members: (st.members || []).map((m, i) => {
+        const tc = (cfg.team && cfg.team[i]) || {};
+        return {
+          uid: m.uid,
+          char_id: m.char_id,
+          name: m.name,
+          level: tc.level ?? null,
+          limit: tc.limit ?? m.limit ?? 0,
+          partner: tc.partner || null,
+          atk: m.atk,
+          def: m.def,
+          cri: m.cri,
+          cri_dmg: m.cri_dmg,
+          stress: m.stress,
+          statuses: summarizeSt(m.statuses),
+        };
+      }),
+      enemies: (st.monsters || []).map(mo => ({
+        uid: mo.uid,
+        monster_id: mo.monster_id,
+        name: mo.name,
+        hp: mo.hp,
+        max_hp: mo.max_hp,
+        shield: mo.shield,
+        atk: mo.atk,
+        def: mo.def,
+        tenacity: mo.tenacity,
+        tenacity_max: mo.tenacity_max,
+        countdown: mo.countdown,
+        statuses: summarizeSt(mo.statuses),
+      })),
+      hand: (st.hand || []).map(h => ({
+        uid: h.uid,
+        card_id: h.card_id,
+        name: h.name,
+        owner: h.owner,
+        cost: h.cost,
+        playable: !!h.playable,
+      })),
+      piles: st.piles || null,
+      totals: st.totals || null,
+      actions_count: acts.length,
+      unsupported: Array.isArray(st.unsupported) ? st.unsupported.slice(0, 30) : [],
+    },
+    last_compare: window.__cznLastCompare || null,
+    stats_summary: statsSnap ? {
+      source: statsSnap.source,
+      turn: statsSnap.turn,
+      party_hp: `${statsSnap.party?.hp}/${statsSnap.party?.max_hp}`,
+      incoming_buffs: statsSnap.party?.incoming?.buffs || [],
+      members: (statsSnap.members || []).map(m => ({
+        name: m.name,
+        limit: m.limit,
+        atk: m.atk,
+        def: m.def,
+        hp: m.hp,
+        crit: m.crit,
+        crit_dmg: m.crit_dmg,
+        damage: m.damage,
+        vs_card: m.vs_card,
+      })),
+    } : null,
+    recent_log: (st.log || []).filter(e => e && !(e.data && e.data.log_hidden) && String(e.text || "").trim()).slice(-60).map(e => `[T${e.turn ?? "?"} ${e.kind || ""}] ${e.text || ""}`),
+    console_errors: Array.isArray(window.__cznErrLog) ? window.__cznErrLog.slice(-50) : [],
+    replay: {
+      data_id: rep.data_id ?? null,
+      config: cfg,
+      actions: acts,
+    },
+  };
+
+  const teamLine = (summary.battle.members || [])
+    .map(m => `${m.name} Lv${m.level ?? "?"} E${m.limit ?? 0}${m.partner && m.partner.id ? ` (+P:${m.partner.id} Lv${m.partner.level ?? "?"} E${m.partner.limit ?? 0})` : ""}`)
+    .join(", ") || "none";
+  const errCount = summary.console_errors.length;
+  const md = [
+    `## CZN Sandbox Bug Report`,
+    `- **Build:** \`${buildVer}\` (Game build \`${vmStatus?.build ?? "?"}\`, data \`${rep.data_id ?? "?"}\`)`,
+    `- **Stage:** \`${cfg.node || "none"}\` · **Seed:** \`${cfg.seed ?? "?"}\` · **Turn:** ${st.turn ?? "?"} · **Actions:** ${acts.length} · **Crit mode:** \`${summary.battle.crit_mode || "?"}\``,
+    `- **Party HP:** ${st.party ? `${st.party.hp} / ${st.party.max_hp} (Shield ${st.party.shield || 0})` : "n/a"}`,
+    `- **Team:** ${teamLine}`,
+    `- **Errors captured:** ${errCount}${summary.battle.active_error ? ` · **Active error:** ${_scrubLocalPaths(String(summary.battle.active_error))}` : ""}`,
+    userNote ? `- **Description:** ${_scrubLocalPaths(userNote)}` : `- **Description:** _(describe what happened vs expected)_`,
+    ``,
+    `<details><summary>Diagnostic JSON (config, replay, live stats, recent log, errors)</summary>`,
+    ``,
+    "```json",
+    JSON.stringify(_scrubLocalPaths(summary), null, 2),
+    "```",
+    `</details>`,
+  ].join("\n");
+
+  const kb = (new Blob([md]).size / 1024).toFixed(1);
+  return {md, kb, actsCount: acts.length, logCount: summary.recent_log.length, errCount};
+}
+
 async function copyBugReport(btn){
   const statusEl = $("#labReportSt");
   const oldLabel = btn ? btn.textContent : "";
   if(btn){ btn.disabled = true; btn.textContent = "Collecting…"; }
   if(statusEl) statusEl.textContent = "";
   try{
-    const noteEl = $("#labReportNote");
-    const userNote = noteEl ? noteEl.value.trim() : "";
-    const metaBuild = document.querySelector('meta[name="czn-build"]')?.content
-      || document.getElementById("czn-vm-badge")?.textContent
-      || "unknown";
-    let versionInfo = null;
-    try{
-      const vr = await fetch("version.json", {cache: "no-store"});
-      if(vr.ok) versionInfo = await vr.json();
-    }catch(_){}
-    let vmStatus = null;
-    try{
-      const sr = await fetch("api/vm/status", {cache: "no-store"});
-      if(sr.ok) vmStatus = await sr.json();
-    }catch(_){}
-    let statsSnap = null;
-    try{
-      const ac = new AbortController();
-      const tm = setTimeout(() => ac.abort(), 2000);
-      const stR = await fetch("api/stats", {signal: ac.signal});
-      clearTimeout(tm);
-      if(stR.ok) statsSnap = await stR.json();
-    }catch(_){}
-
-    const st = (typeof S === "object" && S) ? S : {};
-    const rep = st.replay || {};
-    const cfg = rep.config || {};
-    const acts = Array.isArray(rep.actions) ? rep.actions : [];
-    const buildVer = (versionInfo && versionInfo.version) || metaBuild;
-    const swActive = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
-
-    const summarizeSt = (list) => (list || []).map(x => ({
-      id: x.cs_id,
-      name: x.name,
-      value: x.value,
-    }));
-
-    const summary = {
-      report_schema: "czn-sandbox-bug-report/v1",
-      generated_at_utc: new Date().toISOString(),
-      build: {
-        site_version: buildVer,
-        gamecore_build: vmStatus?.build ?? null,
-        expected_build: vmStatus?.expectedBuild ?? null,
-        build_mismatch: vmStatus?.buildMismatch ?? null,
-        decoded_modules: vmStatus?.decodedModules ?? null,
-        condition_user_stacks: vmStatus?.conditionUserStacks ?? null,
-        vm_ready: vmStatus?.ready ?? null,
-        data_id: rep.data_id ?? null,
-        sw_controlled: swActive,
-        vm_diagnostics: vmStatus?.diagnostics ?? null,
-      },
-      environment: {
-        url: location.origin + location.pathname,
-        user_agent: navigator.userAgent,
-        platform: navigator.platform || "",
-        language: navigator.language || "",
-        viewport: `${window.innerWidth}x${window.innerHeight}`,
-        dpr: window.devicePixelRatio || 1,
-        webgl: _detectWebGLRenderer(),
-      },
-      battle: {
-        node: cfg.node || null,
-        seed: cfg.seed ?? null,
-        turn: st.turn ?? null,
-        wave: st.wave ?? null,
-        result: st.result ?? null,
-        crit_mode: st.crit_mode ?? cfg.crit_mode ?? null,
-        ap: st.ap ?? null,
-        ep: st.ep ?? null,
-        stress_on: st.stress_on ?? null,
-        rage_on: st.rage_on ?? null,
-        dummy: st.dummy ?? null,
-        active_error: st.error || ($("#err") ? $("#err").textContent.trim() : "") || null,
-        pending: st.pending ? {
-          kind: st.pending.kind,
-          ui: st.pending.ui,
-          skill_type: st.pending.skill_type,
-          count: st.pending.count,
-          min: st.pending.min,
-          options_count: (st.pending.options || []).length,
-        } : null,
-        party: st.party ? {
-          hp: st.party.hp,
-          max_hp: st.party.max_hp,
-          shield: st.party.shield,
-          def: st.party.def,
-          statuses: summarizeSt(st.party.statuses),
-        } : null,
-        members: (st.members || []).map((m, i) => {
-          const tc = (cfg.team && cfg.team[i]) || {};
-          return {
-            uid: m.uid,
-            char_id: m.char_id,
-            name: m.name,
-            level: tc.level ?? null,
-            limit: tc.limit ?? m.limit ?? 0,
-            partner: tc.partner || null,
-            atk: m.atk,
-            def: m.def,
-            cri: m.cri,
-            cri_dmg: m.cri_dmg,
-            stress: m.stress,
-            statuses: summarizeSt(m.statuses),
-          };
-        }),
-        enemies: (st.monsters || []).map(mo => ({
-          uid: mo.uid,
-          monster_id: mo.monster_id,
-          name: mo.name,
-          hp: mo.hp,
-          max_hp: mo.max_hp,
-          shield: mo.shield,
-          atk: mo.atk,
-          def: mo.def,
-          tenacity: mo.tenacity,
-          tenacity_max: mo.tenacity_max,
-          countdown: mo.countdown,
-          statuses: summarizeSt(mo.statuses),
-        })),
-        hand: (st.hand || []).map(h => ({
-          uid: h.uid,
-          card_id: h.card_id,
-          name: h.name,
-          owner: h.owner,
-          cost: h.cost,
-          playable: !!h.playable,
-        })),
-        piles: st.piles || null,
-        totals: st.totals || null,
-        actions_count: acts.length,
-        unsupported: Array.isArray(st.unsupported) ? st.unsupported.slice(0, 30) : [],
-      },
-      last_compare: window.__cznLastCompare || null,
-      stats_summary: statsSnap ? {
-        source: statsSnap.source,
-        turn: statsSnap.turn,
-        party_hp: `${statsSnap.party?.hp}/${statsSnap.party?.max_hp}`,
-        incoming_buffs: statsSnap.party?.incoming?.buffs || [],
-        members: (statsSnap.members || []).map(m => ({
-          name: m.name,
-          limit: m.limit,
-          atk: m.atk,
-          def: m.def,
-          hp: m.hp,
-          crit: m.crit,
-          crit_dmg: m.crit_dmg,
-          damage: m.damage,
-          vs_card: m.vs_card,
-        })),
-      } : null,
-      recent_log: (st.log || []).filter(e => e && !(e.data && e.data.log_hidden) && String(e.text || "").trim()).slice(-60).map(e => `[T${e.turn ?? "?"} ${e.kind || ""}] ${e.text || ""}`),
-      console_errors: Array.isArray(window.__cznErrLog) ? window.__cznErrLog.slice(-50) : [],
-      replay: {
-        data_id: rep.data_id ?? null,
-        config: cfg,
-        actions: acts,
-      },
-    };
-
-    const teamLine = (summary.battle.members || [])
-      .map(m => `${m.name} Lv${m.level ?? "?"} E${m.limit ?? 0}${m.partner && m.partner.id ? ` (+P:${m.partner.id} Lv${m.partner.level ?? "?"} E${m.partner.limit ?? 0})` : ""}`)
-      .join(", ") || "none";
-    const errCount = summary.console_errors.length;
-    const md = [
-      `## CZN Sandbox Bug Report`,
-      `- **Build:** \`${buildVer}\` (Game build \`${vmStatus?.build ?? "?"}\`, data \`${rep.data_id ?? "?"}\`)`,
-      `- **Stage:** \`${cfg.node || "none"}\` · **Seed:** \`${cfg.seed ?? "?"}\` · **Turn:** ${st.turn ?? "?"} · **Actions:** ${acts.length} · **Crit mode:** \`${summary.battle.crit_mode || "?"}\``,
-      `- **Party HP:** ${st.party ? `${st.party.hp} / ${st.party.max_hp} (Shield ${st.party.shield || 0})` : "n/a"}`,
-      `- **Team:** ${teamLine}`,
-      `- **Errors captured:** ${errCount}${summary.battle.active_error ? ` · **Active error:** ${_scrubLocalPaths(String(summary.battle.active_error))}` : ""}`,
-      userNote ? `- **Description:** ${_scrubLocalPaths(userNote)}` : `- **Description:** _(describe what happened vs expected)_`,
-      ``,
-      `<details><summary>Diagnostic JSON (config, replay, live stats, recent log, errors)</summary>`,
-      ``,
-      "```json",
-      JSON.stringify(_scrubLocalPaths(summary), null, 2),
-      "```",
-      `</details>`,
-    ].join("\n");
-
-    const kb = (new Blob([md]).size / 1024).toFixed(1);
+    const {md, kb, actsCount, logCount, errCount} = await _buildBugReport();
     const copied = await _writeClipboardText(md);
     if(copied){
       if(btn) btn.textContent = `Copied (${kb} KB)`;
-      if(statusEl) statusEl.innerHTML = `Copied ${kb} KB (${acts.length} actions, ${summary.recent_log.length} log lines, ${errCount} errors). Paste into a <a href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener">GitHub issue</a>.`;
+      if(statusEl) statusEl.textContent = `Copied ${kb} KB (${actsCount} actions, ${logCount} log lines, ${errCount} errors). Paste into Discord, Email, or a GitHub issue.`;
     } else {
-      // Fallback: place in the hidden/revealed textarea inside #labReportFallback so user can Ctrl+C
       let fb = $("#labReportFallback");
-      if(!fb && btn && btn.closest(".lab-sec")){
+      const host = $("#feedbackRepBody") || (btn && btn.closest(".lab-sec"));
+      if(!fb && host){
         fb = document.createElement("textarea");
         fb.id = "labReportFallback";
         fb.readOnly = true;
         fb.style.cssText = "width:100%;height:110px;margin-top:6px;font-family:var(--mono,monospace);font-size:10.5px";
-        btn.closest(".lab-sec").appendChild(fb);
+        host.appendChild(fb);
       }
       if(fb){ fb.value = md; fb.style.display = "block"; fb.focus(); fb.select(); }
       if(btn) btn.textContent = "Select & Copy ↓";
-      if(statusEl) statusEl.innerHTML = `Clipboard blocked by browser — report (${kb} KB) selected below, press Ctrl+C and paste into a <a href="https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md" target="_blank" rel="noopener">GitHub issue</a>.`;
+      if(statusEl) statusEl.textContent = `Clipboard blocked by browser — report (${kb} KB) selected below, press Ctrl+C and paste into Discord, Email, or GitHub.`;
     }
     setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);
   }catch(e){
     if(btn) btn.textContent = "Copy failed";
+    if(statusEl) statusEl.textContent = `Could not build report: ${e?.message || e}`;
+    setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+
+async function downloadBugReport(btn){
+  const statusEl = $("#labReportSt");
+  const oldLabel = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; btn.textContent = "Preparing…"; }
+  try{
+    const {md, kb, actsCount, logCount, errCount} = await _buildBugReport();
+    const blob = new Blob([md], {type: "text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    a.href = url;
+    a.download = `czn-sandbox-report-${stamp}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if(btn) btn.textContent = `Saved (${kb} KB)`;
+    if(statusEl) statusEl.textContent = `Saved ${kb} KB (${actsCount} actions, ${logCount} log lines, ${errCount} errors). Attach this file to a Discord DM, Email, or GitHub issue.`;
+    setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);
+  }catch(e){
+    if(btn) btn.textContent = "Save failed";
     if(statusEl) statusEl.textContent = `Could not build report: ${e?.message || e}`;
     setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);
   }finally{

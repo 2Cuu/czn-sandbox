@@ -28,7 +28,7 @@ const TEAMUI = (() => {
   // ---------- selected member detail ----------
   function stepper(label, val, min, max, set, tip){
     const d = document.createElement("div"); d.className = "tstep"; d.title = tip || "";
-    d.innerHTML = `<span class="tl">${label}</span><button class="mi" aria-label="less">−</button><input type="number" min="${min}" max="${max}" value="${val}"><button class="pl" aria-label="more">+</button><span class="tmax">/ ${max}</span>`;
+    d.innerHTML = `<div class="tstep-h"><span class="tl">${label}</span><span class="tmax">/ ${max}</span></div><div class="tstep-c"><button class="mi" aria-label="less">−</button><input type="number" min="${min}" max="${max}" value="${val}"><button class="pl" aria-label="more">+</button></div>`;
     const inp = d.querySelector("input");
     const apply = v => { v = Math.max(min, Math.min(max, Math.round(+v || 0))); inp.value = v; set(v); };
     inp.onchange = () => apply(inp.value);
@@ -43,17 +43,17 @@ const TEAMUI = (() => {
   }
   function detail(m, i){
     const c = charOf(m), p = partnerOf(m), wrap = document.createElement("div"); wrap.className = "tdet";
-    wrap.innerHTML = `<div class="thead"><span class="tm-por big" style="background-image:url('${img(`face/character/portrait_character_crop_${c.id || m.char_id}.sct`)}')"></span>
-      <div><div class="sx-k">Slot ${i + 1}</div><b>${esc(c.name || "?")}</b><div class="mut">${icons(c)}${esc(c.cls_name || c.cls || "")} · ${esc(c.rarity || "")}</div></div>
+    wrap.innerHTML = `<div class="thead"><span class="tm-por sm" style="background-image:url('${img(`face/character/portrait_character_crop_${c.id || m.char_id}.sct`)}')"></span>
+      <div><b>${esc(c.name || "?")}</b><div class="mut">${icons(c)}<span>Slot ${i + 1} · ${esc(c.cls_name || c.cls || "")} · ${esc(c.rarity || "")}</span></div></div>
       <button class="tchg" title="Pick another combatant for this slot">Change</button></div>
-      <div class="sx-k">Combatant</div><div class="tsteps"></div>
-      <div class="sx-k">Partner</div><div class="tpart"></div>
-      <div class="sx-k">Build</div><div class="tbuild"></div>`;
+      <div class="tsteps tsteps-3"></div>
+      <div class="tsec"><div class="sx-k">Partner</div><div class="tpart"></div></div>
+      <div class="tsec"><div class="sx-k">Build</div><div class="tbuild"></div></div>`;
     wrap.querySelector(".tchg").onclick = () => pickChar(i);
     const ss = wrap.querySelector(".tsteps");
     ss.append(stepper("Level", m.level, 1, LIM().level, v => { m.level = v; }, "Combatant level (1–60 base; 61–62 from Proficiency Lv.1–2)"),
       stepper("Ego", Math.max(0, Math.min(6, m.limit | 0)), 0, 6, v => { m.limit = v; }, "Ego Manifestation (E0–E6)"),
-      stepper("Friendship", m.friendship | 0, 0, LIM().friendship, v => { m.friendship = v; }, "Friendship level — adds stats"));
+      stepper("Friend", m.friendship | 0, 0, LIM().friendship, v => { m.friendship = v; }, "Friendship level — adds stats"));
     for(const inp of ss.querySelectorAll("input")) inp.addEventListener("change", () => render());
     const pp = wrap.querySelector(".tpart");
     if(p){
@@ -61,11 +61,13 @@ const TEAMUI = (() => {
       const p1 = p.passives?.["1"]?.[lv] ?? "", p2 = p.passives?.["2"]?.[lv] ?? "";
       pp.innerHTML = `<div class="tprow"><span class="tface" title="Change partner" style="background-image:url('${img(`face/character/face_character_${p.id}.sct`)}'), url('${img(`face/character/face_character_map_${p.id}.sct`)}')"></span>
         <div class="tpn"><b>${esc(p.name)}</b> <span class="mut">${p.rarity}${p.class ? " · " + esc(p.class_name || p.class) : ""}</span>
-        <div class="mut" style="font-size:11px">Skill: <b>${esc(p.skill)}</b> (${p.skill_cost} EP)</div></div>
-        <button class="tx" title="Remove the partner">×</button></div><div class="tsteps"></div>
-        <div class="tpas" style="opacity:${ok ? 1 : .45}">${esc(stripMarkup(p1))}${p2 ? `<br>${esc(stripMarkup(p2))}` : ""}${ok ? "" : ` <i>(needs a ${esc(p.class_name || p.class)})</i>`}</div>`;
+        <div class="mut" style="font-size:10.5px">Skill: <b>${esc(p.skill)}</b> (${p.skill_cost} EP)</div></div>
+        <button class="tx" title="Remove the partner">×</button></div><div class="tsteps tsteps-2"></div>
+        <div class="tpas" title="Click to expand or collapse partner passives" style="opacity:${ok ? 1 : .45}">${esc(stripMarkup(p1))}${p2 ? `<br>${esc(stripMarkup(p2))}` : ""}${ok ? "" : ` <i>(needs a ${esc(p.class_name || p.class)})</i>`}</div>`;
       pp.querySelector(".tface").onclick = () => pickPartner(i);
       pp.querySelector(".tx").onclick = () => { m.partner = null; render(); };
+      const tpasEl = pp.querySelector(".tpas");
+      if(tpasEl) tpasEl.onclick = () => tpasEl.classList.toggle("open");
       const ps = pp.querySelector(".tsteps");
       ps.append(stepper("Level", m.partner.level, 1, LIM().partner_level, v => { m.partner.level = v; }),
         stepper("Ego", lv, 0, 4, v => { m.partner.limit = v; }, "Partner Ego Manifestation (E0–E4) — changes the passive"));
@@ -73,7 +75,7 @@ const TEAMUI = (() => {
     } else { pp.innerHTML = `<button class="tadd">+ Add partner</button>`; pp.querySelector(".tadd").onclick = () => pickPartner(i); }
     const bb = wrap.querySelector(".tbuild");
     bb.innerHTML = [["Deck & epiphanies", "openBuilder", epiLabel(m)], ["Fragments", "openGear", gearLabel(m)], ["Potentials", "openPot", potLabel(m)]]
-      .map(([t, f, s]) => `<button class="tb" data-f="${f}"><b>${t}</b><small>${esc(s || "")}</small><span class="tgo">›</span></button>`).join("");
+      .map(([t, f, s]) => `<button class="tb" data-f="${f}" title="${esc(s ? `${t} — ${s}` : t)}"><b>${t}</b><small>${esc(s || "")}</small><span class="tgo">›</span></button>`).join("");
     for(const b of bb.querySelectorAll(".tb")) b.onclick = () => window[b.dataset.f](i);
     return wrap;
   }

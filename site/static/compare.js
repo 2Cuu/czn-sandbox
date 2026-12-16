@@ -1,6 +1,7 @@
 "use strict";
 const CMP_MODE_LABEL = {expected: "Expected crit", always: "Always crit", never: "Never crit", random: "Locked RNG"};
-// Replay JSON import & Same-Rotation Build Damage Comparator (local Build 198 engine).
+const _cmpVmLabel = () => window.__cznLiveBuild ? `Build ${window.__cznLiveBuild} VM` : "live VM";
+// Replay JSON import & Same-Rotation Build Damage Comparator (local VM engine).
 async function importReplay(){
   const raw = prompt("Paste Replay JSON ({config, actions}):");
   if(!raw) return;
@@ -70,7 +71,7 @@ function _cmpSetBusy(busy, msg){
   for(const el of document.querySelectorAll("#t-compare .cmp-acts button")) el.disabled = !!busy;
   const out = $("#cmpOut");
   if(out && busy){
-    out.innerHTML = `<div class="cmp-loading"><span class="cmp-spin"></span>${esc(msg || "Simulating rotation in Build 198 VM…")}</div>`;
+    out.innerHTML = `<div class="cmp-loading"><span class="cmp-spin"></span>${esc(msg || `Simulating rotation in ${_cmpVmLabel()}…`)}</div>`;
   }
 }
 
@@ -140,7 +141,7 @@ async function runCompareRotation(useSetupTab){
     changes.push("Team tab build");
   }
 
-  _cmpSetBusy(true, useSetupTab ? "Replaying Team tab build in Build 198 VM…" : "Replaying variant in Build 198 VM…");
+  _cmpSetBusy(true, useSetupTab ? `Replaying Team tab build in ${_cmpVmLabel()}…` : `Replaying variant in ${_cmpVmLabel()}…`);
   try{
     const r = await fetch("api/compare_rotation", {
       method: "POST",

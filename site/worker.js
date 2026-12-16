@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.5';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.2.5';
-import {LabApi} from './vm/api.mjs?v=0.2.5';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.5';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.5';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.5';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.5';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.6';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.2.6';
+import {LabApi} from './vm/api.mjs?v=0.2.6';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.6';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.6';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.6';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.6';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -81,7 +81,7 @@ async function init(files) {
     const comp = new Uint8Array(await resp.arrayBuffer());
     return loadVorbisSetupTable(vmBridge.wasm.zstdDecompress(comp));
   });
-  emitProgress('state', 'Starting local Build 198 battle…');
+  emitProgress('state', `Starting local Build ${vmBridge.build} battle…`);
   const vmState = await startVmBattleFromSession();
   const res = jsonResponse(vmState);
   initialState = {status: res.status, headers: res.headers, body: res.body.slice()};
@@ -135,7 +135,7 @@ async function request(url, method = 'GET', body = '') {
     return jsonResponse({error: 'engine not initialized'}, 503);
   }
 
-  // Live Build 198 gamecore/ VM routes
+  // Live gamecore/ VM routes
   if (vmActive) {
     if (upper === 'GET' && path === '/api/state') {
       const lf = params.has('log_from') ? Number(params.get('log_from')) : null;

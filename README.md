@@ -4,7 +4,7 @@ Unofficial, non-commercial, client-side browser battle simulator for CZN.
 
 **[Open CZN Sandbox →](https://2cuu.github.io/czn-sandbox/)**
 
-- **Version:** `0.2.5` · **Tested Game Build:** PC Build `210`
+- **Version:** `0.2.6` · **Tested Game Build:** PC Build `210`
 - **License:** [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`)
 
 ## Usage
@@ -19,9 +19,9 @@ Unofficial, non-commercial, client-side browser battle simulator for CZN.
 - **Independent fan tool.** Not affiliated with, sponsored by, or endorsed by the game's developers or publishers. All trademarks and game data belong to their respective owners.
 - **Rights holders:** If you have concerns regarding any material here, please [open an issue](https://github.com/2Cuu/czn-sandbox/issues) for prompt review or removal.
 
-## Bug Reports
+## Feedback & Bug Reports
 
-In the simulator, open the **Lab** tab, click **Copy Bug Report** (local OS usernames and file paths are redacted automatically), and paste the result into a [new issue](https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md).
+Click **Feedback** in the simulator header to reach out via **Discord** ([@2cuu.github.io](https://discord.com/users/1580282457109037179)), **Email** (`hodosh83@gmail.com`), or a [GitHub issue](https://github.com/2Cuu/czn-sandbox/issues/new?template=bug_report.md). You can also copy or download a battle diagnostic report there (local OS usernames and file paths are redacted automatically).
 
 ## License
 
