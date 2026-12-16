@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.2.6';
+import { lst, num } from './catalog.mjs?v=0.2.7';
 import {
   battleRow,
   challengeSource,
@@ -15,22 +15,22 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.2.6';
-import { storyStages } from './roster.mjs?v=0.2.6';
+} from './stages.mjs?v=0.2.7';
+import { storyStages } from './roster.mjs?v=0.2.7';
 
 export { templateId };
 
-export const EGO_FRAME = {
+const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',
 };
-export const RARITY_MAP = {
+const RARITY_MAP = {
   RARITY_COMMON: 'common', RARITY_RARE: 'rare', RARITY_UNIQUE: 'unique', RARITY_LEGEND: 'legend',
 };
-export const CATEGORY_MAP = {
+const CATEGORY_MAP = {
   CARD_ATK: 'atk', CARD_SKILL: 'skill', CARD_POWER: 'power', CARD_CURSE: 'curse',
   CARD_ABNORM: 'abnorm', CARD_POTION: 'potion', CARD_COLLAPSE: 'collapse',
 };
-export const FORMATION_RANK = {
+const FORMATION_RANK = {
   FORMATION_FRONT: 0, FORMATION_MIDDLE: 1, FORMATION_REAR: 2, FORMATION_NONE: 3,
 };
 
@@ -76,7 +76,7 @@ function scaleOf(cat, modelId) {
   return num(s.scale, 1.0);
 }
 
-export function customTemplate(cat, n) {
+function customTemplate(cat, n) {
   const cache = (cat.extras._cuTpl ||= new Map());
   if (cache.has(n)) return cache.get(n);
   let pick = '';
@@ -100,7 +100,7 @@ export function customTemplate(cat, n) {
   return pick;
 }
 
-export function stageComponent(cat, node) {
+function stageComponent(cat, node) {
   if (!node) return {};
   if (isChallengeKey(node)) {
     let src;
@@ -146,7 +146,7 @@ export function stageComponent(cat, node) {
   return cat.row(`${table}@${table}`, firstTok(sim.stage_1_multiple_link) || '') || {};
 }
 
-export function homeArena(cat, bid) {
+function homeArena(cat, bid) {
   if (!cat.extras._homeBg) {
     const m = new Map();
     for (const t of ['boss_mode_stage_component', 'wave_mode_stage_component']) {
@@ -178,14 +178,14 @@ export function homeArena(cat, bid) {
   return cat.extras._homeBg.get(bid) || null;
 }
 
-export function battleBg(cat, node) {
+function battleBg(cat, node) {
   const comp = stageComponent(cat, node);
   if (comp.battlefield) return comp.battlefield;
   const bg = cat.row('battle_bg@battle_bg', comp.link_battle_bg_id || '') || {};
   return firstTok(bg.bg_0);
 }
 
-export function resolveMapTemplate(tpl, cur) {
+function resolveMapTemplate(tpl, cur) {
   if (!tpl) return null;
   const i = tpl.indexOf('{0}');
   if (i < 0) return tpl;
@@ -213,7 +213,7 @@ function patternSetRows(cat, mid) {
   return res;
 }
 
-export function startStance(cat, mid) {
+function startStance(cat, mid) {
   const s = patternSetRows(cat, mid).find(r => String(r.phase) === '1');
   const pat = (s ? cat.row('monster_pattern', s.phase_link_monster_pattern_id || '') : null) || {};
   const cs = String(pat.command_set_name || 'none').toLowerCase();
@@ -242,7 +242,7 @@ export function phaseModels(cat, mid) {
   return out;
 }
 
-export function stanceArena(cat, mids, arena) {
+function stanceArena(cat, mids, arena) {
   for (const mid of mids || []) {
     const model = startModel(cat, mid);
     const bbs = modelSetting(cat, model).battle_bg_stance;
@@ -349,7 +349,7 @@ export function modelId(cat, charId) {
   return (m && m !== '-1' && m !== 'none') ? m : cid;
 }
 
-export function formation(cat, charId) {
+function formation(cat, charId) {
   const cid = String(charId);
   if ((cat.row('char_base@char_base', cid) || {}).char_type === 'CHAR_SUPPORTER') return 'FORMATION_NONE';
   const row = cat.row('char_base@char_combatant', cid) || {};
@@ -357,7 +357,7 @@ export function formation(cat, charId) {
   return bc.formation || 'FORMATION_NONE';
 }
 
-export function webpPlayMs(data) {
+function webpPlayMs(data) {
   if (!data || data.length < 12) return 0;
   if (data[0] !== 0x52 || data[1] !== 0x49 || data[2] !== 0x46 || data[3] !== 0x46) return 0;
   if (data[8] !== 0x57 || data[9] !== 0x45 || data[10] !== 0x42 || data[11] !== 0x50) return 0;

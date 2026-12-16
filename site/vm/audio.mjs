@@ -223,7 +223,7 @@ function bytesContain(hay, needle) {
   return false;
 }
 
-export function parseFsb5(raw, baseOffset = 0, { namesOnly = false } = {}) {
+function parseFsb5(raw, baseOffset = 0, { namesOnly = false } = {}) {
   const buf = baseOffset ? raw.subarray(baseOffset) : raw;
   if (buf.length < 60 || fourCC(buf, 0) !== 'FSB5') {
     throw new Error('Invalid FSB5 header');
@@ -335,7 +335,7 @@ const COMMENT_HEADER = (() => {
   return pkt;
 })();
 
-export function rebuildVorbisOgg(sample, setupMap) {
+function rebuildVorbisOgg(sample, setupMap) {
   if (sample.vorbisCrc == null) throw new Error('FSB5 sample missing VORBISDATA chunk');
   const hdr = setupMap.get(sample.vorbisCrc >>> 0);
   if (!hdr) throw new Error(`Unknown FSB5 Vorbis setup crc32=${sample.vorbisCrc >>> 0}`);
@@ -490,7 +490,7 @@ function parseBusDb(d) {
 
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
-export function parseBank(name, raw) {
+function parseBank(name, raw) {
   const b = {
     name,
     events: new Map(),       // event guid -> timeline guid

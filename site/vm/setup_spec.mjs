@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.6';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.7';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerEgoPassives, partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.2.6';
+} from './domain_core.mjs?v=0.2.7';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.2.6';
-import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.6';
+} from './stages.mjs?v=0.2.7';
+import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.7';
 import {
   activeSynergies, allSparks, applySparks, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   luxUmbra, markup, memoryGrades, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.2.6';
+} from './describe.mjs?v=0.2.7';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -63,7 +63,7 @@ const RULE_SPEC = {
   shield_add_def: [SF, 'shield_cal_rate_for_add_def', 0.5],
 };
 
-export function loadRules(cat) {
+function loadRules(cat) {
   if (cat.extras._battleRules) return cat.extras._battleRules;
   const r = {};
   for (const [k, [table, key, fb]] of Object.entries(RULE_SPEC)) {
@@ -114,7 +114,7 @@ export function ownCardBases(cat, charId) {
   return out;
 }
 
-export function epiphanyVariants(cat, baseId) {
+function epiphanyVariants(cat, baseId) {
   const out = [];
   for (const r of cat.rows('card_r_spark', { link_card_id: baseId })) {
     const ch = r.change_link_card_id;
@@ -123,7 +123,7 @@ export function epiphanyVariants(cat, baseId) {
   return out;
 }
 
-export function outgameRsparkMaps(cat) {
+function outgameRsparkMaps(cat) {
   if (cat.extras._outgameRsparkMaps) return cat.extras._outgameRsparkMaps;
   const lbk = new Map(), pot = new Map(), lbkId = new Map(), potId = new Map();
   for (const r of cat.rows('card_r_spark')) {
@@ -147,7 +147,7 @@ function upgradedCard(cat, chosen, base, upgrades) {
   return chosen;
 }
 
-export function buildPool(cat) {
+function buildPool(cat) {
   if (cat.extras._buildPool) return cat.extras._buildPool;
   const s = new Set();
   for (const r of cat.rows('archive_card')) if (r.visible_on_build_preset === 'YES' && r.link_card_id) s.add(r.link_card_id);
@@ -243,7 +243,7 @@ function presetEntry(cat, cid, spec) {
   return ent;
 }
 
-export function presetMember(cat, xid) {
+function presetMember(cat, xid) {
   const x = cat.row(T_EXP, String(xid));
   if (!x) return null;
   const cid = String(x.combatant_link_char_base_id || x.original_link_char_base_id || '');
@@ -271,7 +271,7 @@ export function presetMember(cat, xid) {
   return spec;
 }
 
-export function presetInfo(cat, node, stage = null) {
+function presetInfo(cat, node, stage = null) {
   let out = null, srow = null;
   if (node.startsWith(SC_PREFIX)) srow = contentsRow(cat, node.slice(SC_PREFIX.length));
   else if (node.startsWith(SE_PREFIX)) {
@@ -336,7 +336,7 @@ export function presetInfo(cat, node, stage = null) {
   return out;
 }
 
-export function presetTeam(cat, node, own, stage = null, notes = []) {
+function presetTeam(cat, node, own, stage = null, notes = []) {
   const inf = presetInfo(cat, node, stage);
   if (!inf || (!inf.ids.length && !inf.deck.length)) return [own, null];
   let slots = inf.ids.slice(0, 3).map(x => (x ? presetMember(cat, x) : null));
@@ -622,7 +622,7 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
   return [m, statuses];
 }
 
-export function memberDeck(cat, m) {
+function memberDeck(cat, m) {
   const bases = ownCardBases(cat, m.char_id), chosen = m._deck_spec || [], copies = m._deck_copies || [], out = [];
   for (let i = 0; i < bases.length; i++) {
     const b = bases[i];
@@ -634,7 +634,7 @@ export function memberDeck(cat, m) {
   return out;
 }
 
-export function memberCards(cat, m, notes = [], { withIndex = false, warns = null } = {}) {
+function memberCards(cat, m, notes = [], { withIndex = false, warns = null } = {}) {
   const wlist = warns || notes, spec = m._cards_spec;
   if (!spec) return memberDeck(cat, m).map((c, idx) => (withIndex ? [c, [], c, idx] : [c, [], c]));
   const bases = ownCardBases(cat, m.char_id), verOf = new Map(bases.map(b => [b, b]));
@@ -864,7 +864,7 @@ function shuffleEp(arr, seed) {
   return out;
 }
 
-export function tpIcon(cat, cid) {
+function tpIcon(cat, cid) {
   if (!cid) return null;
   const mid = modelId(cat, cid);
   for (const p of [`tp_skill/battle_icon_tp_skill_${cid}.sct`, `tp_skill/icon_tp_skill_${cid}.sct`, `face/character/face_character_${cid}.sct`, `face/character/face_character_${mid}.sct`]) {
@@ -1313,7 +1313,7 @@ function addCostRow(cr) {
   return null;
 }
 
-export function weighDeck(data, ownBases, starters, entries, gear = null) {
+function weighDeck(data, ownBases, starters, entries, gear = null) {
   const lines = [], warns = [], seen = new Map(), origSeen = new Set();
   let copies = 0;
   for (const ent of entries) {

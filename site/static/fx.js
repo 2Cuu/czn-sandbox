@@ -958,25 +958,6 @@ const FX = (() => {
     return fx;
   }
 
-  // A short replay of a command's actual animation and self/target effects for
-  // rapid repeated hits. The caller owns the actor's temporary playback speed.
-  function rapidShot(a, name, targets, ctx, shotMs){
-    const cmd = a && a.dir && a.dir.srmd.command[name];
-    if(!cmd || !a.state || a.removed || a.dead) return false;
-    const node = (cmd.ani || []).find(n => n.animation_name && a.data.findAnimation(n.animation_name));
-    if(!node) return false;
-    const anim = a.data.findAnimation(node.animation_name);
-    a.state.setAnimation(0, node.animation_name, false);
-    a.state.timeScale = Math.max(1, anim.duration * 1000 / shotMs);
-    if(typeof SND !== "undefined") SND.command(a, name);
-    for(const n of cmd.effect || []){
-      if(!n.file_name || n.loop) continue;
-      if(n.type === "TARGET") for(const t of targets) { if(t && !t.removed) spawn(a, n, ctx, t); }
-      else if(!n.type || n.type === "SELF") spawn(a, n, ctx, null);
-    }
-    return true;
-  }
-
   // ---------------- MOVE (EntityMoveController.runMoveEvent / moveEntity, EV-145) ----------------
   // our_target_type / for_target_type pick who moves (not only the owner: FORMATION moves a whole side). Destination:
   //   SELF / NONE  the unit's own slot (axis 0,0) + offset_xy      TARGET  the target's bone (x of its 'target' bone)
@@ -1782,7 +1763,5 @@ const FX = (() => {
     await preloadEffect(view, name);
     return preloadState[view.canvas.id + ":" + name] === "ok";
   }
-  return {data, preloadDataBatch, run, perform, rapidShot, camLoop, camReset, preload, preloadNamedEffect, touchPreload: touchKey, prefetch, resetViewPreloads, pruneViewPreloads, motionPlan, loopCommand, exclusiveSet, hideUiSet, exclusiveDirection, attach, Effect, effects, stopEffectById, step, clock, wait, after, cam, camApply, shake, bezier, boneAnchor,
-          screenFilter, ppClear, abortAll, ppRuns:() => ppRuns,
-          restoreUnits, moves:() => moves};
+  return {data, preloadDataBatch, run, perform, camLoop, preload, preloadNamedEffect, touchPreload: touchKey, prefetch, resetViewPreloads, pruneViewPreloads, motionPlan, exclusiveSet, hideUiSet, attach, Effect, effects, stopEffectById, step, clock, wait, after, cam, camApply, boneAnchor, abortAll, restoreUnits};
 })();

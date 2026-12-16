@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.6';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.2.6';
-import {LabApi} from './vm/api.mjs?v=0.2.6';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.6';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.6';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.6';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.6';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.7';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.2.7';
+import {LabApi} from './vm/api.mjs?v=0.2.7';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.7';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.7';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.7';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.7';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -130,7 +130,7 @@ async function request(url, method = 'GET', body = '') {
 
   if (!labApi) {
     if (upper === 'GET' && path === '/api/setup') {
-      return jsonResponse({ready: false, game_dir: null, gameres: null, error: null, build: null, data_id: null, installed_build: null, outdated: false, art_ok: false, art_error: 'not initialized', data_dir: '/data', suggestions: []});
+      return jsonResponse({ready: false, error: null, build: null, data_id: null, art_ok: false, art_error: 'not initialized'});
     }
     return jsonResponse({error: 'engine not initialized'}, 503);
   }

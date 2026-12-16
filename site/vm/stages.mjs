@@ -1,7 +1,7 @@
 // Game rounding math, monster HP scaling, and stage metadata resolver
 // (1,541+ story, simulation, challenge, and custom stages).
 
-import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.6';
+import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.7';
 import {
   applyKeyword,
   encounterFights,
@@ -9,14 +9,14 @@ import {
   MonsterGroupPicker,
   T_KW,
   fmtG, rawList,
-} from './domain_core.mjs?v=0.2.6';
+} from './domain_core.mjs?v=0.2.7';
 
 const EPS = 1e-8;
 export function gFloor(x) { return Math.floor(x + EPS); }
-export function gCeil(x) { return Math.ceil(x - EPS); }
+function gCeil(x) { return Math.ceil(x - EPS); }
 export function gRound(x) { return Math.floor(x + EPS + 0.5); }
 
-export function monsterMaxHp(baseHp, {
+function monsterMaxHp(baseHp, {
   hpPctMin, hpPctMax,
   stagePsHpRevise = null, defaultPsHpRevise = null,
   psOffset = null, stepMode = true, rand01 = null,
@@ -35,21 +35,21 @@ export function monsterMaxHp(baseHp, {
   return out;
 }
 
-export const T_NODE = 'story_map(battle)@story_map_node';
+const T_NODE = 'story_map(battle)@story_map_node';
 export const T_SIM = 'story_map_simulation';
 export const T_TIER = 'tier_monster_stat';
-export const T_MON_STAT = 'mon_stat';
+const T_MON_STAT = 'mon_stat';
 export const T_WAVE = 'wave_mode_stage_component';
-export const T_BATTLE = 'battle@battle';
-export const T_BATTLE_STORY = 'battle(story)@battle';
-export const T_MONSTER = 'monster';
-export const T_PS = 'powerstep_define';
-export const N_SLOTS = 5;
+const T_BATTLE = 'battle@battle';
+const T_BATTLE_STORY = 'battle(story)@battle';
+const T_MONSTER = 'monster';
+const T_PS = 'powerstep_define';
+const N_SLOTS = 5;
 export const T_SIM_LIST = 'simulation_content_define@simulation_content_list';
 export const T_SIM_DEF = 'simulation_content_define@simulation_content_define';
 export const T_SIM_CAT = 'simulation_content_define@simulation_content_category';
 export const T_BOSS = 'boss_mode_stage_component';
-export const T_WORLD = 'world_level_battle_stat_revise';
+const T_WORLD = 'world_level_battle_stat_revise';
 export const T_CONTENTS = [
   'story_map_contents@story_map_contents',
   'story_map_contents(story)@story_map_contents',
@@ -58,7 +58,7 @@ export const T_CONTENTS = [
 
 export const SIM_PREFIX = 'sim:';
 export const SSIM_PREFIX = 'ssim:';
-export const CU_PREFIX = 'cu:';
+const CU_PREFIX = 'cu:';
 export const SE_PREFIX = 'se:';
 export const SC_PREFIX = 'sc:';
 export const TW_PREFIX = 'tw:';
@@ -70,7 +70,7 @@ export const FSO_PREFIX = 'fso:';
 export const ND_PREFIX = 'nd:';
 export const GR_PREFIX = 'gr:';
 export const GH_PREFIX = 'gh:';
-export const CHALLENGE_PREFIXES = [
+const CHALLENGE_PREFIXES = [
   TW_PREFIX, HS_PREFIX, EA_PREFIX, TR_PREFIX, EM_PREFIX, FSO_PREFIX, ND_PREFIX, GR_PREFIX, GH_PREFIX,
 ];
 
@@ -78,17 +78,17 @@ export const T_GR_DEF = 'disaster_boss_rank_define@disaster_boss_rank_define';
 export const T_GR_LIST = 'disaster_boss_rank_list@disaster_boss_rank_list';
 export const T_GH_DEF = 'disaster_boss_rank_hunt_define@disaster_boss_rank_hunt_define';
 export const T_GH_LIST = 'disaster_boss_rank_hunt_list@disaster_boss_rank_hunt_list';
-export const T_DISASTER_META = 'disaster_constant_meta';
+const T_DISASTER_META = 'disaster_constant_meta';
 export const T_ND_SEASON = 'disaster_season@disaster_season';
 export const T_ND_DEF = 'disaster_boss_penalty_define@disaster_boss_penalty_define';
 export const T_ND_LIST = 'disaster_boss_penalty_list@disaster_boss_penalty_list';
-export const T_ND_EFF = 'penalty_eff@penalty_eff';
+const T_ND_EFF = 'penalty_eff@penalty_eff';
 export const T_FSO_LIST = 'remnants_boss_penalty_list@remnants_boss_penalty_list';
 export const T_FSO_DEF = 'remnants_boss_penalty_define@remnants_boss_penalty_define';
-export const T_RANK_BUFF = 'rank_buff_eff@rank_buff_eff';
+const T_RANK_BUFF = 'rank_buff_eff@rank_buff_eff';
 export const T_TOWER = 'tower_stage_list@tower_stage_list';
 export const T_TOWER_DEF = 'tower_define@tower_define';
-export const T_TOWER_EFF = 'tower_eff@tower_eff';
+const T_TOWER_EFF = 'tower_eff@tower_eff';
 export const T_HYPER = 'hyperspace_content_define@hyperspace_content_list';
 export const T_HYPER_SEASON = 'hyperspace_content_define@hyperspace_content_season';
 export const T_ARENA = 'event_arena@event_arena';
@@ -98,12 +98,12 @@ export const T_ARENA_SUB = 'event_arena@event_arena_sub_battle';
 export const T_TRIAL = 'event_combatant_trial@event_combatant_trial_slot';
 export const T_EVM = 'event_mission@event_mission_battle';
 
-export const CU_MAX_WAVES = 10;
-export const CU_MAX_ENEMIES = 5;
+const CU_MAX_WAVES = 10;
+const CU_MAX_ENEMIES = 5;
 export const CU_DEFAULT_BG = 'b_earth_outdoor_1';
-export const CU_EGOS = ['RED', 'GREEN', 'BLUE', 'ORANGE', 'PURPLE'];
+const CU_EGOS = ['RED', 'GREEN', 'BLUE', 'ORANGE', 'PURPLE'];
 
-export const EGO_RES = {
+const EGO_RES = {
   RED: 'RED', EGO_LOVE: 'RED',
   GREEN: 'GREEN', EGO_NORMS: 'GREEN',
   BLUE: 'BLUE', EGO_NARCISSISM: 'BLUE',
@@ -116,7 +116,7 @@ const WS_RE = /\s+/g;
 const RES_EV_RE = /#result_ev_(\d+)#/g;
 const BIG_GRADES = new Set(['GRADE_BOSS', 'GRADE_GIANT', 'GRADE_MULTI_HP']);
 
-export class StageError extends Error {
+class StageError extends Error {
   constructor(msg) { super(msg); this.name = 'StageError'; }
 }
 
@@ -163,7 +163,7 @@ export function battleRow(cat, battleId) {
   return r;
 }
 
-export function monsterStats(cat, monsterId, slot, {
+function monsterStats(cat, monsterId, slot, {
   ps, stat, psOffset = null, stepMode = true, offRaw = undefined,
   revise = [1, 1, 1], keyword = null,
 }) {
@@ -225,7 +225,7 @@ export function monsterStats(cat, monsterId, slot, {
   };
 }
 
-export function monstersInBattle(cat, battleId, {
+function monstersInBattle(cat, battleId, {
   ps, stat, stepMode = true, revise = [1, 1, 1], keywords = null, seed = 1,
 }) {
   const kws = keywords ? Array.from(keywords) : [];
@@ -267,7 +267,7 @@ export function monstersInBattle(cat, battleId, {
   return wave;
 }
 
-export function stageEgoOf(v) {
+function stageEgoOf(v) {
   return (!v || v === 'none' || v === 'NONE') ? null : v;
 }
 
@@ -301,7 +301,7 @@ function calcRevise(cat, comp, waveI, battleId, worldId) {
   });
 }
 
-export function bossSteps(comp) {
+function bossSteps(comp) {
   const steps = [];
   for (let n = 0; ; n++) {
     const pset = comp[`step${n}_link_monster_pattern_set_id`];
@@ -319,7 +319,7 @@ export function bossSteps(comp) {
   return steps;
 }
 
-export function componentStage(cat, nodeId, tierId, stageType, compId, {
+function componentStage(cat, nodeId, tierId, stageType, compId, {
   stepMode = true, kind = 'story', ps = null, seed = 1,
 } = {}) {
   const tier = need(cat, T_TIER, tierId);
@@ -362,7 +362,7 @@ export function componentStage(cat, nodeId, tierId, stageType, compId, {
   };
 }
 
-export function simRowStage(cat, simId, nodeId, { stepMode = true, seed = 1 } = {}) {
+function simRowStage(cat, simId, nodeId, { stepMode = true, seed = 1 } = {}) {
   const sim = need(cat, T_SIM, simId);
   const st = componentStage(cat, nodeId, sim.link_tier_monster_stat_id, sim.stage_type, sim.stage_1_multiple_link, { stepMode, seed });
   st.simulation = sim.id;
@@ -370,12 +370,12 @@ export function simRowStage(cat, simId, nodeId, { stepMode = true, seed = 1 } = 
   return st;
 }
 
-export function storyNodeStage(cat, nodeId, { stepMode = true, seed = 1 } = {}) {
+function storyNodeStage(cat, nodeId, { stepMode = true, seed = 1 } = {}) {
   const node = need(cat, T_NODE, nodeId);
   return simRowStage(cat, node.node_multiple_link, nodeId, { stepMode, seed });
 }
 
-export function contentStage(cat, listId, { stepMode = true, seed = 1 } = {}) {
+function contentStage(cat, listId, { stepMode = true, seed = 1 } = {}) {
   const row = need(cat, T_SIM_LIST, listId);
   const tier = need(cat, T_TIER, row.link_tier_monster_stat_id);
   const stat = need(cat, T_MON_STAT, tier.stage_enter_link_mon_stat_id);
@@ -448,7 +448,7 @@ function storyBattleStage(cat, key, bid, tierId, bg, seed = 1) {
   };
 }
 
-export function storyContentsStage(cat, contentsId, seed = 1) {
+function storyContentsStage(cat, contentsId, seed = 1) {
   const row = contentsRow(cat, contentsId);
   if (!row || row.contents_type !== 'EPISODE_CONTENT_BATTLE') {
     throw new StageError(`story_map_contents '${contentsId}' is not a battle`);
@@ -471,7 +471,7 @@ export function encounterFight(cat, key) {
   return [row, fights[ni]];
 }
 
-export function storyEncounterStage(cat, key, seed = 1) {
+function storyEncounterStage(cat, key, seed = 1) {
   const [row, f] = encounterFight(cat, key);
   const st = storyBattleStage(cat, key, f.battle, row.link_tier_monster_stat_id, null, seed);
   st.battlefield = f.background;
@@ -482,7 +482,7 @@ export function storyEncounterStage(cat, key, seed = 1) {
 
 // ---------- Challenge contents ----------
 
-export function splitArena(rest) {
+function splitArena(rest) {
   const idx = rest.indexOf(':ac=');
   if (idx < 0) return [rest, []];
   const head = rest.slice(0, idx);
@@ -490,7 +490,7 @@ export function splitArena(rest) {
   return [head, tail.split('.').map(x => (!x || x === '-') ? null : x).slice(0, 6)];
 }
 
-export function arenaSeason(cat, rid) {
+function arenaSeason(cat, rid) {
   const tour = cat.rows(T_ARENA_TOUR).find(t => rid.startsWith((t.link_event_arena_main_battle_key || '?') + '_')) || null;
   for (const a of cat.rows(T_ARENA)) {
     if (tour && tour.id.startsWith((a.link_event_arena_main_tournament_key || '?') + '_')) return [a, tour];
@@ -532,7 +532,7 @@ export function arenaSeasonData(cat, a) {
   return { season: a.id, card_prefix: ck, cards, strategies };
 }
 
-export function arenaInfo(cat, rid, slots) {
+function arenaInfo(cat, rid, slots) {
   const [a, tour] = arenaSeason(cat, rid);
   if (!a) return null;
   const d = arenaSeasonData(cat, a);
@@ -547,7 +547,7 @@ export function arenaInfo(cat, rid, slots) {
   };
 }
 
-export function splitSingularity(rest) {
+function splitSingularity(rest) {
   const idx = rest.lastIndexOf(':');
   if (idx > 0) {
     const tail = rest.slice(idx + 1);
@@ -595,7 +595,7 @@ function effRow(cat, eid) {
   return cat.row('skill_eff', eid);
 }
 
-export function towerInfo(cat, r) {
+function towerInfo(cat, r) {
   const d = cat.row(T_TOWER_DEF, r.link_tower_define_id || '') || {};
   const key = d.link_tower_eff_key || '';
   const rows = key ? cat.rows(T_TOWER_EFF).filter(x => x.id.startsWith(key + '_')) : [];
@@ -610,7 +610,7 @@ export function towerInfo(cat, r) {
   };
 }
 
-export function splitNd(rest) {
+function splitNd(rest) {
   const idx = rest.indexOf(':m=');
   if (idx < 0) return [rest, []];
   const nums = new Set();
@@ -620,7 +620,7 @@ export function splitNd(rest) {
   return [rest.slice(0, idx), Array.from(nums).sort((a, b) => a - b)];
 }
 
-export function ndSeason(cat, defineId) {
+function ndSeason(cat, defineId) {
   for (const s of cat.rows(T_ND_SEASON)) {
     const k = s.link_disaster_boss_penalty_define_key || '';
     if (k && defineId.startsWith(k + '_')) return s;
@@ -674,7 +674,7 @@ export function ndMods(cat, d) {
   return out;
 }
 
-export function ndInfo(cat, r, picked = []) {
+function ndInfo(cat, r, picked = []) {
   const d = cat.row(T_ND_DEF, r.link_disaster_boss_penalty_define_id || '') || {};
   const mods = ndMods(cat, d);
   const have = new Set(mods.map(m => m.i));
@@ -689,7 +689,7 @@ export function ndInfo(cat, r, picked = []) {
   };
 }
 
-export function splitGr(rest) {
+function splitGr(rest) {
   const parts = rest.split(':');
   if (parts.length < 2 || (parts[1] !== '1' && parts[1] !== '2')) {
     throw new StageError(`Great Rift key gr:'${rest}': the battle must be 1 (Vanguard) or 2 (Rearguard)`);
@@ -895,7 +895,7 @@ export function challengeSource(cat, key) {
   throw new StageError(`unknown stage key '${key}'`);
 }
 
-export function challengeStage(cat, key, { stepMode = true, seed = 1 } = {}) {
+function challengeStage(cat, key, { stepMode = true, seed = 1 } = {}) {
   const src = challengeSource(cat, key);
   if (!src.comp || src.comp === 'none') throw new StageError(`${key}: no stage`);
   const st = componentStage(cat, key, src.tier, src.stage_type, src.comp, { stepMode, kind: 'challenge', ps: src.ps ?? null, seed });
@@ -964,7 +964,7 @@ export function parseCustom(key) {
   return out;
 }
 
-export function customMaxLevel(cat) {
+function customMaxLevel(cat) {
   if (cat.extras._cuMaxLv !== undefined) return cat.extras._cuMaxLv;
   let best = 1;
   for (const r of cat.rows(`${T_TIER}@${T_TIER}`)) {
@@ -1004,7 +1004,7 @@ function battleSlotIndex(cat) {
   return ix;
 }
 
-export function homeBattle(cat, mid) {
+function homeBattle(cat, mid) {
   const ix = battleSlotIndex(cat);
   const row = cat.row(T_MONSTER, mid) || {};
   const model = row.link_model_define_id || mid.split('_')[0];
@@ -1051,7 +1051,7 @@ export function customLayout(cat, ids) {
   return { battle: bid, slots, anchor: ids[ai] };
 }
 
-export function customStage(cat, key) {
+function customStage(cat, key) {
   const spec = parseCustom(key);
   const lv = Math.max(1, Math.min(spec.lv, customMaxLevel(cat)));
   const tier = need(cat, T_TIER, String(lv));

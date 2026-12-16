@@ -942,5 +942,5 @@ const STAGEUI = (() => {
     log("enter", k);
     if(onPick) onPick(k);
   }
-  return {open, label, locate};
+  return {open, label};
 })();

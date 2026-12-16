@@ -4,9 +4,9 @@
 // Zero JSON serialization, zero JSON.parse(), integer bone/slot/IK indexing, and lazy
 // per-animation timeline decoding (only parses an animation when first played).
 
-import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.2.6';
-import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.2.6';
-import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.2.6';
+import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.2.7';
+import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.2.7';
+import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.2.7';
 
 const td = new TextDecoder('utf-8');
 const TRANSFORM_MODES = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'];
@@ -1112,7 +1112,7 @@ export function readScspBinary(input, opts = {}) {
   return { skeleton: sk, warnings: [] };
 }
 
-export function ensureScspAnimation(rig, animOrIndex) {
+function ensureScspAnimation(rig, animOrIndex) {
   const anim = typeof animOrIndex === 'number' ? rig.animations[animOrIndex] : animOrIndex;
   if (anim && anim._ensure) anim._ensure();
   return anim;

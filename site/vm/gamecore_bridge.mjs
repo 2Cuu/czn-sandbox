@@ -13,13 +13,13 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.2.6";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.6";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.6";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.6";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.2.6";
-import { runReplaySummary } from "./replay.mjs?v=0.2.6";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.2.6";
+import { SSRAArchive } from "./ssra.mjs?v=0.2.7";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.7";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.7";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.7";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.2.7";
+import { runReplaySummary } from "./replay.mjs?v=0.2.7";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.2.7";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -169,7 +169,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.2.6";
+    const tag = (preloaded && preloaded.buildTag) || "0.2.7";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -258,7 +258,6 @@ export class GamecoreBridge {
     // Load DB tables + English text from manifest.ssra (lazy synchronous via FileReaderSync in Web Worker)
     const { tablesMap, textMap, loadTableSync, totalTableCount, masterKey } = await loadAllDbTables(archive, emitProgress);
     this.masterKey = masterKey;
-    this.archive = archive;
     this.text = textMap;
     const gameResDB = new BrowserGameResDB(tablesMap, textMap, loadTableSync, totalTableCount);
     this.db = gameResDB;
@@ -337,7 +336,7 @@ export class GamecoreBridge {
     setupGameDataStore(cdsInst);
 
     const { DenoUserContext } = vm.importModule("gamecore/deno/user_context.js");
-    const { BattleWorktable } = vm.importModule("gamecore/contents/battle_worktable.js");
+    const { BattleWorktable, BattleInfoDataHelper } = vm.importModule("gamecore/contents/battle_worktable.js");
     const { BattleProc } = vm.importModule("gamecore/contents/battle_proc.js");
     const { BattleStateProc } = vm.importModule("gamecore/contents/battle_state_proc.js");
     const { BattleCardProc } = vm.importModule("gamecore/contents/battle_card_proc.js");
@@ -358,8 +357,6 @@ export class GamecoreBridge {
         return origGetCreatedCardDisplay.apply(CardProc, args);
       };
     }
-    const bwtMod = vm.importModule("gamecore/contents/battle_worktable.js");
-    const BattleInfoDataHelper = bwtMod?.BattleInfoDataHelper;
     if (typeof BattleInfoDataHelper?.createClientData === "function") {
       const origCreateClientData = BattleInfoDataHelper.createClientData;
       BattleInfoDataHelper.createClientData = (...args) => {
@@ -374,23 +371,22 @@ export class GamecoreBridge {
     }
     const { RandomProvider } = vm.importModule("gamecore/foundation/random_provider.js");
     const { SkillEffectProc } = vm.importModule("gamecore/contents/skill_effect_proc.js");
-    const stressMod = vm.importModule("gamecore/contents/stress_proc.js") || {};
+    const { StressProc } = vm.importModule("gamecore/contents/stress_proc.js") || {};
     if (RandomProvider?.prototype && SkillEffectProc?.prototype) {
       const critState = this._critState;
       const DMG_TYPES = new Set([
         "action_damage", "action_damage_auto", "action_crit_damage",
         "action_overkill_damage", "action_fatal_attack", "action_fatal_auto_attack",
       ]);
-      const stressCls = stressMod.StressProc;
-      if (typeof stressCls?.procDamageStressAction === "function" && !stressCls.procDamageStressAction.__cznCritWrapped) {
-        const origStress = stressCls.procDamageStressAction;
+      if (typeof StressProc?.procDamageStressAction === "function" && !StressProc.procDamageStressAction.__cznCritWrapped) {
+        const origStress = StressProc.procDamageStressAction;
         const wrappedStress = function(...args) {
           critState.suppressed++;
           try { return origStress.apply(this, args); }
           finally { critState.suppressed--; }
         };
         wrappedStress.__cznCritWrapped = true;
-        stressCls.procDamageStressAction = wrappedStress;
+        StressProc.procDamageStressAction = wrappedStress;
       }
       if (typeof BattleCardProc?.pickThreeRSparkCandidates === "function" && !BattleCardProc.pickThreeRSparkCandidates.__cznCritWrapped) {
         const origPickR = BattleCardProc.pickThreeRSparkCandidates;
@@ -507,33 +503,6 @@ export class GamecoreBridge {
         RandomProvider.prototype.randomTFbyProbability = wrappedRandTF;
       }
     }
-    const releaseMonsterHeld = (wtArg, monId) => {
-      const hm = wtArg?.battle?.deck_info?.monster;
-      if (!hm || typeof hm !== "object") return 0;
-      const key = Array.isArray(hm[monId]) ? monId : (Array.isArray(hm[String(monId)]) ? String(monId) : null);
-      if (key === null || !hm[key].length) return 0;
-      const cp = this.mods?.CARD_PLACE;
-      const bcp = this.mods?.BattleCardProc;
-      const cardMap = wtArg.battle.cardMap || {};
-      const moved = hm[key].splice(0);
-      for (const entry of moved) {
-        const cid = (entry && typeof entry === "object") ? entry.id : entry;
-        const card = (entry && typeof entry === "object") ? entry : cardMap[cid];
-        const talents = Array.isArray(card?.talents) ? card.talents : [];
-        const row = card?.res_id ? this.db?.get?.("card", String(card.res_id)) : null;
-        const rowTals = row ? (this.db?.toArray?.(row.talent) || []) : [];
-        const isExh = talents.includes("TALENT_EXHAUST") || rowTals.includes("TALENT_EXHAUST");
-        const dstPlace = isExh ? cp?.CARD_PLACE_EXHAUST : cp?.CARD_PLACE_DISCARD;
-        const dstPile = isExh ? wtArg.battle.deck_info.exhaust : wtArg.battle.deck_info.discard;
-        if (dstPlace != null) {
-          if (typeof bcp?.setCardPlace === "function") bcp.setCardPlace(wtArg, cid, dstPlace);
-          else if (card) card.card_place = dstPlace;
-        }
-        if (Array.isArray(dstPile) && !dstPile.includes(entry)) dstPile.push(entry);
-      }
-      if (typeof wtArg.checkCards === "function") { try { wtArg.checkCards(); } catch (_) { /* ignore */ } }
-      return moved.length;
-    };
     if (BattleProc?.prototype && typeof BattleProc.prototype.initMonsters === "function" && !BattleProc.prototype.initMonsters.__cznWaveHooked) {
       const origInitMonsters = BattleProc.prototype.initMonsters;
       const bridgeRef = this;
@@ -554,7 +523,7 @@ export class GamecoreBridge {
               const mWave = m.wave == null ? -1 : Number(m.wave);
               const hp = Number(hpKey != null ? (m.status?.info?.[hpKey] ?? 0) : 0);
               if (mWave < nextWave && (m.state === "death" || m.state === "run" || m.state === "changed" || hp <= 0)) {
-                try { releaseMonsterHeld(wtArg, m.id); } catch (_) { /* ignore */ }
+                try { bridgeRef._releaseMonsterHeld(wtArg, m.id); } catch (_) { /* ignore */ }
               }
               if (m.state !== "half_death" && m.state !== "keep_half_death") continue;
               if (mWave < nextWave && hp <= 0) {
@@ -571,7 +540,7 @@ export class GamecoreBridge {
               const liveIds = new Set(mons.filter(m => m && (m.wave == null ? -1 : Number(m.wave)) >= nextWave).map(m => String(m.id)));
               for (const k of Object.keys(hm)) {
                 if (!liveIds.has(String(k)) && Array.isArray(hm[k]) && hm[k].length) {
-                  try { releaseMonsterHeld(wtArg, k); } catch (_) { /* ignore */ }
+                  try { bridgeRef._releaseMonsterHeld(wtArg, k); } catch (_) { /* ignore */ }
                 }
               }
             }
@@ -633,15 +602,7 @@ export class GamecoreBridge {
               // monster still at hp > 0) preserves dormant full-HP bosses such as Colossus' face
               // (3000383_*) while letting defeated 0-HP keep_half_death enemies clear multi-wave
               // stages and finish natively via checkBattleStepWave() / REWARD.
-              for (const m of mons) {
-                if (m && m.state === "keep_half_death" && Number(m.status?.info?.[STAT_TYPE.S_CURRENT_HP] ?? 0) <= 0) {
-                  // Prevent a defeated 0-HP keep_half_death monster (cs02_0042/cs02_0037) from acting
-                  // alongside a living ally on the same wave, and release any cards it held.
-                  m.actioned = true;
-                  if (Number(m.mon_turn ?? -1) > 0) m.mon_turn = -1;
-                  try { releaseMonsterHeld(wtArg, m.id); } catch (_) { /* ignore */ }
-                }
-              }
+              for (const m of mons) bridgeRef._retireDownedKeepHalfDeath(wtArg, m);
               bcf.from_encounter = true;
               try {
                 return origCheckFinish.apply(this, args);
@@ -662,21 +623,17 @@ export class GamecoreBridge {
       const bridgeRef = this;
       const wrappedMonSeq = function (...args) {
         const wtArg = bridgeRef.wt;
-        const hpKey = bridgeRef.mods?.STAT_TYPE?.S_CURRENT_HP;
-        for (const m of wtArg?.battle?.monsters || []) {
-          if (m && m.state === "keep_half_death" && hpKey != null && Number(m.status?.info?.[hpKey] ?? 0) <= 0) {
-            m.actioned = true;
-            if (Number(m.mon_turn ?? -1) > 0) m.mon_turn = -1;
-            try { releaseMonsterHeld(wtArg, m.id); } catch (_) { /* ignore */ }
-          }
-        }
+        for (const m of wtArg?.battle?.monsters || []) bridgeRef._retireDownedKeepHalfDeath(wtArg, m);
         return origMonSeq.apply(this, args);
       };
       wrappedMonSeq.__cznKeepHalfHooked = true;
       bsp.prototype.procTimingMonSequence = wrappedMonSeq;
     }
-    const { StressProc } = vm.importModule("gamecore/contents/stress_proc.js");
     const { MonsterProc } = vm.importModule("gamecore/contents/monster_proc.js");
+    const { ContinueSkillProc } = vm.importModule("gamecore/contents/continue_skill_proc.js") || {};
+    const { ContentsProc } = vm.importModule("gamecore/contents/contents_proc.js") || {};
+    const { EventSystemClass } = vm.importModule("gamecore/contents/event_system.js") || {};
+    const { EVENT_TYPE_COND } = vm.importModule("gamecore/battle/cond_event_system.js") || {};
     if (MonsterProc && !MonsterProc.__cznDummyHooked) {
       MonsterProc.__cznDummyHooked = true;
       for (const mName of ["procCard", "procCardPre"]) {
@@ -699,6 +656,7 @@ export class GamecoreBridge {
     this._maxStress = (typeof StressProc?.getMaxStress === "function" ? Number(StressProc.getMaxStress()) : 50) || 50;
     this.mods = {
       DenoUserContext, BattleWorktable, BattleProc, BattleStateProc, BattleCardProc, SkillEffectProc,
+      ContinueSkillProc, ContentsProc, EventSystemClass, EVENT_TYPE_COND,
       BattleCustomFinishHelper, BCF_DEFINE, StressProc,
       STAT_TYPE, CARD_PLACE, TALENT: battleEnums.TALENT || null, LogicState, SEED_TYPE,
       CS_ORIGIN, MATHSIGN, BATTLE_STEP_TYPE,
@@ -706,6 +664,60 @@ export class GamecoreBridge {
     this.ready = true;
     emitProgress("gamecore_done", `Build ${this.build} local engine ready (${this.irCache.size} modules loaded)`);
     return this.info();
+  }
+
+  _refreshCards(wt = this.wt) {
+    if (typeof wt?.checkCards === "function") {
+      try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
+    }
+  }
+
+  _setCardPlace(wt, cardId, place, ...extra) {
+    const bcp = this.mods?.BattleCardProc?.getInstance?.();
+    if (typeof bcp?.setCardPlace === "function") {
+      bcp.setCardPlace(wt, cardId, place, ...extra);
+    } else {
+      const card = wt?.battle?.cardMap?.[cardId];
+      if (card) card.card_place = place;
+    }
+  }
+
+  _releaseMonsterHeld(wtArg, monId) {
+    const hm = wtArg?.battle?.deck_info?.monster;
+    if (!hm || typeof hm !== "object") return 0;
+    const key = Array.isArray(hm[monId]) ? monId : (Array.isArray(hm[String(monId)]) ? String(monId) : null);
+    if (key === null || !hm[key].length) return 0;
+    const cp = this.mods?.CARD_PLACE;
+    const cardMap = wtArg.battle.cardMap || {};
+    const moved = hm[key].splice(0);
+    for (const entry of moved) {
+      const cid = (entry && typeof entry === "object") ? entry.id : entry;
+      const card = (entry && typeof entry === "object") ? entry : cardMap[cid];
+      const talents = Array.isArray(card?.talents) ? card.talents : [];
+      const row = card?.res_id ? this.db?.get?.("card", String(card.res_id)) : null;
+      const rowTals = row ? (this.db?.toArray?.(row.talent) || []) : [];
+      const isExh = talents.includes("TALENT_EXHAUST") || rowTals.includes("TALENT_EXHAUST");
+      const dstPlace = isExh ? cp?.CARD_PLACE_EXHAUST : cp?.CARD_PLACE_DISCARD;
+      const dstPile = isExh ? wtArg.battle.deck_info.exhaust : wtArg.battle.deck_info.discard;
+      if (dstPlace != null) {
+        this._setCardPlace(wtArg, cid, dstPlace);
+        if (card && card.card_place !== dstPlace) card.card_place = dstPlace;
+      }
+      if (Array.isArray(dstPile) && !dstPile.includes(entry)) dstPile.push(entry);
+    }
+    this._refreshCards(wtArg);
+    return moved.length;
+  }
+
+  _retireDownedKeepHalfDeath(wtArg, m) {
+    const hpKey = this.mods?.STAT_TYPE?.S_CURRENT_HP;
+    if (!m || m.state !== "keep_half_death" || hpKey == null || Number(m.status?.info?.[hpKey] ?? 0) > 0) return false;
+    // Prevent a defeated 0-HP keep_half_death monster (cs02_0042/cs02_0037) from acting
+    // alongside a living ally on the same wave, and release any cards it held.
+    m.actioned = true;
+    if (Number(m.mon_turn ?? -1) > 0) m.mon_turn = -1;
+    try { this._releaseMonsterHeld(wtArg, m.id); } catch (_) { /* ignore */ }
+    return true;
   }
 
 
@@ -856,10 +868,10 @@ export class GamecoreBridge {
   }
 
   _sparkCardInfo(meta) {
-    // The worker serializes Battle.Card.sparks as resource ids. Gamecore's native
+    // The setup spec stores card sparks as resource ids. Gamecore's native
     // createBattleCard API expects the savedata-shaped r_spark/support_r_spark objects,
-    // so rebuild those from the native tables before creating each deck card. Let the VM
-    // derive its numeric effect IDs and cost modifiers; the worker's Python fields are not VM IDs.
+    // so rebuild those from the native tables before creating each deck card and let the VM
+    // derive its numeric effect IDs and cost modifiers.
     const ids = Array.isArray(meta?.sparks) ? meta.sparks : [];
     const info = {};
     let main = null;
@@ -969,11 +981,11 @@ export class GamecoreBridge {
   }
 
   _applySpecStatuses(wt, spec) {
-    if (!spec) return;
+    if (!spec || !Array.isArray(spec.root_statuses)) return;
     const b = wt.battle;
-    const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
-    const MATHSIGN = this.mods?.MATHSIGN || this.vm.importModule("gamecore/battle/skill_effect_enums.js")?.MATHSIGN || { MATHSIGN_ADD: "MATHSIGN_ADD" };
-    const CS_ORIGIN = this.mods?.CS_ORIGIN || this.vm.importModule("gamecore/battle/continue_skill.js")?.CS_ORIGIN || { RELIC: "RELIC", BATTLE_START_CS: "BATTLE_START_CS" };
+    const csp = this.mods.ContinueSkillProc.getInstance();
+    const MATHSIGN = this.mods?.MATHSIGN || { MATHSIGN_ADD: "MATHSIGN_ADD" };
+    const CS_ORIGIN = this.mods?.CS_ORIGIN || { RELIC: "RELIC", BATTLE_START_CS: "BATTLE_START_CS" };
 
     const partyId = wt.battle.char.id;
     const resolveUnitId = (key, fallback = partyId) => {
@@ -990,67 +1002,30 @@ export class GamecoreBridge {
       return CS_ORIGIN.BATTLE_START_CS ?? CS_ORIGIN.RELIC;
     };
 
-    // v2 pre-start spec: exact depth-0 starting statuses captured during build_battle()
-    // before b.start() runs — no hardcoded status blocklist needed.
-    if (Array.isArray(spec.root_statuses)) {
-      for (const st of spec.root_statuses) {
-        const csId = String(st?.cs_id || "");
-        if (!csId || st.from_monster_init) continue;
-        let targetId = resolveUnitId(st.target, partyId);
-        const caster = resolveUnitId(st.caster, targetId);
-        const csRow = this.db.get("cs", csId);
-        const ownType = String(csRow?.own_type || "");
-        if ((ownType === "OWN_TEAM" || ownType === "OWN_TYPE_TEAM") && this.charVmToUi.has(targetId)) {
-          targetId = partyId;
-        }
-        const val = Number(st.value ?? 1);
-        const origin = resolveOrigin(st.origin);
-        const addOpts = { origin };
-        if (st.from_potential) addOpts.fromPotential = String(st.from_potential);
-        if (st.force_independent) addOpts.forceIndependent = true;
-        try {
-          const isPieceSet = st.origin === "RELIC" && (csId.startsWith("cs07_") || /\b[246]-set\b/i.test(String(st.source || "")));
-          const addedId = csp.procAddCS(wt, targetId, csId, val, caster, false, MATHSIGN.MATHSIGN_ADD, false, !isPieceSet, caster, -1, addOpts);
-          if (st.from_tactic_passive && addedId != null && b.csMap?.[addedId]) {
-            b.csMap[addedId].from_tactic_passive = st.from_tactic_passive;
-          }
-        } catch (e) {
-          this._recordWarning("root_status", `${csId}: ${e?.message || e}`);
-        }
+    // Depth-0 starting statuses from buildBattleSpec() — applied before b.start().
+    for (const st of spec.root_statuses) {
+      const csId = String(st?.cs_id || "");
+      if (!csId || st.from_monster_init) continue;
+      let targetId = resolveUnitId(st.target, partyId);
+      const caster = resolveUnitId(st.caster, targetId);
+      const csRow = this.db.get("cs", csId);
+      const ownType = String(csRow?.own_type || "");
+      if ((ownType === "OWN_TEAM" || ownType === "OWN_TYPE_TEAM") && this.charVmToUi.has(targetId)) {
+        targetId = partyId;
       }
-      return;
-    }
-
-    // Legacy spec fallback
-    const groups = [
-      { targetId: partyId, defaultCaster: partyId, statuses: spec.party?.statuses || [] },
-      ...(spec.members || []).map((m) => {
-        const vmId = this.charUiToVm.get(m.uid) ?? this.charResToVm.get(String(m.char_id || "")) ?? 1;
-        return { targetId: vmId, defaultCaster: vmId, statuses: m.statuses || [] };
-      }),
-      ...(spec.monsters || []).map((m) => {
-        const vmId = this.monUiToVm.get(m.uid) ?? 11;
-        return { targetId: vmId, defaultCaster: vmId, statuses: m.statuses || [] };
-      }),
-    ];
-    for (const g of groups) {
-      for (const st of g.statuses) {
-        const csId = String(st.cs_id || "");
-        if (!csId) continue;
-        const already = Object.values(b.csMap || {}).some(
-          (x) => x && !x.removed && Number(x.action_target_id) === g.targetId && (x.res_id === csId || x.show_cs_res_id === csId)
-        );
-        if (!already) {
-          const caster = st.caster ? resolveUnitId(st.caster, g.defaultCaster) : g.defaultCaster;
-          const val = Number(st.value ?? 1);
-          const origin = resolveOrigin(st.origin);
-          try {
-            const isPieceSet = st.origin === "RELIC" && (csId.startsWith("cs07_") || /\b[246]-set\b/i.test(String(st.source || "")));
-            csp.procAddCS(wt, g.targetId, csId, val, caster, false, MATHSIGN.MATHSIGN_ADD, false, !isPieceSet, caster, -1, { origin });
-          } catch (e) {
-            this._recordWarning("init_status", `${csId}: ${e?.message || e}`);
-          }
+      const val = Number(st.value ?? 1);
+      const origin = resolveOrigin(st.origin);
+      const addOpts = { origin };
+      if (st.from_potential) addOpts.fromPotential = String(st.from_potential);
+      if (st.force_independent) addOpts.forceIndependent = true;
+      try {
+        const isPieceSet = st.origin === "RELIC" && (csId.startsWith("cs07_") || /\b[246]-set\b/i.test(String(st.source || "")));
+        const addedId = csp.procAddCS(wt, targetId, csId, val, caster, false, MATHSIGN.MATHSIGN_ADD, false, !isPieceSet, caster, -1, addOpts);
+        if (st.from_tactic_passive && addedId != null && b.csMap?.[addedId]) {
+          b.csMap[addedId].from_tactic_passive = st.from_tactic_passive;
         }
+      } catch (e) {
+        this._recordWarning("root_status", `${csId}: ${e?.message || e}`);
       }
     }
   }
@@ -1483,7 +1458,6 @@ export class GamecoreBridge {
     wt.battle_stage_worktable.battle_stage.monsterStat = fastClone(baseMonStat);
     wt.battleInitWorktable.battle_init.monsterStat = fastClone(baseMonStat);
 
-    const isV2 = Number(spec.spec_version || 0) >= 2;
     const partyMaxHp = Math.max(1, Number(spec.party?.max_hp || 1000));
     const partyDef = Number(spec.party?.def_base ?? spec.party?.def ?? 100);
     const specMembers = (spec.members && spec.members.length)
@@ -1509,10 +1483,8 @@ export class GamecoreBridge {
       this.memberSpecByVm.set(vmId, m);
 
       const mHp = Math.max(1, Number(m.hp || Math.floor(partyMaxHp / specMembers.length)));
-      const rawCri = Number(m.cri ?? 5);
-      const rawCriDmg = Number(m.cri_dmg ?? 150);
-      const criPct = isV2 ? rawCri : (rawCri <= 1 ? rawCri * 100 : rawCri);
-      const criDmgPct = isV2 ? rawCriDmg : (rawCriDmg <= 10 ? rawCriDmg * 100 : rawCriDmg);
+      const criPct = Number(m.cri ?? 5);
+      const criDmgPct = Number(m.cri_dmg ?? 150);
 
       const atkVal = Number(m.atk_base ?? m.atk ?? 200);
       const defVal = Number(m.def_base ?? m.def ?? 80);
@@ -1758,8 +1730,7 @@ export class GamecoreBridge {
             card.eidolon_slot_type_define_id = cardInfo.eidolon_slot_type_define_id;
             deferredEid.push({ card, rids });
           }
-          if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
-          else card.card_place = CARD_PLACE.CARD_PLACE_DECK;
+          this._setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
           if (Array.isArray(stageAll)) stageAll.push(fastClone(cardInfo));
           wt.battle.deck_info.all.push(card.id);
           wt.battle.deck_info.deck.push(card.id);
@@ -1785,8 +1756,7 @@ export class GamecoreBridge {
           const id = cardSeq++;
           const cardInfo = { id, res_id: cid, char_id: cu.id };
           const card = bcp.createBattleCard(wt, cardInfo);
-          if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
-          else card.card_place = CARD_PLACE.CARD_PLACE_DECK;
+          this._setCardPlace(wt, card.id, CARD_PLACE.CARD_PLACE_DECK);
           if (Array.isArray(stageAll)) stageAll.push(fastClone(cardInfo));
           wt.battle.deck_info.all.push(card.id);
           wt.battle.deck_info.deck.push(card.id);
@@ -1934,9 +1904,7 @@ export class GamecoreBridge {
     // Match BattleProc.finishBattleAction: turnDraw() only passes a copy into sortHandCards(copy)
     // for action_card_turn_draw.hand_cards and leaves deck_info.hand in raw draw order until
     // wt.checkCards() runs (which also refreshes card availability / outlines / hand-order conds).
-    if (typeof wt.checkCards === "function") {
-      try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
-    }
+    this._refreshCards(wt);
 
     this.wt = wt;
     this.uctx = uctx;
@@ -2055,8 +2023,8 @@ export class GamecoreBridge {
     let battleInfo = null;
     if (ok && typeof bp.finishBattleAction === "function" && wt.uctx) {
       battleInfo = await bp.finishBattleAction(wt.uctx, wasGameEnd);
-    } else if (typeof wt.checkCards === "function") {
-      try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); }
+    } else {
+      this._refreshCards(wt);
     }
     if (!this._hasPendingInterrupt(wt) && typeof wt.checkCardBind === "function") {
       try { wt.checkCardBind(); } catch (err) { this._recordWarning('checkCardBind', err?.message || err); }
@@ -2398,7 +2366,7 @@ export class GamecoreBridge {
         const batchBlk = this.lastInterruptBlock;
         let batchPreSnap = null;
         if (!isReplaying && !wt.isPreview && !wt.turnEndHpPreviewing) {
-          try { batchPreSnap = this._capturePreviewSnap(); } catch (_) { batchPreSnap = null; }
+          try { batchPreSnap = this._capturePreviewSnap(); } catch (err) { this._recordWarning("snap_capture", err?.message || err); batchPreSnap = null; }
         }
         try {
         for (let i = curPicks.length; i < inPicks.length; i++) {
@@ -2422,7 +2390,7 @@ export class GamecoreBridge {
               this.logGen += 1;
               this._previewCacheKey = "";
               this._previewCache.clear();
-            } catch (_) {}
+            } catch (restoreErr) { this._recordWarning("snap_restore", restoreErr?.message || restoreErr); }
           }
           this.lastInterruptBlock = batchBlk;
           throw err;
@@ -2461,7 +2429,7 @@ export class GamecoreBridge {
     const preHistLen = this.actionHistory.length;
     let preUndoSnap = null;
     if (wantUndoSnap) {
-      try { preUndoSnap = this._capturePreviewSnap(); } catch (_) { preUndoSnap = null; }
+      try { preUndoSnap = this._capturePreviewSnap(); } catch (err) { this._recordWarning("snap_capture", err?.message || err); preUndoSnap = null; }
     }
     const pushPreUndoSnap = () => {
       if (!preUndoSnap) return;
@@ -2689,14 +2657,14 @@ export class GamecoreBridge {
         await drainActionPicks(baseAct, optArg !== undefined ? [] : action.picks);
       } else if (type === "ap" && action.ap != null) {
         wt.battle.energy = Math.max(0, Number(action.ap));
-        if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+        this._refreshCards(wt);
         recordAction({ type: "ap", ap: wt.battle.energy });
       } else if (type === "ep" && (action.ep != null || action.ap != null)) {
         const requestedEp = Number(action.ep ?? action.ap);
         if (Number.isFinite(requestedEp)) {
           const epMax = Number(wt.battle.ep_max ?? this.spec?.ep_max ?? 700);
           wt.battle.ep = Math.max(0, Math.min(epMax, Math.round(requestedEp * 100)));
-          if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+          this._refreshCards(wt);
           recordAction({ type: "ep", ep: requestedEp });
         }
       } else if (type === "ep_reroll") {
@@ -2723,12 +2691,11 @@ export class GamecoreBridge {
         }
         const card = bcp.createBattleCard(wt, { id: nextId, res_id: resId, char_id: Number(ownerVm) });
         card.created = true;
-        if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, card.id, mods.CARD_PLACE.CARD_PLACE_HAND);
-        else card.card_place = mods.CARD_PLACE.CARD_PLACE_HAND;
+        this._setCardPlace(wt, card.id, mods.CARD_PLACE.CARD_PLACE_HAND);
         wt.battle.deck_info.all.push(card.id);
         wt.battle.deck_info.hand.push(card.id);
         if (typeof wt.checkCardBind === "function") { try { wt.checkCardBind(); } catch (err) { this._recordWarning('checkCardBind', err?.message || err); } }
-        if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+        this._refreshCards(wt);
         this._emit("lab", `[lab] Added ${this.db.getCardNameText(resId)} to hand`);
         recordAction({ type: "fetch", card_id: resId, ...(ownerKey ? { owner: ownerKey } : {}) });
       } else if (type === "cancel_pending") {
@@ -2743,21 +2710,17 @@ export class GamecoreBridge {
         this._emit("lab", `[lab] Crit mode set to ${note}`);
         recordAction({ type: "lab_crit", mode: this.critMode });
       } else if (type === "lab_deck_to_discard") {
-        const bcp = mods.BattleCardProc.getInstance();
         const moved = wt.battle.deck_info.deck.splice(0);
         for (const cid of moved) {
-          if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, cid, mods.CARD_PLACE.CARD_PLACE_DISCARD);
-          else if (wt.battle.cardMap[cid]) wt.battle.cardMap[cid].card_place = mods.CARD_PLACE.CARD_PLACE_DISCARD;
+          this._setCardPlace(wt, cid, mods.CARD_PLACE.CARD_PLACE_DISCARD);
           wt.battle.deck_info.discard.push(cid);
         }
-        if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+        this._refreshCards(wt);
         this._emit("lab", `[lab] Moved ${moved.length} card(s) from deck to discard`);
         recordAction({ type: "lab_deck_to_discard" });
       } else if (type === "lab_draw") {
         const reqCount = Math.max(1, Math.min(20, Math.trunc(Number(action.count ?? 1)) || 1));
-        const bcp = mods.BattleCardProc.getInstance();
-        const { EventSystemClass } = this.vm.importModule("gamecore/contents/event_system.js");
-        const { EVENT_TYPE_COND } = this.vm.importModule("gamecore/battle/cond_event_system.js");
+        const { EventSystemClass, EVENT_TYPE_COND } = mods;
         const CP = mods.CARD_PLACE;
         const wasGameEnd = Boolean(wt.battle.game_end);
         const actCtx = this._beginBattleAction(wt);
@@ -2790,8 +2753,7 @@ export class GamecoreBridge {
           drawnIds.push(cid);
         }
         for (const cid of drawnIds) {
-          if (typeof bcp.setCardPlace === "function") bcp.setCardPlace(wt, cid, CP.CARD_PLACE_HAND, undefined, undefined, true);
-          else if (wt.battle.cardMap[cid]) wt.battle.cardMap[cid].card_place = CP.CARD_PLACE_HAND;
+          this._setCardPlace(wt, cid, CP.CARD_PLACE_HAND, undefined, undefined, true);
           EventSystemClass?.procCardEvent?.(wt, EVENT_TYPE_COND.CONDITION_CARD_DRAW, CP.CARD_PLACE_DECK, cid);
         }
         if (drawnIds.length) {
@@ -2813,8 +2775,8 @@ export class GamecoreBridge {
         let battleInfo = null;
         if (hasStart && typeof bp.finishBattleAction === "function" && wt.uctx) {
           battleInfo = await bp.finishBattleAction(wt.uctx, wasGameEnd);
-        } else if (typeof wt.checkCards === "function") {
-          try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
+        } else {
+          this._refreshCards(wt);
         }
         const blocks = battleInfo?.action_blocks || wt.battle.action_blocks || [];
         if (blocks.length) this._consumeActionBlocks(blocks, actCtx);
@@ -2868,8 +2830,8 @@ export class GamecoreBridge {
           let battleInfo = null;
           if (hasStart && typeof bp.finishBattleAction === "function" && wt.uctx) {
             battleInfo = await bp.finishBattleAction(wt.uctx, wasGameEnd);
-          } else if (typeof wt.checkCards === "function") {
-            try { wt.checkCards(); } catch (err) { this._recordWarning("checkCards", err?.message || err); }
+          } else {
+            this._refreshCards(wt);
           }
           const blocks = battleInfo?.action_blocks || wt.battle.action_blocks || [];
           if (blocks.length) this._consumeActionBlocks(blocks, actCtx);
@@ -2891,7 +2853,7 @@ export class GamecoreBridge {
           if (action.hp != null) ch[STAT_TYPE.S_CURRENT_HP] = Math.max(0, Math.min(Number(ch[STAT_TYPE.S_HP] || 1), Number(action.hp)));
           if (action.shield != null) ch[STAT_TYPE.S_CURRENT_SHIELD] = Math.max(0, Number(action.shield));
         }
-        if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+        this._refreshCards(wt);
         recordAction({ ...action });
       } else if (type === "lab_mon" && action.target != null) {
         const vmId = this.monUiToVm.get(String(action.target)) ?? Number(action.target);
@@ -2909,14 +2871,14 @@ export class GamecoreBridge {
             m.ego_field_value = Math.max(0, Number(action.tenacity));
             if (m.ego_field_value > 0) m.ego_breaked = false;
           }
-          if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+          this._refreshCards(wt);
           recordAction({ ...action });
         }
       } else if (type === "lab_immortal") {
         this.immortal = action.enabled !== undefined ? Boolean(action.enabled) : !this.immortal;
         recordAction({ type: "lab_immortal", enabled: this.immortal });
       } else if (type === "lab_cs" && action.cs_id) {
-        const csp = this.vm.importModule("gamecore/contents/continue_skill_proc.js").ContinueSkillProc.getInstance();
+        const csp = mods.ContinueSkillProc.getInstance();
         const partyId = wt.battle.char.id;
         const tKey = String(action.target || "party");
         const targetId = tKey === "party" ? partyId : (this.charUiToVm.get(tKey) ?? this.monUiToVm.get(tKey) ?? partyId);
@@ -2943,7 +2905,7 @@ export class GamecoreBridge {
           const sign = isSet ? (MATHSIGN.MATHSIGN_SET ?? "MATHSIGN_SET") : (MATHSIGN.MATHSIGN_ADD ?? "MATHSIGN_ADD");
           csp.procAddCS(wt, targetId, csId, val, targetId, false, sign, false, false, targetId, -1, { origin: CS_ORIGIN.CHEAT ?? "CHEAT" });
         }
-        if (typeof wt.checkCards === "function") { try { wt.checkCards(); } catch (err) { this._recordWarning('checkCards', err?.message || err); } }
+        this._refreshCards(wt);
         recordAction({ ...action });
       } else {
         throw new Error(`Action "${type}" is not yet supported by gamecore VM`);
@@ -2959,7 +2921,7 @@ export class GamecoreBridge {
           this.logGen += 1;
           this._previewCacheKey = "";
           this._previewCache.clear();
-        } catch (_) {}
+        } catch (restoreErr) { this._recordWarning("snap_restore", restoreErr?.message || restoreErr); }
       }
       throw err;
     } finally {
@@ -3009,7 +2971,7 @@ export class GamecoreBridge {
     const popped = this.actionHistory[this.actionHistory.length - 1];
     const targetLen = this.actionHistory.length - 1;
     let afterSnap = null;
-    try { afterSnap = this._capturePreviewSnap({ includeRedo: false }); } catch (_) { afterSnap = null; }
+    try { afterSnap = this._capturePreviewSnap({ includeRedo: false }); } catch (err) { this._recordWarning("snap_capture", err?.message || err); afterSnap = null; }
     const preLogBeforeRestore = this.log.slice();
     const nextRedo = [...this.redoStack, popped];
     const usedSnap = await this._restoreToHistory(targetLen, nextRedo);
@@ -3033,7 +2995,7 @@ export class GamecoreBridge {
       }
       this._undoStack.push({ histLen: preLen, snap: preSnap });
       if (this._undoStack.length > this._undoMax) this._undoStack.shift();
-    } catch (_) {}
+    } catch (err) { this._recordWarning("snap_capture", err?.message || err); }
     if (isWrapped) {
       const baseLogLen = this.log.length;
       const baseHistLen = this.actionHistory.length;
@@ -3323,7 +3285,7 @@ export class GamecoreBridge {
         const cCost = Number(c.cost_result ?? c.cost ?? 0);
         if (Number.isFinite(cCost) && cCost > 0 && Number(b.energy ?? 0) < cCost) {
           b.energy = cCost;
-          try { wt.checkCards?.(); } catch (_) {}
+          this._refreshCards(wt);
         }
         await this.performAction(
           { type: "play", uid: cid, ...(target ? { target } : {}) },
@@ -3665,7 +3627,7 @@ export class GamecoreBridge {
         );
         const missing = spM.keywords.map((k) => String(k || "")).filter((id) => id && id !== "none" && !haveIds.has(id));
         if (missing.length) {
-          const csp = this.vm?.importModule?.("gamecore/contents/continue_skill_proc.js")?.ContinueSkillProc?.getInstance?.();
+          const csp = this.mods?.ContinueSkillProc?.getInstance?.();
           const MATHSIGN = this.mods?.MATHSIGN || { MATHSIGN_ADD: "MATHSIGN_ADD" };
           const CS_ORIGIN = this.mods?.CS_ORIGIN || { BATTLE_START_CS: "BATTLE_START_CS", RELIC: "RELIC" };
           const origin = CS_ORIGIN.BATTLE_START_CS ?? CS_ORIGIN.RELIC;
@@ -4696,7 +4658,7 @@ export class GamecoreBridge {
     }
 
     if (!opts?.skipLiveCards && !this.wt?.isPreview && !this.wt?.turnEndHpPreviewing) {
-      try { this._enrichLiveCardNumbers(hand, epState.slots, monsters); } catch (_) {}
+      try { this._enrichLiveCardNumbers(hand, epState.slots, monsters); } catch (err) { this._recordWarning("live_card_numbers", err?.message || err); }
     }
 
     return {
@@ -4974,13 +4936,7 @@ export class GamecoreBridge {
 
     // Resolve common ego string (EGO_NARCISSISM / EGO_NORMS / etc.) matching target.ego_field_egos
     const bcp = this.mods?.BattleCardProc?.getInstance?.();
-    const cp = this._cpInst || (this._cpInst = (() => {
-      try {
-        return this.vm?.importModule?.("gamecore/contents/contents_proc.js")?.ContentsProc?.getInstance?.() || null;
-      } catch {
-        return null;
-      }
-    })());
+    const cp = this._cpInst || (this._cpInst = this.mods?.ContentsProc?.getInstance?.() || null);
     let cardEgoCommon = null;
     if (cardId != null && typeof bcp?.getEgo === "function") {
       try { cardEgoCommon = bcp.getEgo(wt, cardId); } catch {}
@@ -5055,13 +5011,7 @@ export class GamecoreBridge {
     if (weakAlways.some(matchesPassive)) return true;
 
     if (isMonsterTarget) {
-      const csp = this._cspInst || (this._cspInst = (() => {
-        try {
-          return this.vm?.importModule?.("gamecore/contents/continue_skill_proc.js")?.ContinueSkillProc?.getInstance?.() || null;
-        } catch {
-          return null;
-        }
-      })());
+      const csp = this._cspInst || (this._cspInst = this.mods?.ContinueSkillProc?.getInstance?.() || null);
       const takeAlways = query(targetObj.id, "SKILL_EFF_EGO_ATTACK_TAKE_ALWAYS", { charId: targetObj.id, casterId: vmId });
       if (takeAlways.some((psk) => {
         if (!isActivePassive(psk)) return false;
@@ -5094,10 +5044,8 @@ export class GamecoreBridge {
    */
   _getSep() {
     if (this._sepInst) return this._sepInst;
-    try {
-      const Cls = this.vm?.modules?.get("gamecore/contents/skill_effect_proc.js")?.ns?.SkillEffectProc;
-      return (this._sepInst = Cls ? (typeof Cls.getInstance === "function" ? Cls.getInstance() : new Cls()) : null);
-    } catch { return null; }
+    const Cls = this.mods?.SkillEffectProc;
+    return (this._sepInst = Cls ? (typeof Cls.getInstance === "function" ? Cls.getInstance() : new Cls()) : null);
   }
 
   _readPassiveVal(wt, sep, sk, er, cs, ctx = null) {

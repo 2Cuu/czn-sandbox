@@ -14,7 +14,7 @@
  * recorded via `bridge._recordUnknownAction(type, action)`.
  */
 
-export const HIDDEN_LOG_SHOW_TYPES = new Set([
+const HIDDEN_LOG_SHOW_TYPES = new Set([
   "SHOW_TYPE_NONE",
   "SHOW_TYPE_OUTLINE",
   "SHOW_TYPE_ICON_NOT_LOG",

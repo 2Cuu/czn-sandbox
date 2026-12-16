@@ -11,7 +11,7 @@
 const CSB = (() => {
   const cache = {};
   const bq = () => (typeof ART !== "undefined" && ART.build) ? "&b=" + encodeURIComponent(ART.build) : "";
-  const imgUrl = p => p ? "api/art/img?path=" + encodeURIComponent(p) + bq() : "";
+  const imgUrl = p => p ? "api/art/img?path=" + encodeURIComponent(p).replace(/'/g, "%27") + bq() : "";
   function load(path){
     const k = path + "|" + bq();
     if(!cache[k]) cache[k] = fetch("api/art/data?path=" + encodeURIComponent(path) + bq())
@@ -216,5 +216,5 @@ const CSB = (() => {
     if(!el) return; const p = el.dataset[state] || el.dataset.normal; paint(el, p, null);
     el.style.pointerEvents = state === "disabled" ? "none" : "auto"; el.classList.toggle("dis", state === "disabled");
   }
-  return {load, build, text, fit, fitText, autoFit, paint, paint9, texSize, setButton, setPercent, richText, imgUrl, font, fontOf};
+  return {load, build, text, fit, paint, setButton, setPercent, richText, imgUrl, font, fontOf};
 })();

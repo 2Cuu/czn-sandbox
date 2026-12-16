@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.6";
+import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.7";
 
 const dec = new TextDecoder();
 
@@ -19,7 +19,7 @@ const dec = new TextDecoder();
  * Default column values merged when promoting `monster_card` rows into the unified `card`
  * table so `gamecore/` card helpers never hit missing-column undefined lookups.
  */
-export const MONSTER_CARD_AS_CARD_DEFAULTS = Object.freeze({
+const MONSTER_CARD_AS_CARD_DEFAULTS = Object.freeze({
   id: "", name: "", desc: "", desc_outgame: "", card_skin_set: "", type: "",
   card_category: "", rarity: "", ego_type: "", talent: "", cost: 0,
   r_spark_replace_cost: "", link_skill_eff_id: "", reward_tag: "", reward_ratio: 0,

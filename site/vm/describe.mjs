@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.6';
-import { gearStats } from './domain_core.mjs?v=0.2.6';
-import { gFloor, gRound } from './stages.mjs?v=0.2.6';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.7';
+import { gearStats } from './domain_core.mjs?v=0.2.7';
+import { gFloor, gRound } from './stages.mjs?v=0.2.7';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -22,14 +22,14 @@ export const EGO_COMMON = {
   OWNER: 'EGO_OWNER', EGO_OWNER: 'EGO_OWNER',
   ALL: 'EGO_ALL', EGO_ALL: 'EGO_ALL',
 };
-export const COUNTED_TALENTS = {
+const COUNTED_TALENTS = {
   TALENT_EXHAUST: 'exhaust_count',
   TALENT_REMOVE: 'remove_count',
   TALENT_RECALL: 'recall_count',
 };
 const _NUMBERED_TAL = /^(TALENT_(?:EXHAUST|REMOVE|RECALL|CONNECT))_(\d+)$/;
 
-export function talentBase(t) {
+function talentBase(t) {
   const m = _NUMBERED_TAL.exec(t || '');
   return m ? [m[1], Number(m[2])] : [t || '', 0];
 }
@@ -46,7 +46,7 @@ export function fmtNum(v) {
   if (Math.abs(f - Math.round(f)) < 1e-12) return String(Math.round(f));
   return String(Number(f.toPrecision(6)));
 }
-export function mathSign(sign, a, b) {
+function mathSign(sign, a, b) {
   const s = sign || 'MATHSIGN_NONE';
   if (s.startsWith('MATHSIGN_ADD_MAX_')) return a + Math.min(b, num(s.slice(s.lastIndexOf('_') + 1), 0));
   switch (s) {
@@ -73,7 +73,7 @@ function humanize(s) {
   return clean ? clean[0].toUpperCase() + clean.slice(1).toLowerCase() : '';
 }
 
-export function baseCardId(cid) {
+function baseCardId(cid) {
   return String(cid || '').replace(/(_rsp\d|_pot)?(_lbk)?$/, '');
 }
 
@@ -173,12 +173,12 @@ const SORT_RESTRICTIONS = {
   SORT_TABOO: ['RESTRICT_REMOVE', 'RESTRICT_BANISH'],
   SORT_MEMORY: ['RESTRICT_TRANSFORM'],
 };
-export function isCardRestricted(sort, talents, restrict) {
+function isCardRestricted(sort, talents, restrict) {
   for (const t of talents || []) if (TALENT_RESTRICTIONS[t]?.includes(restrict)) return true;
   return Boolean(sort && SORT_RESTRICTIONS[sort]?.includes(restrict));
 }
 
-export function evalCal(expr) {
+function evalCal(expr) {
   const s = String(expr || '').trim();
   if (!s) return null;
   let i = 0;
@@ -227,24 +227,24 @@ export function evalCal(expr) {
 // seasons.py
 // ============================================================================
 
-export const T_REWARD = 'eidolon_card_define@eidolon_card_reward';
-export const T_SLOT = 'eidolon_card_define@eidolon_card_slot_info';
-export const T_COMB = 'eidolon_card_define@eidolon_card_illust_comb';
-export const T_SLOT_TYPE = 'eidolon_card_define@eidolon_slot_type_define';
-export const T_SYN = 'synergy_define@synergy_define';
-export const T_RR = 'relic_reinforce@relic_reinforce';
-export const T_RR_TYPE = 'relic_reinforce@relic_reinforce_type_define';
-export const T_TABOO = 'taboo_penalty@taboo_penalty';
-export const T_ARCH_SEASON = 'archive_card(season)@archive_card';
-export const T_MEM_GRADE = 'memory_grade_define@memory_grade_define';
+const T_REWARD = 'eidolon_card_define@eidolon_card_reward';
+const T_SLOT = 'eidolon_card_define@eidolon_card_slot_info';
+const T_COMB = 'eidolon_card_define@eidolon_card_illust_comb';
+const T_SLOT_TYPE = 'eidolon_card_define@eidolon_slot_type_define';
+const T_SYN = 'synergy_define@synergy_define';
+const T_RR = 'relic_reinforce@relic_reinforce';
+const T_RR_TYPE = 'relic_reinforce@relic_reinforce_type_define';
+const T_TABOO = 'taboo_penalty@taboo_penalty';
+const T_ARCH_SEASON = 'archive_card(season)@archive_card';
+const T_MEM_GRADE = 'memory_grade_define@memory_grade_define';
 
 export const DESIRE_TALENTS = ['TALENT_EXPLORATION', 'TALENT_CONTROL', 'TALENT_POSSESSION', 'TALENT_SURVIVAL'];
-export const DESIRE_NAMES = {
+const DESIRE_NAMES = {
   TALENT_EXPLORATION: 'Inquiry', TALENT_CONTROL: 'Control',
   TALENT_POSSESSION: 'Claim', TALENT_SURVIVAL: 'Survival',
 };
-export const DES = 'des:';
-export const SEASON_NAMES = {
+const DES = 'des:';
+const SEASON_NAMES = {
   0: 'No season', 1: 'Season 1 · Forbidden', 2: "Season 2 · God's Hammer",
   3: 'Season 3 · Persona', 4: 'Season 4 · Desire', 5: 'Season 5 · Memory',
 };
@@ -269,17 +269,17 @@ export function reward(src, rid) {
   if (!rid || String(rid).startsWith(DES) || !String(rid).includes('_')) return null;
   return _srow(src, T_REWARD, rid);
 }
-export function isExtra(src, sid) { return Boolean(sid) && (String(sid).startsWith(DES) || reward(src, sid) !== null); }
+function isExtra(src, sid) { return Boolean(sid) && (String(sid).startsWith(DES) || reward(src, sid) !== null); }
 export function desireId(talent, n) { return `${DES}${talent}:${Math.trunc(Number(n) || 0)}`; }
-export function desireName(talent) { return DESIRE_NAMES[talent] || talent; }
-export function iconPath(name) {
+function desireName(talent) { return DESIRE_NAMES[talent] || talent; }
+function iconPath(name) {
   if (!name || name === 'none') return '';
   return name.startsWith('icon_eidolon') ? `card/${name}.sct` : `img/${name}.sct`;
 }
-export function desireIcon(talent) {
+function desireIcon(talent) {
   return 'buff/icon_buff_desire_' + String(talent).replace('TALENT_', '').toLowerCase() + '.sct';
 }
-export function personaName(src, card) {
+function personaName(src, card) {
   const types = [];
   for (const s of card.sparks || []) { const r = reward(src, s); if (r) types.push(r.link_eidolon_slot_type_define_id || ''); }
   if (!types.length) return null;
@@ -287,8 +287,8 @@ export function personaName(src, card) {
   const r = _srow(src, T_COMB, key);
   return r ? (_stext(src, r.name) || null) : null;
 }
-export function rewardText(src, rid) { const r = reward(src, rid); return (r ? _stext(src, r.desc) : '') || rid; }
-export function rewardPlain(src, rid) {
+function rewardText(src, rid) { const r = reward(src, rid); return (r ? _stext(src, r.desc) : '') || rid; }
+function rewardPlain(src, rid) {
   const r = reward(src, rid) || {};
   const data = gameDataFor(src);
   let text = rewardText(src, rid);
@@ -299,7 +299,7 @@ export function rewardPlain(src, rid) {
   }
   return _plainSea(text, data);
 }
-export function applySeason(data, card, sid) {
+function applySeason(data, card, sid) {
   if (sid.startsWith(DES)) {
     const parts = sid.split(':');
     if (parts.length !== 3) return [`Desire level ${JSON.stringify(sid)} unreadable`];
@@ -348,21 +348,21 @@ export function checkCard(cat, cardId, rids, klass, name) {
   }
   return out;
 }
-export function personaSlots(cat) {
+function personaSlots(cat) {
   const out = {};
   for (const r of _srows(cat, T_SLOT)) out[r.link_card_id] = intNum(r.eidolon_card_slot, 2);
   return out;
 }
-export function tagSeason(row) {
+function tagSeason(row) {
   for (const t of lst(row?.link_extra_tag_id)) { const m = /^ds0*(\d+)$/.exec(String(t)); if (m) return Number(m[1]); }
   return null;
 }
-export function tagBannedSeasons(row) {
+function tagBannedSeasons(row) {
   const out = [];
   for (const t of lst(row?.link_extra_tag_id)) { const m = /^ds0*(\d+)_ban$/.exec(String(t)); if (m) out.push(Number(m[1])); }
   return out;
 }
-export function cardSeasons(src) {
+function cardSeasons(src) {
   const cat = _catOf(src);
   if (cat.extras._cardSeasons) return cat.extras._cardSeasons;
   const out = {};
@@ -377,7 +377,7 @@ export function cardSeason(src, cardId) {
   return s !== undefined ? s : tagSeason(_srow(src, 'card', cardId));
 }
 export function itemSeason(src, relicId) { return tagSeason(_srow(src, 'relic', relicId)); }
-export function rrSeason(src, rid) {
+function rrSeason(src, rid) {
   const r = _srow(src, T_RR, rid) || {};
   const kind = r.reinforce_type || '';
   const t = _srow(src, T_RR_TYPE, kind) || {};
@@ -404,7 +404,7 @@ export function desireCard(src, cardId) {
   return native ? { native, level: Number(m[2]), base: m[1], max: DESIRE_MAX } : null;
 }
 export function desireDefault(info) { return { [info.native]: info.level }; }
-export function desireRules(info, counts) {
+function desireRules(info, counts) {
   const tot = Object.values(counts || {}).reduce((s, v) => s + intNum(v, 0), 0);
   const out = [];
   if (intNum(counts?.[info.native], 0) < 1) out.push(`needs at least 1 ${desireName(info.native)}`);
@@ -412,7 +412,7 @@ export function desireRules(info, counts) {
   if (tot !== info.level) out.push(`Desire total ${tot} but the card is level ${info.level}`);
   return out;
 }
-export function luxUmbraCap(src) { return intNum((gameDataFor(src).cs('eid_lux_amt') || {}).overlay_value_max, 5); }
+function luxUmbraCap(src) { return intNum((gameDataFor(src).cs('eid_lux_amt') || {}).overlay_value_max, 5); }
 export function luxUmbra(cat, cards, gear) {
   const n = { lux: 0, umbra: 0 };
   for (const ent of cards || []) {
@@ -557,7 +557,7 @@ export function isSignatureVersion(data, baseId, versionId) {
   return gameDataFor(data).rows('card_r_spark', { link_card_id: baseId })
     .some(r => r.change_link_card_id === versionId && String(r.id || '').startsWith('rsp'));
 }
-export function matchCosts(data, baseRow, versionRow, main, { divine = false } = {}) {
+function matchCosts(data, baseRow, versionRow, main, { divine = false } = {}) {
   if (!divine) {
     const rep = lst(baseRow.r_spark_replace_cost).filter(x => /^-?\d+$/.test(String(x))).map(x => intNum(x)).filter(x => x >= 0);
     return rep.length ? rep : [intNum(baseRow.cost, 0)];
@@ -603,7 +603,7 @@ export function eligible(data, baseId, sid, { versionId = null, klass = null, ma
   if (cls.length && klass && !cls.includes(klass)) why.push(`class ${klass} not in [${cls.join(', ')}]`);
   return why;
 }
-export function addTalent(card, t) {
+function addTalent(card, t) {
   const [base, n] = talentBase(t), attr = COUNTED_TALENTS[base];
   const have = card.talents.filter(x => talentBase(x)[0] === base);
   if (attr && have.length) {
@@ -674,7 +674,7 @@ export function applySparks(data, card, ids) {
   }
   return notes;
 }
-export function sparkText(data, sid) {
+function sparkText(data, sid) {
   const d = gameDataFor(data);
   if (String(sid).startsWith(DES)) { const p = String(sid).split(':'); return p.length === 3 ? `Desire: ${desireName(p[1])} x${p[2]}` : sid; }
   if (reward(d, sid)) return rewardPlain(d, sid);
@@ -778,12 +778,12 @@ export function divineMeta(data, spIds) {
 // describe.py
 // ============================================================================
 
-export const FIELD_COL = {
+const FIELD_COL = {
   ev: 'eff_value', ecv: 'eff_count_value', ectc: 'eff_card_target_count',
   ecdv0: 'eff_condition_value_0', ecdv1: 'eff_condition_value_1',
   ecdcv0: 'eff_condition_count_value_0', ecdcv1: 'eff_condition_count_value_1', run_pct: 'run_pct',
 };
-export const COEFF_PCT = new Set([
+const COEFF_PCT = new Set([
   'SKILL_EFF_NIHILUM_META_DMG', 'SKILL_EFF_DMG', 'SKILL_EFF_EXTRA_DMG', 'SKILL_EFF_DMG_IGNORE_COND',
   'SKILL_EFF_SHIELD', 'SKILL_EFF_EXTRA_SHIELD', 'SKILL_EFF_SHIELD_IGNORE_COND',
   'SKILL_EFF_CURE', 'SKILL_EFF_CURE_IGNORE_COND',

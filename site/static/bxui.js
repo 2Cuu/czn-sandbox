@@ -325,7 +325,7 @@ const BX = (() => {
     inp.onchange = () => ap(inp.value); d.querySelector(".mi").onclick = () => ap(val - 1); d.querySelector(".pl").onclick = () => ap(val + 1);
     return d;
   }
-  return {nav, wireNav, go, gear, gearOf, gIcon, stepper, pips, portrait, charOf, EQT, engPick};
+  return {nav, wireNav, gear, stepper, pips, charOf, engPick};
 })();
 
 // B149: old-season extras meta (Persona engravings, Desire keywords, gear engravings, Forbidden pairs), /api/seasons/meta

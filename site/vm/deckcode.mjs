@@ -2,8 +2,8 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.2.6';
-import { ownCardBases } from './setup_spec.mjs?v=0.2.6';
+import { lst } from './catalog.mjs?v=0.2.7';
+import { ownCardBases } from './setup_spec.mjs?v=0.2.7';
 
 const ENC = new TextEncoder();
 const KEY = 'ssr.bp.codec.v2';
@@ -219,7 +219,7 @@ function wblk(dat, out, final, syms, lf, df, eb, li, bs, bl, p) {
 
 const DEO = [65540, 131080, 131088, 131104, 262176, 1048704, 1048832, 2114560, 2117632];
 
-export function deflateSync(input, dict = null, level = 6) {
+function deflateSync(input, dict = null, level = 6) {
   let dat = input instanceof Uint8Array ? input : new Uint8Array(input);
   let wi = 0;
   if (dict && dict.length) {
@@ -283,7 +283,7 @@ export function deflateSync(input, dict = null, level = 6) {
 }
 
 // ---- RFC 1951 raw INFLATE with preset dictionary ----
-export function inflateSync(dat, dict = null, maxOut = MAX_BODY) {
+function inflateSync(dat, dict = null, maxOut = MAX_BODY) {
   const sl = dat.length, dl = dict ? dict.length : 0;
   const buf = new Uint8Array(dl + maxOut + 1);
   if (dl) buf.set(dict, 0);
@@ -441,7 +441,7 @@ class Reader {
   }
 }
 
-export function encodeRaw(charId, cards) {
+function encodeRaw(charId, cards) {
   if (cards.length > MAX_CARDS) throw new DeckCodeError(`too_many_build_preset_cards:${cards.length}`);
   const w = new Writer();
   w.uint(Number(charId)); w.uint(cards.length);

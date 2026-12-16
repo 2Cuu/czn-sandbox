@@ -9,8 +9,7 @@
 //                        middle = card faces; hover = details, click = add a copy (flash)
 //                        right  = the hovered card big, its kind / Faint Memory points / keywords / text, copies in
 //                                 the deck, Add button
-// (#pkGroups, not #poolTabs: theme.js skins #poolTabs buttons as the old orange tabs)
-// Data and rules stay in index.html: /api/builder/epiphanies (every Epiphany + why, B54), /api/builder/pool, bldSet.
+// Data and rules stay in app.html: /api/builder/epiphanies (every Epiphany + why, B54), /api/builder/pool, bldSet.
 "use strict";
 const PICKUI = (() => {
   const E = {i: 0, k: "neutral", o: null, filt: "game", god: "", q: "", hov: null, seq: 0};
@@ -300,7 +299,7 @@ const PICKUI = (() => {
     const box = $("#poolOpts"), keep = box.scrollTop;
     box.innerHTML = g.lazy ? `<div class="bx-empty">${P.otherPending.has(g) ? "Loading other cards…" : P.otherErrors.has(g) ? "Could not load cards. Select Other to retry." : "Select Other to load cards."}</div>` : shown.length ? shown.map((c, k) => { const v = Object.assign({}, c, {uid: "pool" + k, playable: true, base_cost: c.cost, art: c.art || {}}), n = copies(c.id);
       const off = c.season != null && m.season != null && c.season !== m.season;
-      return `<div class="bslot pcard ${P.hov === c.id ? "hov" : ""}" data-add="${esc(c.id)}">${cardHtml(v, true)}<div class="pcap"><b>${c.points}</b> pt${c.season != null ? ` · <span class="${off ? "warn" : ""}">S${c.season}</span>` : ""}${n ? ` · <span class="pk-in">${n} in deck</span>` : ""}${c.note ? ` · <span class="warn">note</span>` : ""}</div></div>`; }).join("")
+      return `<div class="bslot pcard ${P.hov === c.id ? "hov" : ""}" data-add="${esc(c.id)}">${cardHtml(v, true)}<div class="pcap"><b>${c.points}</b> pt${c.season != null ? ` · <span class="${off ? "warn" : ""}">S${esc(c.season)}</span>` : ""}${n ? ` · <span class="pk-in">${n} in deck</span>` : ""}${c.note ? ` · <span class="warn">note</span>` : ""}</div></div>`; }).join("")
       : `<div class="bx-empty">Nothing matches.${hasFilter ? ` <br><button type="button" class="pk-fclr pk-fclr-e" style="margin-top:8px">Clear filters</button>` : ""}</div>`;
     const eclr = box.querySelector(".pk-fclr-e"); if(eclr) eclr.onclick = clearPoolFilters;
     box.scrollTop = keep;
@@ -335,5 +334,5 @@ const PICKUI = (() => {
         <div class="bx-acts"><button class="bx-pri pk-add">Add to deck</button></div></div>`;
     det.querySelector(".pk-add").onclick = () => add(c.id, $("#poolOpts").querySelector(`[data-add="${CSS.escape(c.id)}"]`));
   }
-  return {epi, pool, paintEpi, paintPool};
+  return {epi, pool};
 })();

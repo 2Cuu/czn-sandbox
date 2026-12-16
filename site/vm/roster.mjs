@@ -1,15 +1,15 @@
 // Playable roster and stage menu builders (playable combatants, story stages,
 // simulation menu, challenge menu: Tower, Hyperspace, Arena, Trials, FSO, ND, Great Rift).
 
-import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.2.6';
-import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.2.6';
-import * as S from './stages.mjs?v=0.2.6';
+import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.2.7';
+import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.2.7';
+import * as S from './stages.mjs?v=0.2.7';
 
-export const T_BASE = 'char_base@char_base';
-export const T_COMBATANT = 'char_base@char_combatant';
-export const T_NODE = 'story_map(battle)@story_map_node';
-export const T_CHAPTER = 'story_map(battle)@story_map_chapter';
-export const DECK_COLS = [
+const T_BASE = 'char_base@char_base';
+const T_COMBATANT = 'char_base@char_combatant';
+const T_NODE = 'story_map(battle)@story_map_node';
+const T_CHAPTER = 'story_map(battle)@story_map_chapter';
+const DECK_COLS = [
   'start_1_link_card_id', 'start_2_link_card_id', 'start_3_link_card_id', 'start_4_link_card_id',
   'spark_card_1_link_card_id', 'spark_card_2_link_card_id', 'spark_card_3_link_card_id', 'spark_card_4_link_card_id',
 ];

@@ -172,6 +172,5 @@ const MOBHUD = (() => {
     const v = lost > 0 ? lost : 0; if((e.pv || 0) === v) return;
     e.pv = v; if(e.m) try{ drive(e, e.m, lastCtx); }catch(err){ console.warn("[mobhud] preview", err); }
   }
-  function reset(){ for(const e of cache.values()) e.box.remove(); cache.clear(); }
-  return {sync, place, preview, reset, origin};
+  return {sync, place, preview, origin};
 })();

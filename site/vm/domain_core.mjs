@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.2.6';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.2.7';
 
 const _td = new TextDecoder('utf-8');
 
@@ -34,7 +34,7 @@ function incTotal(steps, upto, first) {
   return out;
 }
 
-export function minAscendForLevel(level, maxLevelByAscend, maxLevel = null) {
+function minAscendForLevel(level, maxLevelByAscend, maxLevel = null) {
   const keys = Object.keys(maxLevelByAscend).map(Number).sort((a, b) => a - b);
   for (const a of keys) {
     if (level <= maxLevelByAscend[a]) return a;
@@ -45,7 +45,7 @@ export function minAscendForLevel(level, maxLevelByAscend, maxLevel = null) {
   throw new Error(`level ${level} exceeds every ascension cap`);
 }
 
-export function combatantStats(base, { level, ascend, friendship, levelInc, ascendInc, friendshipInc, maxLevelByAscend = null, maxLevel = null }) {
+function combatantStats(base, { level, ascend, friendship, levelInc, ascendInc, friendshipInc, maxLevelByAscend = null, maxLevel = null }) {
   if (maxLevelByAscend) {
     const keys = Object.keys(maxLevelByAscend).map(Number);
     const maxA = keys.length ? Math.max(...keys) : ascend;
@@ -86,7 +86,7 @@ export function layeredStat(base, {
 // domain/combatants.py
 // ============================================================================
 
-export const T_COMBATANT = 'char_base@char_combatant';
+const T_COMBATANT = 'char_base@char_combatant';
 const T_LEVEL = 'char_base@combatant_level';
 const T_ASCEND = 'char_base@combatant_ascend';
 const T_ASCEND_CAP = 'char_growth@char_ascend';
@@ -205,11 +205,11 @@ export function forcedKeywordsForWave(comp, waveI) {
   return rawList(raw);
 }
 
-export function canApplyKeyword(monsterRow) {
+function canApplyKeyword(monsterRow) {
   return String(monsterRow?.link_model_define_id || '') !== AETHER_GLUTTON_MODEL_DEFINE_ID;
 }
 
-export function keywordRow(cat, kwId) {
+function keywordRow(cat, kwId) {
   if (!kwId || kwId === 'none') return null;
   return cat.row(T_KW, String(kwId));
 }
@@ -264,7 +264,7 @@ function groupNums(v) {
   return s.split(',').map(x => num(x.trim(), 0));
 }
 
-export function monsterGroupWeights(row, counts = null) {
+function monsterGroupWeights(row, counts = null) {
   const ids = lst(row.link_monster_id);
   const dflt = groupNums(row.default_ratio);
   const rev = groupNums(row.revision_ratio);
@@ -416,21 +416,21 @@ export function encounterFights(cat, encounter, simulationsById = null) {
 // domain/gear.py
 // ============================================================================
 
-export const T_RELIC = 'relic';
+const T_RELIC = 'relic';
 const T_EQ_STAT = 'equip_stat_define@equip_stat_define';
 const T_RR = 'relic_reinforce@relic_reinforce';
-export const SLOT_STAT = { EQUIP_WEAPON: 'atk', EQUIP_ARMOR: 'def', EQUIP_ACC: 'hp' };
-export const SLOT_NAME = { EQUIP_WEAPON: 'Weapon', EQUIP_ARMOR: 'Armor', EQUIP_ACC: 'Accessory' };
+const SLOT_STAT = { EQUIP_WEAPON: 'atk', EQUIP_ARMOR: 'def', EQUIP_ACC: 'hp' };
+const SLOT_NAME = { EQUIP_WEAPON: 'Weapon', EQUIP_ARMOR: 'Armor', EQUIP_ACC: 'Accessory' };
 const SLOT_ORDER = ['EQUIP_WEAPON', 'EQUIP_ARMOR', 'EQUIP_ACC'];
 const NB_STAT = new Set(['EFF_STAT_UP_OWNER', 'EFF_STAT_UP_TEAM']);
-export const NB_RUN_ONLY = {
+const NB_RUN_ONLY = {
   EFF_COMBATANT_SPARK: 'Epiphany for the equipped combatant',
   EFF_CARD_SPARK_GOD_RANDOM: 'random Divine Epiphany for the equipped combatant',
   EFF_COMBATANT_SPARK_PIECE_OWNER: 'Epiphany for the combatant',
 };
 const RARITY_ORDER = { RARITY_UNIQUE: 0, RARITY_LEGEND: 1, RARITY_RARE: 2, RARITY_UNCOMMON: 3, RARITY_COMMON: 4 };
 
-export function constMeta(cat, key, defVal) {
+function constMeta(cat, key, defVal) {
   for (const t of ['constant_metagame@constant_meta', 'constant_meta']) {
     const r = cat.row(t, key);
     if (r && r.value !== undefined && r.value !== null && r.value !== '') return num(r.value, defVal);
@@ -438,7 +438,7 @@ export function constMeta(cat, key, defVal) {
   return defVal;
 }
 
-export function isEquipment(r) {
+function isEquipment(r) {
   return r && r.relic_category === 'EQUIPMENT' && (r.relic_type in SLOT_STAT) && !String(r.id || '').includes('test');
 }
 
@@ -466,7 +466,7 @@ function gearDesc(cat, r, star) {
   return t;
 }
 
-export function allNbRows(cat) {
+function allNbRows(cat) {
   if (cat.extras._nbRows) return cat.extras._nbRows;
   const m = new Map();
   for (const t of cat.tableNames('*@nb_eff')) {
@@ -476,7 +476,7 @@ export function allNbRows(cat) {
   return m;
 }
 
-export function gearNbParts(cat, r, star) {
+function gearNbParts(cat, r, star) {
   const nb = allNbRows(cat);
   const vals = lst(r[`s${star}_nb_eff_value`]);
   const out = [];
@@ -655,7 +655,7 @@ export function gearStats(cat, gear) {
 // domain/partners.py
 // ============================================================================
 
-export const T_PARTNER = 'partner_base@char_partner';
+const T_PARTNER = 'partner_base@char_partner';
 const T_PARTNER_BASE = 'partner_base@char_base';
 const T_SUPPORTER_INFO = 'supporter_info@supporter_info';
 
@@ -709,7 +709,7 @@ function partnerNbRows(cat) {
   return out;
 }
 
-export function partnerName(cat, pid) {
+function partnerName(cat, pid) {
   const b = cat.row(T_PARTNER_BASE, pid) || {};
   const keys = b.name ? [b.name, `char_base@name@${pid}`] : [`char_base@name@${pid}`];
   for (const k of keys) {
@@ -846,7 +846,7 @@ const BATTLE_PARTNER_EGO_EFFS = new Set([
   'EFF_BATTLE_MONSTER_EGO_FIELD_PCT_SUBTRACT',
 ]);
 
-export const T_CORRUPTION = 'savedata_edit_corruption@savedata_edit_corruption';
+const T_CORRUPTION = 'savedata_edit_corruption@savedata_edit_corruption';
 
 function cleanInlineMarkup(t) {
   return String(t || '').replace(/\$([^$#]*?)(?:#\d+)?\$/g, '$1').replace(/<[^>]*>/g, '').replace(/\s{2,}/g, ' ').trim();
@@ -1081,12 +1081,12 @@ const T_PRESET = 'item_piece_preset@item_piece_preset';
 const RARITIES = ['legend', 'rare', 'uncommon'];
 const SLOTS = [1, 2, 3, 4, 5, 6];
 
-export const LAYER_KEYS = {
+const LAYER_KEYS = {
   S_ATK_INC_ADD_OUT: ['atk', 'add_out'], S_DEF_INC_ADD_OUT: ['def', 'add_out'],
   S_HP_INC_ADD_OUT: ['hp', 'add_out'], S_ATK_INC_RATE_OUT: ['atk', 'rate_out'],
   S_DEF_INC_RATE_OUT: ['def', 'rate_out'], S_HP_INC_RATE_OUT: ['hp', 'rate_out'],
 };
-export const STAT_LABEL = {
+const STAT_LABEL = {
   S_ATK_INC_ADD_OUT: 'ATK', S_DEF_INC_ADD_OUT: 'DEF', S_HP_INC_ADD_OUT: 'HP',
   S_ATK_INC_RATE_OUT: 'ATK%', S_DEF_INC_RATE_OUT: 'DEF%', S_HP_INC_RATE_OUT: 'HP%',
   S_CRI_INC_ADD: 'Crit Chance', S_CRI_DMG_RATE_INC_ADD: 'Crit Damage',
@@ -1095,7 +1095,7 @@ export const STAT_LABEL = {
   S_GREEN_DMG_RATE_INC_ADD: 'Order Dmg', S_BLUE_DMG_RATE_INC_ADD: 'Justice Dmg',
   S_PURPLE_DMG_RATE_INC_ADD: 'Void Dmg', S_ORANGE_DMG_RATE_INC_ADD: 'Instinct Dmg',
 };
-export const PCT_KEYS = new Set(
+const PCT_KEYS = new Set(
   Object.keys(STAT_LABEL).filter(k => k.includes('RATE') || k === 'S_CRI_INC_ADD' || k === 'S_CHARGING_POWER_INC_ADD')
 );
 
@@ -1181,7 +1181,7 @@ function snap(v, allowed) {
   return best;
 }
 
-export function fragSetList(cat) {
+function fragSetList(cat) {
   if (cat.extras._fragSetList) return cat.extras._fragSetList;
   const out = [];
   for (const r of cat.rows(T_SET)) {
@@ -1412,12 +1412,12 @@ const T_EFF = 'potential_node@potential_node_effect';
 const T_DEFINE = 'potential_node_type_define@potential_node_type_define';
 const T_LIMIT = 'combatant_limit_break';
 
-export const REINFORCE = {
+const REINFORCE = {
   NODE_REINFORCE_CARD_START: ['SORT_START'],
   NODE_REINFORCE_CARD_UNIQUE: ['SORT_UNIQUE'],
   NODE_REINFORCE_CARD_NEUTRAL: ['SORT_NEUTRAL', 'SORT_MONSTER_UNIQUE'],
 };
-export const CHAOS_ONLY = {
+const CHAOS_ONLY = {
   NODE_FIRST_SPARK_CARD_SELECT_UNLOCK: 'Chaos run: pick a starting Epiphany card',
   NODE_FIRST_SPARK_R_CARD_GET_UNLOCK: 'Chaos run: start with a random Epiphany card',
   NODE_R_SPARK_PCT_ADD: 'Chaos run: Epiphany chance',
@@ -1473,7 +1473,7 @@ export function limitAdds(cat, cid, limit) {
   return out;
 }
 
-export function potentialDesc(cat, row) {
+function potentialDesc(cat, row) {
   const t = cat.text(row.desc || '') || '';
   const vals = potRowEffects(cat, row).map(e => e.value);
   return t.replace(/\{(\d+)\}/g, (m, g) => {

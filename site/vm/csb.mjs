@@ -8,7 +8,7 @@ class CsbBoundsError extends Error {}
 
 function roundN(v, digits) {
   const f = digits === 2 ? 100 : 1000;
-  // Match Python float rounding within IEEE-754 f32 precision
+  // Round IEEE-754 f32 values cleanly without -0
   const r = Math.round((v + Number.EPSILON * (v < 0 ? -1 : 1)) * f) / f;
   return Object.is(r, -0) ? 0 : r;
 }

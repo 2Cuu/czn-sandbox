@@ -448,5 +448,5 @@ const SND = (() => {
     }
   }
   function syncPhase(){ if(!cfg.on || bgmHeld || cfg.bgm || !scene || bgmPhases <= 1) return; syncBgmPhase(); if(bgmNeedsSwap() && bgmPath === wantBgm()) music(); }
-  return {load, setBgmHold, syncPhase, command, action, effect, play, music, jukebox, syncSpeed, cfg:() => cfg, scene:() => scene};
+  return {load, setBgmHold, syncPhase, command, action, effect, play, syncSpeed};
 })();

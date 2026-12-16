@@ -28,7 +28,7 @@ const TEAMUI = (() => {
   // ---------- selected member detail ----------
   function stepper(label, val, min, max, set, tip){
     const d = document.createElement("div"); d.className = "tstep"; d.title = tip || "";
-    d.innerHTML = `<div class="tstep-h"><span class="tl">${label}</span><span class="tmax">/ ${max}</span></div><div class="tstep-c"><button class="mi" aria-label="less">−</button><input type="number" min="${min}" max="${max}" value="${val}"><button class="pl" aria-label="more">+</button></div>`;
+    d.innerHTML = `<div class="tstep-h"><span class="tl">${esc(label)}</span><span class="tmax">/ ${max}</span></div><div class="tstep-c"><button class="mi" aria-label="less">−</button><input type="number" min="${min}" max="${max}" value="${val}"><button class="pl" aria-label="more">+</button></div>`;
     const inp = d.querySelector("input");
     const apply = v => { v = Math.max(min, Math.min(max, Math.round(+v || 0))); inp.value = v; set(v); };
     inp.onchange = () => apply(inp.value);
@@ -60,7 +60,7 @@ const TEAMUI = (() => {
       const lv = Math.max(0, Math.min(4, m.partner.limit | 0)), ok = !p.class || p.class === c.cls;
       const p1 = p.passives?.["1"]?.[lv] ?? "", p2 = p.passives?.["2"]?.[lv] ?? "";
       pp.innerHTML = `<div class="tprow"><span class="tface" title="Change partner" style="background-image:url('${img(`face/character/face_character_${p.id}.sct`)}'), url('${img(`face/character/face_character_map_${p.id}.sct`)}')"></span>
-        <div class="tpn"><b>${esc(p.name)}</b> <span class="mut">${p.rarity}${p.class ? " · " + esc(p.class_name || p.class) : ""}</span>
+        <div class="tpn"><b>${esc(p.name)}</b> <span class="mut">${esc(p.rarity || "")}${p.class ? " · " + esc(p.class_name || p.class) : ""}</span>
         <div class="mut" style="font-size:10.5px">Skill: <b>${esc(p.skill)}</b> (${p.skill_cost} EP)</div></div>
         <button class="tx" title="Remove the partner">×</button></div><div class="tsteps tsteps-2"></div>
         <div class="tpas" title="Click to expand or collapse partner passives" style="opacity:${ok ? 1 : .45}">${esc(stripMarkup(p1))}${p2 ? `<br>${esc(stripMarkup(p2))}` : ""}${ok ? "" : ` <i>(needs a ${esc(p.class_name || p.class)})</i>`}</div>`;

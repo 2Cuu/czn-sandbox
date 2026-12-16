@@ -93,6 +93,17 @@ const SAFE_BUILTINS = new Set([
   "encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent",
 ]);
 const _hasOwn = Object.prototype.hasOwnProperty;
+const _MAKE_WRAPPED = Array.from({ length: 7 }, (_, n) => {
+  const ps = Array.from({ length: n }, (__, i) => `a${i}`).join(",");
+  const callArgs = ps ? `outerCtx,wrapped,${ps}` : "outerCtx,wrapped";
+  return new Function(
+    "vm", "mod", "fn", "outerCtx",
+    `const wrapped=function(${ps}){` +
+    `if(new.target)return vm._runCtor(mod,fn,this,arguments,outerCtx,wrapped,new.target);` +
+    `const j=fn._jit;if(j!==null)return j.call(this,${callArgs});` +
+    `return vm._runWarm(mod,fn,this,arguments,outerCtx,wrapped);};return wrapped;`
+  );
+});
 const _objToString = Object.prototype.toString;
 const _CLONE_BAIL = Symbol("CLONE_BAIL");
 
@@ -238,23 +249,34 @@ export class GamecoreVM {
           if (sl2) return this.materializeConst(sl2.v);
         }
         return c;
-      case "root":
+      case "root": {
         if (c.name === "EmptyObjectBoilerplateDescription") return {};
-        if (c.name === "EmptyArrayBoilerplateDescription") return [];
-        if (c.name === "EmptyFixedArray") return [];
-        if (c.name === "TheHoleValue" || c.name === "UninitializedValue" || c.name === "HoleNanValue") return HOLE;
-        if (c.name === "UndefinedValue") return undefined;
-        if (c.name === "NullValue") return null;
-        if (c.name === "TrueValue") return true;
-        if (c.name === "FalseValue") return false;
-        if (c.name === "NanValue") return NaN;
-        if (c.name === "MinusZeroValue") return -0;
-        if (c.name === "InfinityValue") return Infinity;
-        if (c.name === "MinusInfinityValue") return -Infinity;
-        if (typeof c.name === "string" && c.name.startsWith("Symbol:")) return _resolveRootSymbol(c.name);
-        return c;
+        if (c.name === "EmptyArrayBoilerplateDescription" || c.name === "EmptyFixedArray") return [];
+        const rv = this._resolveRootConst(c.name);
+        return rv === NOT_CACHED ? c : rv;
+      }
       default:
         return c;
+    }
+  }
+
+  _resolveRootConst(name) {
+    switch (name) {
+      case "TheHoleValue":
+      case "UninitializedValue":
+      case "HoleNanValue":
+        return HOLE;
+      case "UndefinedValue": return undefined;
+      case "NullValue": return null;
+      case "TrueValue": return true;
+      case "FalseValue": return false;
+      case "NanValue": return NaN;
+      case "MinusZeroValue": return -0;
+      case "InfinityValue": return Infinity;
+      case "MinusInfinityValue": return -Infinity;
+      default:
+        if (typeof name === "string" && name.startsWith("Symbol:")) return _resolveRootSymbol(name);
+        return NOT_CACHED;
     }
   }
 
@@ -618,17 +640,7 @@ export class GamecoreVM {
           break;
         }
         case "root":
-          if (c.name === "TheHoleValue" || c.name === "UninitializedValue" || c.name === "HoleNanValue") cpCache[i] = HOLE;
-          else if (c.name === "UndefinedValue") cpCache[i] = undefined;
-          else if (c.name === "NullValue") cpCache[i] = null;
-          else if (c.name === "TrueValue") cpCache[i] = true;
-          else if (c.name === "FalseValue") cpCache[i] = false;
-          else if (c.name === "NanValue") cpCache[i] = NaN;
-          else if (c.name === "MinusZeroValue") cpCache[i] = -0;
-          else if (c.name === "InfinityValue") cpCache[i] = Infinity;
-          else if (c.name === "MinusInfinityValue") cpCache[i] = -Infinity;
-          else if (typeof c.name === "string" && c.name.startsWith("Symbol:")) cpCache[i] = _resolveRootSymbol(c.name);
-          else cpCache[i] = NOT_CACHED;
+          cpCache[i] = this._resolveRootConst(c.name);
           break;
         default:
           cpCache[i] = NOT_CACHED;
@@ -700,55 +712,8 @@ export class GamecoreVM {
         return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
       };
       if (arity > 0) Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
-    } else if (arity === 0) {
-      wrapped = function () {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-    } else if (arity === 1) {
-      wrapped = function (a0) {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, a0);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-    } else if (arity === 2) {
-      wrapped = function (a0, a1) {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-    } else if (arity === 3) {
-      wrapped = function (a0, a1, a2) {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-    } else if (arity === 4) {
-      wrapped = function (a0, a1, a2, a3) {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2, a3);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-    } else if (arity === 5) {
-      wrapped = function (a0, a1, a2, a3, a4) {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2, a3, a4);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-    } else if (arity === 6) {
-      wrapped = function (a0, a1, a2, a3, a4, a5) {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, a0, a1, a2, a3, a4, a5);
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
+    } else if (arity < _MAKE_WRAPPED.length) {
+      wrapped = _MAKE_WRAPPED[arity](vm, mod, fn, outerCtx);
     } else {
       wrapped = function () {
         if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
@@ -1342,16 +1307,8 @@ export class GamecoreVM {
                   }
                 }
                 acc = undefined;
-              } else if (rtName === "DefineClass") {
-                acc = this.defineClass(mod, cp, rtArgs);
-              } else if (rtName === "ThrowIteratorResultNotAnObject") {
-                throw new TypeError("Iterator result is not an object");
-              } else if (rtName === "NewTypeError") {
-                acc = new TypeError(String(rtArgs[0] ?? ""));
-              } else if (rtName === "CreatePrivateNameSymbol" || rtName === "CreatePrivateBrandSymbol") {
-                acc = Symbol(String(rtArgs[0] ?? "private"));
               } else {
-                throw new Error(`Unhandled CallRuntime: ${rtName}`);
+                acc = this._callRuntime(mod, cp, rtName, rtArgs);
               }
               break;
             }
@@ -1360,17 +1317,7 @@ export class GamecoreVM {
               const first = a[1][1], count = a[1][2];
               const jArgs = [];
               for (let k = 0; k < count; k++) jArgs.push(_readReg(r, first + k, cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args));
-              if (jsRtIdx === 8) {
-                // V8 12.4 REFLECT_APPLY_INDEX: Reflect.apply(target, thisArgument, argumentsList)
-                acc = Reflect.apply(jArgs[0], jArgs[1], jArgs[2]);
-              } else if (jsRtIdx === 9) {
-                // V8 12.4 REFLECT_CONSTRUCT_INDEX: Reflect.construct(target, argumentsList[, newTarget])
-                acc = jArgs.length >= 3
-                  ? Reflect.construct(jArgs[0], jArgs[1], jArgs[2])
-                  : Reflect.construct(jArgs[0], jArgs[1]);
-              } else {
-                throw new Error(`Unhandled CallJSRuntime: ${JSON.stringify(a)}`);
-              }
+              acc = this._callJSRuntime(jsRtIdx, jArgs);
               break;
             }
             case "InvokeIntrinsic": {
@@ -1394,9 +1341,7 @@ export class GamecoreVM {
                 genState.reject(iArgs[1]);
                 acc = genState.promise;
               } else if (intr === "CopyDataProperties") {
-                const dst = iArgs[0], src = iArgs[1];
-                if (src != null) Object.assign(dst, src);
-                acc = dst;
+                acc = this._copyData(iArgs[0], iArgs[1]);
               } else if (intr === "CopyDataPropertiesWithExcludedPropertiesOnStack") {
                 acc = this._copyDataExcl(iArgs[0], iArgs.slice(1));
               } else {
@@ -1624,20 +1569,14 @@ export class GamecoreVM {
       case "arr":
       case "fixed_arr":
       case "dbl_arr": return this._compileArrList(c.v, false, extra, depth + 1);
-      case "root":
+      case "root": {
         if (c.name === "EmptyObjectBoilerplateDescription") return "{}";
         if (c.name === "EmptyArrayBoilerplateDescription" || c.name === "EmptyFixedArray") return "[]";
-        if (c.name === "TheHoleValue" || c.name === "UninitializedValue" || c.name === "HoleNanValue") return mode === "val_obj" ? "undefined" : "_H";
-        if (c.name === "UndefinedValue") return "undefined";
-        if (c.name === "NullValue") return "null";
-        if (c.name === "TrueValue") return "true";
-        if (c.name === "FalseValue") return "false";
-        if (c.name === "NanValue") return "NaN";
-        if (c.name === "MinusZeroValue") return "(-0)";
-        if (c.name === "InfinityValue") return "Infinity";
-        if (c.name === "MinusInfinityValue") return "(-Infinity)";
-        if (typeof c.name === "string" && c.name.startsWith("Symbol:")) return this._compileLitVal(_resolveRootSymbol(c.name), extra);
-        return null;
+        const rv = this._resolveRootConst(c.name);
+        if (rv === NOT_CACHED) return null;
+        if (rv === HOLE) return mode === "val_obj" ? "undefined" : "_H";
+        return this._compileLitVal(rv, extra);
+      }
       default: return null;
     }
   }

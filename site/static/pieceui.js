@@ -572,10 +572,10 @@ const PIECEUI = (() => {
     el.innerHTML = head(`<i class="pc-big" style="background-image:url('${img(`rarity/bg_piece_item_rarity_${r}.sct`)}')"><i style="background-image:url('${img(pieceIcon(f.set, sel))}')"></i></i>`,
         esc(S.name), `<em>${esc(RAR_LABEL[f.rarity] || f.rarity)}</em><em>+${f.level} / ${mx}</em>`)
       + `<div class="bx-body">
-        <div class="bx-blk pc-row2"><div><div class="sx-k">Rarity</div><div class="sx-dchips pc-rar">${Fm.rarities.map(x => `<button class="sx-chip ${x.id === f.rarity ? "on" : ""}" data-r="${x.id}">${esc(RAR_LABEL[x.id] || x.id)}</button>`).join("")}</div></div>
+        <div class="bx-blk pc-row2"><div><div class="sx-k">Rarity</div><div class="sx-dchips pc-rar">${Fm.rarities.map(x => `<button class="sx-chip ${x.id === f.rarity ? "on" : ""}" data-r="${esc(x.id)}">${esc(RAR_LABEL[x.id] || x.id)}</button>`).join("")}</div></div>
           <div><div class="sx-k">Level</div><div class="pc-lv"></div></div></div>
         <div class="bx-blk"><div class="sx-k">Main stat <small>${(R.mains[sel] || []).length ? "★ = recommended" : ""}</small></div>
-          <div class="sx-dchips pc-mains">${Fm.mains[sel].map(o => `<button class="sx-chip ${o.stat === f.main ? "on" : ""}" data-m="${o.stat}">${esc(o.label)}${(R.mains[sel] || []).includes(o.stat) ? " ★" : ""}</button>`).join("")}</div>
+          <div class="sx-dchips pc-mains">${Fm.mains[sel].map(o => `<button class="sx-chip ${o.stat === f.main ? "on" : ""}" data-m="${esc(o.stat)}">${esc(o.label)}${(R.mains[sel] || []).includes(o.stat) ? " ★" : ""}</button>`).join("")}</div>
           <div class="pc-mainv">${esc((Fm.mains[sel].find(o => o.stat === f.main) || {}).label || statLbl(f.main))} <b>+${statVal(f.main, mainVal(sel, f))}</b></div></div>
         <div class="bx-blk"><div class="sx-k">Substats <small>upgrades used ${u.used} / ${f.level}${u.left > 0 ? ` · <span class="pc-left">${u.left} left: ${u.n < 4 ? "add a substat" : "add a roll"}</span>` : ""}</small></div>${subRows}<div class="pc-tune"></div></div>
         ${setList(f.set)}

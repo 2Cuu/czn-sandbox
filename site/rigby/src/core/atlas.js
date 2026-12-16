@@ -148,30 +148,3 @@ export function atlasFilter(textureFilter) {
 export function textureFilterOf(pages) {
   return pages.length && pages.every((p) => p.filter?.[0]?.startsWith('Nearest')) ? 'nearest' : 'linear';
 }
-
-/** Writes pages in the current atlas format. */
-export function writeAtlas(pages) {
-  const out = [];
-  for (const p of pages) {
-    if (out.length) out.push('');
-    out.push(p.name, `size: ${p.width}, ${p.height}`);
-    if (p.format && p.format !== 'RGBA8888') out.push(`format: ${p.format}`);
-    out.push(`filter: ${(p.filter ?? ['Linear', 'Linear']).join(', ')}`);
-    if (p.repeat && p.repeat !== 'none') out.push(`repeat: ${p.repeat}`);
-    if (p.pma) out.push('pma: true');
-    if (p.scale) out.push(`scale: ${p.scale}`);
-    for (const [k, v] of Object.entries(p.extra ?? {})) out.push(`${k}: ${v}`);
-    for (const r of p.regions) {
-      out.push(r.name, `bounds: ${r.x}, ${r.y}, ${r.width}, ${r.height}`);
-      const ow = r.originalWidth ?? r.width;
-      const oh = r.originalHeight ?? r.height;
-      if (r.offsetX || r.offsetY || ow !== r.width || oh !== r.height) out.push(`offsets: ${r.offsetX ?? 0}, ${r.offsetY ?? 0}, ${ow}, ${oh}`);
-      if (r.rotate) out.push(`rotate: ${r.rotate}`);
-      if (r.index !== undefined && r.index !== -1) out.push(`index: ${r.index}`);
-      if (r.split) out.push(`split: ${r.split.join(', ')}`);
-      if (r.pad) out.push(`pad: ${r.pad.join(', ')}`);
-      for (const [k, v] of Object.entries(r.extra ?? {})) out.push(`${k}: ${v}`);
-    }
-  }
-  return out.join('\n') + '\n';
-}

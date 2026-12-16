@@ -142,5 +142,5 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     if(cv.style.display !== "block") cv.style.display = "block";
     return true;
   }
-  return {set, get, remove, clear, render, passes, program, preloadMask: mask, ready:name => !!progs[name]};
+  return {set, get, remove, clear, render, preloadMask: mask};
 })();
