@@ -93,17 +93,22 @@ const SAFE_BUILTINS = new Set([
   "encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent",
 ]);
 const _hasOwn = Object.prototype.hasOwnProperty;
-const _MAKE_WRAPPED = Array.from({ length: 7 }, (_, n) => {
-  const ps = Array.from({ length: n }, (__, i) => `a${i}`).join(",");
-  const callArgs = ps ? `outerCtx,wrapped,${ps}` : "outerCtx,wrapped";
-  return new Function(
-    "vm", "mod", "fn", "outerCtx",
-    `const wrapped=function(${ps}){` +
-    `if(new.target)return vm._runCtor(mod,fn,this,arguments,outerCtx,wrapped,new.target);` +
-    `const j=fn._jit;if(j!==null)return j.call(this,${callArgs});` +
-    `return vm._runWarm(mod,fn,this,arguments,outerCtx,wrapped);};return wrapped;`
-  );
-});
+function _callJit(jit, thisArg, outerCtx, closureFn, arity, args) {
+  switch (arity) {
+    case 0: return jit.call(thisArg, outerCtx, closureFn);
+    case 1: return jit.call(thisArg, outerCtx, closureFn, args[0]);
+    case 2: return jit.call(thisArg, outerCtx, closureFn, args[0], args[1]);
+    case 3: return jit.call(thisArg, outerCtx, closureFn, args[0], args[1], args[2]);
+    case 4: return jit.call(thisArg, outerCtx, closureFn, args[0], args[1], args[2], args[3]);
+    default: {
+      const a = new Array(arity + 2);
+      a[0] = outerCtx;
+      a[1] = closureFn;
+      for (let i = 0; i < arity; i++) a[i + 2] = args[i];
+      return jit.apply(thisArg, a);
+    }
+  }
+}
 const _objToString = Object.prototype.toString;
 const _CLONE_BAIL = Symbol("CLONE_BAIL");
 
@@ -702,32 +707,19 @@ export class GamecoreVM {
     const jf = fn._jitFactory;
     if (jf !== null) return jf(outerCtx);
     fn._allocs++;
-    let wrapped;
     const arity = fn._arity;
-    if (fn._usesArgs) {
-      wrapped = function () {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) return j.call(this, outerCtx, wrapped, _argsToArray(arguments));
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-      if (arity > 0) Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
-    } else if (arity < _MAKE_WRAPPED.length) {
-      wrapped = _MAKE_WRAPPED[arity](vm, mod, fn, outerCtx);
-    } else {
-      wrapped = function () {
-        if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
-        const j = fn._jit;
-        if (j !== null) {
-          const a = new Array(arity + 2);
-          a[0] = outerCtx; a[1] = wrapped;
-          for (let i = 0; i < arity; i++) a[i + 2] = arguments[i];
-          return j.apply(this, a);
-        }
-        return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
-      };
-      Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
-    }
+    const usesArgs = fn._usesArgs;
+    const wrapped = function () {
+      if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+      const j = fn._jit;
+      if (j !== null) {
+        return usesArgs
+          ? j.call(this, outerCtx, wrapped, _argsToArray(arguments))
+          : _callJit(j, this, outerCtx, wrapped, arity, arguments);
+      }
+      return vm._runWarm(mod, fn, this, arguments, outerCtx, wrapped);
+    };
+    if (arity > 0) Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
     if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
     return wrapped;
   }
@@ -1385,20 +1377,9 @@ export class GamecoreVM {
     if (!fn._noJit && !this._jitDisabled && ++fn._hits >= JIT_THRESHOLD) {
       const jit = this.compileFn(mod, fn);
       if (jit) {
-        if (fn._usesArgs) return jit.call(thisArg, outerCtx, closureFn, _argsToArray(argObj));
-        switch (argObj.length) {
-          case 0: return jit.call(thisArg, outerCtx, closureFn);
-          case 1: return jit.call(thisArg, outerCtx, closureFn, argObj[0]);
-          case 2: return jit.call(thisArg, outerCtx, closureFn, argObj[0], argObj[1]);
-          case 3: return jit.call(thisArg, outerCtx, closureFn, argObj[0], argObj[1], argObj[2]);
-          case 4: return jit.call(thisArg, outerCtx, closureFn, argObj[0], argObj[1], argObj[2], argObj[3]);
-          default: {
-            const a = new Array(fn._arity + 2);
-            a[0] = outerCtx; a[1] = closureFn;
-            for (let i = 0; i < fn._arity; i++) a[i + 2] = argObj[i];
-            return jit.apply(thisArg, a);
-          }
-        }
+        return fn._usesArgs
+          ? jit.call(thisArg, outerCtx, closureFn, _argsToArray(argObj))
+          : _callJit(jit, thisArg, outerCtx, closureFn, fn._arity, argObj);
       }
     }
     return this.runBytecode(mod, fn, thisArg, _argsToArray(argObj), outerCtx, closureFn, 0, null, 0, undefined);
