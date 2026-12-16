@@ -19,7 +19,7 @@ const TEAMUI = (() => {
     d.title = on ? `${c.name || ""}: click again to change the character` : `${c.name || ""}: click to edit`;
     d.innerHTML = `<span class="tm-no">${i + 1}</span><span class="tm-por" style="background-image:url('${img(`face/character/portrait_character_crop_${c.id || m.char_id}.sct`)}')"></span>
       <span class="tm-t"><b>${esc(c.name || String(m.char_id))}</b><small>${icons(c)}${esc(c.cls_name || c.cls || "")} · <span class="r-${esc(c.rarity || "")}">${esc(c.rarity || "")}</span></small>${BX.pips(m.limit | 0, 6)}</span>
-      <span class="tm-lv"><small>LV</small><b>${m.level || 1}</b></span>
+      <span class="tm-lv"><small>LV</small><b>${esc(Number.isFinite(+m.level) && +m.level > 0 ? Math.round(+m.level) : 1)}</b></span>
       <button class="tm-pt ${p ? "" : "none"}" title="${p ? `Partner: ${esc(p.name)} — click to change` : "Add a partner"}" ${p ? `style="background-image:url('${img(`face/character/face_character_${p.id}.sct`)}'), url('${img(`face/character/face_character_map_${p.id}.sct`)}')"` : ""}>${p ? "" : "+"}</button>`;
     d.onclick = ev => { if(ev.target.closest(".tm-pt")) return; if(sel === i) pickChar(i); else { sel = i; render(); } };
     d.querySelector(".tm-pt").onclick = ev => { ev.stopPropagation(); sel = i; pickPartner(i); };
@@ -27,10 +27,12 @@ const TEAMUI = (() => {
   }
   // ---------- selected member detail ----------
   function stepper(label, val, min, max, set, tip){
+    const mn = Number.isFinite(+min) ? +min : 0, mx = Number.isFinite(+max) ? +max : mn;
+    const nv = Number.isFinite(+val) ? Math.round(+val) : mn;
     const d = document.createElement("div"); d.className = "tstep"; d.title = tip || "";
-    d.innerHTML = `<div class="tstep-h"><span class="tl">${esc(label)}</span><span class="tmax">/ ${max}</span></div><div class="tstep-c"><button class="mi" aria-label="less">−</button><input type="number" min="${min}" max="${max}" value="${val}"><button class="pl" aria-label="more">+</button></div>`;
+    d.innerHTML = `<div class="tstep-h"><span class="tl">${esc(label)}</span><span class="tmax">/ ${esc(mx)}</span></div><div class="tstep-c"><button class="mi" aria-label="less">−</button><input type="number" min="${esc(mn)}" max="${esc(mx)}" value="${esc(nv)}"><button class="pl" aria-label="more">+</button></div>`;
     const inp = d.querySelector("input");
-    const apply = v => { v = Math.max(min, Math.min(max, Math.round(+v || 0))); inp.value = v; set(v); };
+    const apply = v => { v = Math.max(mn, Math.min(mx, Math.round(+v || 0))); inp.value = v; set(v); };
     inp.onchange = () => apply(inp.value);
     for(const [cls, dv] of [[".mi", -1], [".pl", 1]]){
       const b = d.querySelector(cls); let t1 = 0, t2 = 0;

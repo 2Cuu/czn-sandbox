@@ -1,33 +1,33 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.2.7">
+<meta name="czn-build" content="0.2.8">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.2.7"></script><script src="relay.js?v=0.2.7"></script>
+<script src="browser-setup.js?v=0.2.8"></script><script src="relay.js?v=0.2.8"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.2.7"></script>
-<script src="static/fx.js?v=0.2.7"></script>
-<script src="static/audio.js?v=0.2.7"></script>
-<script src="static/csbui.js?v=0.2.7"></script>
-<script src="static/hand.js?v=0.2.7"></script>
-<script src="static/linkfx.js?v=0.2.7"></script>
-<script src="static/ghud.js?v=0.2.7"></script>
-<script src="static/bxui.js?v=0.2.7"></script>
-<script src="static/teamui.js?v=0.2.7"></script>
-<script src="static/pieceui.js?v=0.2.7"></script>
-<script src="static/potui.js?v=0.2.7"></script>
-<script src="static/deckui.js?v=0.2.7"></script>
-<script src="static/pickui.js?v=0.2.7"></script>
-<script src="static/mobhud.js?v=0.2.7"></script>
-<script src="static/stageui.js?v=0.2.7"></script>
-<script src="static/compare.js?v=0.2.7"></script>
-<script src="static/labui.js?v=0.2.7"></script>
+<script src="static/postfx.js?v=0.2.8"></script>
+<script src="static/fx.js?v=0.2.8"></script>
+<script src="static/audio.js?v=0.2.8"></script>
+<script src="static/csbui.js?v=0.2.8"></script>
+<script src="static/hand.js?v=0.2.8"></script>
+<script src="static/linkfx.js?v=0.2.8"></script>
+<script src="static/ghud.js?v=0.2.8"></script>
+<script src="static/bxui.js?v=0.2.8"></script>
+<script src="static/teamui.js?v=0.2.8"></script>
+<script src="static/pieceui.js?v=0.2.8"></script>
+<script src="static/potui.js?v=0.2.8"></script>
+<script src="static/deckui.js?v=0.2.8"></script>
+<script src="static/pickui.js?v=0.2.8"></script>
+<script src="static/mobhud.js?v=0.2.8"></script>
+<script src="static/stageui.js?v=0.2.8"></script>
+<script src="static/compare.js?v=0.2.8"></script>
+<script src="static/labui.js?v=0.2.8"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.2.7">
+<link rel="stylesheet" href="static/app.css?v=0.2.8">
 </head>
 <body>
 <div id="app">
@@ -398,7 +398,7 @@
   <div id="feedbackRepBody" class="fb-rep">
     <div class="fb-rep-hd">
       <h4>Battle Diagnostic Report</h4>
-      <small>optional · local paths scrubbed</small>
+      <small>optional · common local paths scrubbed (review before sharing)</small>
     </div>
     <textarea id="labReportNote" rows="2" placeholder="Optional note: what happened vs what you expected in-game…"></textarea>
     <div class="fb-rep-acts">
@@ -437,23 +437,41 @@ const $ = s => document.querySelector(s);
 let S = null, META = null, sel = null, team = null, lastLog = 0, slotOf = {};
 
 async function api(path, body){
-  let r, j;
+  let r, txt = "", j = null;
   try{
     r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
-    j = await r.json();
+    txt = await r.text();
   }catch(e){ clientLog("fetch", {path, error:String(e)}); $("#err").textContent = "CZN Sandbox did not answer (" + e + ") -- close and reopen CZN Sandbox if this stays"; return null; }
-  if(!r.ok){ $("#err").textContent = j.detail || ("HTTP " + r.status); clientLog("http " + r.status, {path, body, detail:j.detail}); return null; }
+  if(txt){ try{ j = JSON.parse(txt); }catch(_){} }
+  if(!r.ok){
+    const msg = (j && (j.detail || j.error)) || txt.trim() || ("HTTP " + r.status);
+    $("#err").textContent = msg;
+    clientLog("http " + r.status, {path, detail: msg});
+    return null;
+  }
+  if(j === null){
+    clientLog("parse", {path, error: "invalid JSON"});
+    $("#err").textContent = "CZN Sandbox returned an invalid response";
+    return null;
+  }
   return j;
 }
-// browser-side problems go to the server's lab.log (diag.py) so they can be fixed later
 let CLIENT_LOGS = 0;
 function clientLog(kind, data){
   if(CLIENT_LOGS++ > 200) return;                 // never flood the log from a render loop
-  try{ fetch("api/clientlog", {method:"POST", headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({kind, ...data, turn:typeof S !== "undefined" && S ? S.turn : null, ua:navigator.userAgent.slice(0, 80)})}).catch(() => {}); }catch(_){}
+  try{
+    const buf = (window.__cznErrLog = window.__cznErrLog || []);
+    let detail = "";
+    if(typeof data === "string") detail = data;
+    else if(data && typeof data === "object"){
+      try{ detail = JSON.stringify(data); }catch(_){ detail = String(data); }
+    }
+    const turn = typeof S !== "undefined" && S ? S.turn : null;
+    const prefix = turn != null ? `[T${turn}] ` : "";
+    buf.push({t: new Date().toISOString(), kind: String(kind || "client"), msg: (prefix + detail).slice(0, 600)});
+    if(buf.length > 50) buf.splice(0, buf.length - 50);
+  }catch(_){}
 }
-window.addEventListener("error", e => clientLog("error", {msg:e.message, src:(e.filename || "").split("/").pop(), line:e.lineno, col:e.colno, stack:e.error && e.error.stack}));
-window.addEventListener("unhandledrejection", e => clientLog("promise", {msg:String(e.reason && e.reason.message || e.reason), stack:e.reason && e.reason.stack}));
 // ---------------- input lock: a play / End Turn waits until the previous action's animations have finished ----------------
 // (cards resolve before the turn ends, monster attacks finish before the next turn can be played). A watchdog
 // releases the lock if an animation ever hangs.
@@ -5391,7 +5409,6 @@ function renderLog(s){
   if(atBottom || !lastLog) sc.scrollTop = sc.scrollHeight;
   lastLog = s.log.length;
 }
-function tbl(obj){ return `<table class="turn-tbl">${Object.entries(obj || {}).map(([k,v]) => `<tr><td>${esc(k)}</td><td class="n">${v}</td></tr>`).join("")}</table>`; }
 function renderTotals(s){
   const t = s.totals || {};
   const dealt = Math.round(Number(t.dealt || 0));
@@ -5545,11 +5562,26 @@ function setupSave(){
 }
 setInterval(setupSave, 1500);
 window.addEventListener("beforeunload", setupSave);
+function _cleanSetupVal(v){
+  if(typeof v === "string") return v.replace(/[<>\"]/g, "");
+  if(Array.isArray(v)) return v.map(_cleanSetupVal);
+  if(v && typeof v === "object"){
+    const out = {};
+    for(const [k, x] of Object.entries(v)){
+      const ck = k.replace(/[<>\"]/g, "");
+      if(!ck || ck === "__proto__" || ck === "constructor" || ck === "prototype") continue;
+      out[ck] = _cleanSetupVal(x);
+    }
+    return out;
+  }
+  return v;
+}
 function setupNormalize(o){
   // accepts a setup, a Lab replay ({config:{team,...}}) or a bare team array
   if(Array.isArray(o)) o = {team: o};
   if(o && o.config && Array.isArray(o.config.team)) o = Object.assign({}, o.config, {fixseed: true});
   if(!o || !Array.isArray(o.team) || !o.team.length) throw new Error("no team in it");
+  o = _cleanSetupVal(o);
   for(const m of o.team) if(!m || !m.char_id) throw new Error("a team slot has no character");
   return o;
 }
@@ -5845,7 +5877,6 @@ function fragAdd(slot){
   gearChanged();
 }
 function fragDel(slot){ const m = team[GEAR.i]; m.fragments = (m.fragments || []).filter(f => f.slot !== slot); gearChanged(); }
-function gearClear(){ const m = team[GEAR.i]; delete m.fragments; delete m.gear; gearChanged(); }
 async function gearProfile(){
   const m = team[GEAR.i]; if(!m) return null;
   const body = Object.assign({}, m, {char_id: String(m.char_id), team, slot: GEAR.i, profile_only: true});
@@ -6401,10 +6432,10 @@ function bootNotify(phase, detail, ratio){
 (async function init(){
   if(new URLSearchParams(location.search).has("setup")){ window.openBrowserSetup(); return; }
   if(!_bootRevealed && typeof SND !== "undefined" && SND.setBgmHold) SND.setBgmHold(true);
-  let initFailed = false;
+  let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.7"), import("./rigby-adapter.mjs?v=0.2.7")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.8"), import("./rigby-adapter.mjs?v=0.2.8")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");
@@ -6417,7 +6448,7 @@ function bootNotify(phase, detail, ratio){
     // restart the server holds the default team) the saved one is built straight away, no default-team flash first
     const [, stR] = await Promise.all([artP, stP]);
     const st = (stR && stR.ok && await stR.json().catch(() => null)) || await api("api/state");
-    if(!st) return;
+    if(!st){ bootNotify("error", ($("#err") && $("#err").textContent) || "Could not load initial battle state."); return; }
     const c = st.replay.config, same = !saved || (JSON.stringify(c.team) === JSON.stringify(saved.team) && c.node === saved.node);
     $("#fixseed").checked = !!lsGet("czn.fixseed");
     team = JSON.parse(JSON.stringify(c.team));
@@ -6437,10 +6468,15 @@ function bootNotify(phase, detail, ratio){
       if(saved.node && ![...$("#node").options].some(x => x.value === saved.node)) await metaP;
       setupApply(saved);
       await newBattle(true, {deferIntro: true});
+      if(!S){
+        render(st, false);
+        await buildScene();
+      }
       await waitBootWarm();
       bootNotify("meta", "Finalizing roster & HUD…");
       await metaP;
       playIntroLog(S);
+      bootOk = true;
       return;
     }
     if(saved) setupApply(saved);
@@ -6457,22 +6493,22 @@ function bootNotify(phase, detail, ratio){
     await metaP;
     if(saved) setupApply(saved);
     playIntroLog(st);
+    bootOk = true;
   } catch (err) {
-    initFailed = true;
     const msg = String(err?.message || err || "Initialization failed");
     console.error("[app init]", err);
     if($("#err")) $("#err").textContent = msg;
     bootNotify("error", msg);
   } finally {
     if(STAGE.loadingDeck){ STAGE.loadingDeck = false; $("#loading").textContent = ""; updateLock(); }
-    if(!initFailed){
+    if(bootOk){
       if(typeof requestAnimationFrame === "function"){
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       }
       bootNotify("ready", "Battle stage ready");
     }
     if(_inParentFrame){
-      if(!_bootRevealed && !_bootRevealTimer) _bootRevealTimer = setTimeout(releaseBootBgm, 800);
+      if(bootOk && !_bootRevealed && !_bootRevealTimer) _bootRevealTimer = setTimeout(releaseBootBgm, 800);
     } else {
       releaseBootBgm();
     }

@@ -1,9 +1,9 @@
 // Playable roster and stage menu builders (playable combatants, story stages,
 // simulation menu, challenge menu: Tower, Hyperspace, Arena, Trials, FSO, ND, Great Rift).
 
-import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.2.7';
-import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.2.7';
-import * as S from './stages.mjs?v=0.2.7';
+import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.2.8';
+import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.2.8';
+import * as S from './stages.mjs?v=0.2.8';
 
 const T_BASE = 'char_base@char_base';
 const T_COMBATANT = 'char_base@char_combatant';

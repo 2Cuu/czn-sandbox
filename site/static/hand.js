@@ -57,8 +57,9 @@ const HAND = (() => {
   function slotsFor(n){
     if(H.slots){
       if(H.slots[n]) return H.slots[n];
-      const mx = Math.max(...Object.keys(H.slots).map(Number));
-      if(n > mx){ const a = H.slots[mx][0], b = H.slots[mx][mx - 1];      // more cards than authored: spread evenly
+      const keys = Object.keys(H.slots).map(Number).filter(k => k > 0 && H.slots[k]?.length >= k);
+      const mx = keys.length ? Math.max(...keys) : 0;
+      if(mx > 0 && n > mx){ const a = H.slots[mx][0], b = H.slots[mx][mx - 1];      // more cards than authored: spread evenly
         return Array.from({length: n}, (_, i) => { const t = n > 1 ? i / (n - 1) : .5; return {x: a.x + (b.x - a.x) * t, y: a.y + (40 - a.y) * Math.sin(Math.PI * t), s: a.s, r: a.r + (b.r - a.r) * t}; }); }
     }
     // no game files: a plain fan of the same size

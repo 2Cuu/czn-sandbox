@@ -37,7 +37,6 @@ const STAGEUI = (() => {
   let GRB = 3; try { const _g = localStorage.getItem(GRB_KEY); if(_g !== null && _g !== "" && Number.isFinite(+_g)) GRB = Math.max(0, Math.min(3, Math.floor(+_g))); } catch(e) { GRB = 3; }
   const setGrb = n => { GRB = n; try { localStorage.setItem(GRB_KEY, String(n)); } catch(e) {} };
   const grFrom = k => { const m = grRe.exec(k || ""); if(!m) return k; setGrb(+m[2]); return m[1]; };
-  const baseKey = k => { const m = singRe.exec(k || "") || arRe.exec(k || "") || ndRe.exec(k || "") || grRe.exec(k || ""); return m ? m[1] : (k || ""); };
   let SING = {}; try { SING = JSON.parse(localStorage.getItem(SING_KEY) || "{}") || {}; } catch(e) { SING = {}; }
   const singOf = k => +(SING[k] || 0);
   const setSing = (k, i) => { SING[k] = i; try { localStorage.setItem(SING_KEY, JSON.stringify(SING)); } catch(e) {} };

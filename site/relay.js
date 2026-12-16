@@ -415,15 +415,23 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
     // Patch Element.prototype.setAttribute for IMG src and inline style
     Element.prototype.setAttribute = function cznSetAttribute(name, value) {
       const low = String(name).toLowerCase();
-      if (low === 'src' && this.tagName === 'IMG' && typeof value === 'string' && value.indexOf('api/art/') !== -1) {
-        _applyImg(this, value);
-        return;
-      }
-      if (low === 'style' && typeof value === 'string' && value.indexOf('api/art/') !== -1) {
-        const { out, pending } = _syncRewriteCss(value, '"');
-        origSetAttr.call(this, name, out);
-        if (pending) _applyRawStyleAttr(this, value);
-        return;
+      if (low === 'src' && this.tagName === 'IMG') {
+        if (typeof value === 'string' && value.indexOf('api/art/') !== -1) {
+          _applyImg(this, value);
+          return;
+        }
+        _imgState.delete(this);
+      } else if (low === 'style') {
+        const prev = this.style && _styleSeq.get(this.style);
+        if (prev) {
+          for (const s of prev.values()) { s.seq++; s.raw = null; }
+        }
+        if (typeof value === 'string' && value.indexOf('api/art/') !== -1) {
+          const { out, pending } = _syncRewriteCss(value, '"');
+          origSetAttr.call(this, name, out);
+          if (pending) _applyRawStyleAttr(this, value);
+          return;
+        }
       }
       return origSetAttr.call(this, name, value);
     };

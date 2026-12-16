@@ -13,7 +13,7 @@ function unescapeXml(s) {
     if (ent === 'apos') return "'";
     if (ent[0] === '#') {
       const cp = ent[1] === 'x' || ent[1] === 'X' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : _;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : _;
     }
     return _;
   });
@@ -37,7 +37,11 @@ export function parsePlist(input) {
     const top = stack[stack.length - 1];
     if (top.kind === 'dict') {
       if (pendingKey !== null) {
-        top.obj[pendingKey] = val;
+        if (pendingKey === '__proto__') {
+          Object.defineProperty(top.obj, '__proto__', { value: val, writable: true, enumerable: true, configurable: true });
+        } else {
+          top.obj[pendingKey] = val;
+        }
         pendingKey = null;
       }
     } else {
@@ -139,7 +143,8 @@ export function parsePlist(input) {
     }
     if (name === 'integer') {
       const txt = selfClose ? '0' : readTextUntilClose('integer').trim();
-      emit(txt.startsWith('0x') || txt.startsWith('0X') ? parseInt(txt, 16) : parseInt(txt, 10));
+      const v = txt.startsWith('0x') || txt.startsWith('0X') ? parseInt(txt, 16) : parseInt(txt, 10);
+      emit(Number.isFinite(v) ? v : 0);
       continue;
     }
     if (name === 'real') {

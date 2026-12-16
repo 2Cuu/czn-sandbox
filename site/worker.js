@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.7';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.2.7';
-import {LabApi} from './vm/api.mjs?v=0.2.7';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.7';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.7';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.7';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.7';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.8';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.2.8';
+import {LabApi} from './vm/api.mjs?v=0.2.8';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.8';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.8';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.8';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.8';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -21,7 +21,10 @@ function emitProgress(phase, detail) {
   try { postMessage({progress: true, phase, detail}); } catch (_) {}
 }
 function send(id, value, error) {
-  const transfer = value && value.body ? [value.body.buffer] : [];
+  const b = value && value.body;
+  const transfer = ArrayBuffer.isView(b) && b.byteOffset === 0 && b.byteLength === b.buffer.byteLength
+    ? [b.buffer]
+    : [];
   postMessage({id, value, error}, transfer);
 }
 function jsonResponse(obj, status = 200) {
@@ -237,26 +240,24 @@ async function request(url, method = 'GET', body = '') {
       const priorCsMods = labApi._csMods;
       const priorCsModsKey = labApi._csModsKey;
       const priorViewCache = labApi._viewCache;
+      const priorErr = labApi.error;
       const priorVm = vmActive ? vmBridge._snapshotBridgeFields() : null;
-      let started = false;
       try {
         labApi.setConfig(parsed.config);
         await startVmBattleFromSession();
-        started = true;
         for (const a of acts) {
           if (a && typeof a === 'object' && !Array.isArray(a)) await vmBridge.performAction(a, {_replaying: true, _skipState: true});
         }
         return jsonResponse(decoratedVmState());
       } catch (e) {
-        if (!started) {
-          if (priorCfg) labApi.setConfig(priorCfg);
-          labApi.meta = priorMeta;
-          labApi.lastSpec = priorSpec;
-          labApi._csMods = priorCsMods;
-          labApi._csModsKey = priorCsModsKey;
-          labApi._viewCache = priorViewCache;
-          if (priorVm) vmBridge._restoreBridgeFields(priorVm);
-        }
+        if (priorCfg) labApi.config = priorCfg;
+        labApi.meta = priorMeta;
+        labApi.lastSpec = priorSpec;
+        labApi._csMods = priorCsMods;
+        labApi._csModsKey = priorCsModsKey;
+        labApi._viewCache = priorViewCache;
+        labApi.error = priorErr;
+        if (priorVm) vmBridge._restoreBridgeFields(priorVm);
         console.warn('[gamecore_bridge] /api/replay/import VM error:', e);
         const st = decoratedVmState();
         st.error = `battle engine replay: ${e?.message || e}`;
@@ -486,7 +487,7 @@ async function request(url, method = 'GET', body = '') {
         const model = params.get('model') || '';
         const line = params.get('line') || '';
         const lang = params.get('lang') || '';
-        if (!model || !line || /[\/\\]/.test(model) || model.includes('..')) {
+        if (!model || !line || /[\/\\]|\.\./.test(model) || (lang && /[\/\\]|\.\./.test(lang))) {
           return jsonResponse({error: 'bad voice query'}, 400);
         }
         const hit = await audioEng.voice(model, line, lang ? [lang] : null);
@@ -527,7 +528,7 @@ let draining = false;
 function queuePriority(msg) {
   if (msg.type === 'warmup' || msg.type === 'init') return 0;
   const u = msg.type === 'request' ? (msg.url || '') : '';
-  if (/(?:^|\/)api\/(?:action|new|undo|redo|state)(?:\/|\?|$)/.test(u)) return 0;
+  if (/(?:^|\/)api\/(?:action|new|undo|redo|state|replay\/import)(?:\/|\?|$)/.test(u)) return 0;
   if (/(?:^|\/)api\/art\/scene(?:\?|$)/.test(u)) return 0;
   if (/(?:^|\/)api\/(?:preview|art\/status|meta|stats|statuses|pile|cards|vm\/status)(?:\/|\?|$)/.test(u)) return 1;
   return 2;
@@ -559,7 +560,8 @@ async function drainQueues() {
             : await request(url, method, body);
         send(id, val);
       } catch (e) {
-        send(id, null, String(e && e.stack || e));
+        console.error('[worker]', type, url || '', e);
+        send(id, null, String(e?.message || e));
       }
       if (!fromHi && (midQueue.length || loQueue.length)) {
         await yieldTask();

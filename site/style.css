@@ -81,6 +81,7 @@ main#setup[hidden] { display: none; }
 .czn-rail-dot { width: 3px; height: 3px; background: rgba(255, 255, 255, 0.28); transition: background 0.18s, transform 0.18s; }
 .czn-rail-dot.active { width: 5px; height: 5px; background: var(--accent); transform: rotate(45deg); }
 .czn-rail-dot.done { background: var(--ok); }
+.czn-rail-dot.err { background: var(--err); }
 @media (max-width: 1140px) { .czn-rail { display: none; } }
 
 /* Header */
@@ -437,6 +438,8 @@ main#setup[hidden] { display: none; }
 .boot-row.active .br-idx, .boot-row.active .br-stat { color: var(--accent); }
 .boot-row.done { color: var(--fg-2); }
 .boot-row.done .br-idx, .boot-row.done .br-stat { color: var(--ok); }
+.boot-row.err { color: var(--fg); }
+.boot-row.err .br-idx, .boot-row.err .br-stat { color: var(--err); }
 
 .boot-foot {
   display: flex;

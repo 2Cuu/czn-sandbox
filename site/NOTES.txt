@@ -34,8 +34,9 @@ Privacy & Copyright
     your local installation.
   - No telemetry or tracking: no analytics scripts, ads, or external API calls.
   - Bug reports ("Feedback" button in the top bar) are copied or downloaded
-    locally only when you explicitly click a button, and automatically redact
-    local OS usernames and file paths before formatting.
+    locally only when you explicitly click a button, and scrub common local OS
+    usernames and file paths on a best-effort basis before formatting (please
+    still review before sharing).
 
 Compatibility
   - Tested against PC Build 210. If you select a newer or older version, the

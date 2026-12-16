@@ -1,6 +1,6 @@
 // csbui.js -- build the game's own windows (cocos Studio `wnd/*.csb`) as HTML (B35, EV-171).
 //
-// The server turns a csb into a JSON node tree (/api/art/data?path=wnd/x.csb, src/czn_sandbox/assets/csb.py); this
+// The local worker turns a csb into a JSON node tree (/api/art/data?path=wnd/x.csb, site/vm/csb.mjs); this
 // lays it out on a 1280x720 design stage scaled to the battle board (k = board height / 720, the stage centred), the
 // same way cocos does: y up, a child's `pos` is relative to its parent's bottom-left corner, `anchor` is the node's own
 // pivot, then rotation (clockwise degrees) and scale about that pivot. Images come from /api/art/img, texts use the
@@ -142,7 +142,7 @@ const CSB = (() => {
       s.fontFamily = `${fontOf(n.font && n.font.path)}"CZNMain", "Noto Sans", system-ui, sans-serif`; s.fontSize = fs + "px"; s.lineHeight = (h || fs * 1.3) + "px";
       s.color = rgb(tc); s.whiteSpace = n.customSize ? "normal" : "nowrap";
       s.textAlign = ["left", "center", "right"][n.hAlign ?? 0] || "left";
-      if(!n.customSize){ s.width = "auto"; s.minWidth = w + "px"; s.left = (x - ax * w) + "px";
+      if(!n.customSize){ s.width = "auto"; s.minWidth = w + "px";
         // auto-sized text: keep its anchor where cocos puts it (centre for 0.5) whatever the real width
         s.left = x + "px"; s.transform = `translateX(${-ax * 100}%)` + (s.transform ? " " + s.transform : ""); s.transformOrigin = `${ax * 100}% ${100 - ay * 100}%`; }
       const ol = n.outline;
@@ -170,7 +170,7 @@ const CSB = (() => {
     const need = [...new Set(els.map(e => e.dataset.tkey).filter(k => !(k in TXT)))];
     for(let i = 0; i < need.length; i += 50){
       const part = need.slice(i, i + 50);
-      try{ const r = await fetch("api/ui_text?keys=" + part.join(","));
+      try{ const r = await fetch("api/ui_text?keys=" + part.map(encodeURIComponent).join(","));
            if(r.ok){ const j = await r.json(); for(const k of part) TXT[k] = j[k] ?? null; } }
       catch(e){ /* S10.5: allow retry on next render instead of permanent negative cache */ }
     }

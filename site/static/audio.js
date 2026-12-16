@@ -20,7 +20,7 @@ const SND = (() => {
     Object.assign(cfg, saved, {v:3});
     if(Object.keys(saved).length && saved.v !== 3) localStorage.setItem(KEY, JSON.stringify(cfg));
   }catch(_){}
-  let ctx = null, scene = null, lastSceneKey = "", bgm = null, bgmStopping = null, bgmPath = null, bgmPhase = 0, bgmActivePhase = 0, bgmPhases = 1, bgmParams = null, bgmParamKey = "", bgmActiveParamKey = "", bgmTurn = 0, bgmLogLen = 0, bgmGen = 0, juke = null, loading = null, bgmState = "", bgmHeld = false;
+  let ctx = null, scene = null, lastSceneKey = "", bgm = null, bgmStopping = null, bgmPath = null, bgmPhase = 0, bgmActivePhase = 0, bgmPhases = 1, bgmParams = null, bgmParamKey = "", bgmActiveParamKey = "", bgmTurn = 0, bgmLogLen = 0, bgmGen = 0, voiceGen = 0, juke = null, loading = null, bgmState = "", bgmHeld = false;
   const bus = {}, evs = new Map(), bufs = new Map(), keepBuf = new Set(), voiceUrl = new Map(), order = {}, voices = new Set(), activeEv = new Map();
   const instant = () => typeof INSTANT === "function" && INSTANT();
   const speedRate = () => {
@@ -72,12 +72,17 @@ const SND = (() => {
   };
   const buffer = url => {
     if(!url) return Promise.resolve(null);
-    if(!bufs.has(url)){
-      trimBufs(url);
-      bufs.set(url, fetch(url).then(r => r.ok ? r.arrayBuffer() : null)
-        .then(ab => ab && ensure() ? ctx.decodeAudioData(ab) : null).catch(() => null).then(retry(bufs, url)));
+    if(bufs.has(url)){
+      const hit = bufs.get(url);
+      bufs.delete(url);
+      bufs.set(url, hit);
+      return hit;
     }
-    return bufs.get(url);
+    trimBufs(url);
+    const p = fetch(url).then(r => r.ok ? r.arrayBuffer() : null)
+      .then(ab => ab && ensure() ? ctx.decodeAudioData(ab) : null).catch(() => null).then(retry(bufs, url));
+    bufs.set(url, p);
+    return p;
   };
   const normParams = obj => {
     if(!obj || typeof obj !== "object") return "";
@@ -211,12 +216,13 @@ const SND = (() => {
     return L[Math.floor(Math.random() * L.length)];
   }
   async function sayLine(model, line){
+    const gen = ++voiceGen;
     const k = model + "/" + line + "/" + cfg.lang;
-    if(!voiceUrl.has(k)) voiceUrl.set(k, fetch(`api/audio/voice?model=${encodeURIComponent(model)}&line=${encodeURIComponent(line)}${cfg.lang ? "&lang=" + cfg.lang : ""}`)
+    if(!voiceUrl.has(k)) voiceUrl.set(k, fetch(`api/audio/voice?model=${encodeURIComponent(model)}&line=${encodeURIComponent(line)}${cfg.lang ? "&lang=" + encodeURIComponent(cfg.lang) : ""}`)
       .then(r => r.ok ? r.json().then(j => j && j.url) : r.status === 404 ? null : Promise.reject())
       .catch(() => { voiceUrl.delete(k); return null; }));
-    const url = await voiceUrl.get(k); if(!url || !ready()) return;
-    const buf = await buffer(url); if(!buf || !ready()) return;
+    const url = await voiceUrl.get(k); if(gen !== voiceGen || !url || !ready()) return;
+    const buf = await buffer(url); if(gen !== voiceGen || !buf || !ready()) return;
     voices.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} }); voices.clear();      // stop_other_voice
     if(instant()) return;
     const src = ctx.createBufferSource(); src.buffer = buf; if(src.playbackRate) src.playbackRate.value = speedRate();
@@ -384,6 +390,16 @@ const SND = (() => {
     return path.split("/").pop().replace(/_/g, " ");
   }
 
+  function stopBgmNow(nextState = ""){
+    bgmGen++;
+    if(bgmStopping){ stopAll(bgmStopping); drop(bgmStopping); bgmStopping = null; }
+    if(bgm){ stopAll(bgm); drop(bgm); bgm = null; }
+    if(nextState === "held"){
+      if(bgmState === "loading" || bgmState === "playing"){ bgmState = "held"; status(); }
+    } else {
+      bgmState = nextState; status();
+    }
+  }
   // ---- top-bar button + settings popover
   function paint(){
     const b = document.getElementById("sndbtn"); if(b){
@@ -409,7 +425,17 @@ const SND = (() => {
       <label>Music${musicSel}</label><div id="sndBgmSt" class="mut st"></div>
       <label>Voice language<select id="sndLang"><option value="">${!scene ? "loading…" : langs.length ? "first installed (" + langs[0] + ")" : "none installed"}</option>${langs.map(l => `<option ${l === cfg.lang ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <div class="mut">Read live from the game's sound banks. Voice packs the game didn't download stay silent.</div>`;
-    p.querySelector("#sndOn").onchange = e => { cfg.on = e.target.checked; save(); if(cfg.on) unlock(); else { stopAll(bgm); bgm = null; } paint(); };
+    p.querySelector("#sndOn").onchange = e => {
+      cfg.on = e.target.checked; save();
+      if(cfg.on) unlock();
+      else {
+        voiceGen++;
+        stopBgmNow("");
+        voices.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} }); voices.clear();
+        liveSrc.forEach(n => { try{ n.stop(); }catch(_){} }); liveSrc.clear();
+      }
+      paint();
+    };
     p.querySelectorAll("input[type=range]").forEach(el => el.oninput = () => { cfg[el.dataset.k] = +el.value; el.nextElementSibling.textContent = Math.round(el.value * 100); save(); });
     p.querySelector("#sndLang").onchange = e => { cfg.lang = e.target.value; save(); };
     p.querySelector("#sndBgm").onchange = e => { cfg.bgm = e.target.value; save(); unlock(true); };
@@ -439,10 +465,7 @@ const SND = (() => {
     if(next === bgmHeld) return;
     bgmHeld = next;
     if(bgmHeld){
-      bgmGen++;
-      if(bgmStopping){ stopAll(bgmStopping); drop(bgmStopping); bgmStopping = null; }
-      if(bgm){ stopAll(bgm); drop(bgm); bgm = null; }
-      if(bgmState === "loading" || bgmState === "playing"){ bgmState = "held"; status(); }
+      stopBgmNow("held");
     } else if(cfg.on && scene && !bgm && bgmState !== "loading"){
       music();
     }

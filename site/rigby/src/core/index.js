@@ -20,11 +20,11 @@
 //
 // Licensed under MIT OR Apache-2.0 so it can be embedded in any game.
 
-export * from './animation.js?v=0.2.7';
-export * as curve from './curve.js?v=0.2.7';
-export { Affine, transform, identityTransform, cloneTransform, toAffine, lerpTransform, lerp, wrapDegrees } from './math.js?v=0.2.7';
-export * from './model.js?v=0.2.7';
-export { Pose, applyDrawOrder } from './pose.js?v=0.2.7';
-export { AnimationState } from './state.js?v=0.2.7';
-export { parseAtlas, regionPlacement } from './atlas.js?v=0.2.7';
-export { atlasLookup, imageLookup, drawSkeletonGeometry, regionEntry, QUAD } from './draw.js?v=0.2.7';
+export * from './animation.js?v=0.2.8';
+export * as curve from './curve.js?v=0.2.8';
+export { Affine, transform, identityTransform, cloneTransform, toAffine, lerpTransform, lerp, wrapDegrees } from './math.js?v=0.2.8';
+export * from './model.js?v=0.2.8';
+export { Pose, applyDrawOrder } from './pose.js?v=0.2.8';
+export { AnimationState } from './state.js?v=0.2.8';
+export { parseAtlas, regionPlacement } from './atlas.js?v=0.2.8';
+export { atlasLookup, imageLookup, drawSkeletonGeometry, regionEntry, QUAD } from './draw.js?v=0.2.8';

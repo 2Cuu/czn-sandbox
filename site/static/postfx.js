@@ -19,7 +19,7 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     if(cv && cv.addEventListener && !cv._pfxCtxBound){
       cv._pfxCtxBound = true;
       cv.addEventListener("webglcontextlost", e => { e.preventDefault(); ctxLost = true; gl = null; vso = null; buf = null; scene = null; black = null; fb = []; fbW = fbH = 0; for(const k of Object.keys(progs)) delete progs[k]; for(const k of Object.keys(masks)) delete masks[k]; });
-      cv.addEventListener("webglcontextrestored", () => { ctxLost = false; failed = false; init(); });
+      cv.addEventListener("webglcontextrestored", () => { ctxLost = false; failed = false; if(init()){ for(const p of passes){ program(p.prog); if(p.mask) mask(p.mask); } } });
     }
     gl = cv && cv.getContext("webgl2", {alpha:false, premultipliedAlpha:false, antialias:false, depth:false, stencil:false});
     if(!gl){ failed = true; console.info("PFX: WebGL2 is not available -- screen filters are off"); return false; }

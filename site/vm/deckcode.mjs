@@ -2,8 +2,8 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.2.7';
-import { ownCardBases } from './setup_spec.mjs?v=0.2.7';
+import { lst } from './catalog.mjs?v=0.2.8';
+import { ownCardBases } from './setup_spec.mjs?v=0.2.8';
 
 const ENC = new TextEncoder();
 const KEY = 'ssr.bp.codec.v2';
@@ -413,7 +413,7 @@ class Writer {
   byte(v) { this.b.push(v & 255); }
   uint(v) {
     v = Math.trunc(v);
-    if (v < 0) throw new DeckCodeError(`invalid_uint:${v}`);
+    if (!Number.isFinite(v) || v < 0) throw new DeckCodeError(`invalid_uint:${v}`);
     while (v >= 128) { this.byte((v % 128) | 128); v = Math.floor(v / 128); }
     this.byte(v);
   }
@@ -572,7 +572,10 @@ export function toCode(cat, charId, cards) {
   }
   for (const x of live) if (!x._done && !x.dup) withCopies(x);
   for (const x of live) if (!x._done) emit(x, true);
-  return encodeRaw(Number(charId), out);
+  const rawId = typeof charId === 'string' ? charId.trim() : charId;
+  const cid = (rawId === '' || rawId === null || rawId === undefined || typeof rawId === 'boolean') ? NaN : Number(rawId);
+  if (!Number.isInteger(cid) || cid < 0) throw new DeckCodeError(`invalid_char_id:${charId}`);
+  return encodeRaw(cid, out);
 }
 
 export function fromCode(cat, code) {

@@ -11,9 +11,9 @@
 //   - /api/art/font               (.ttf/.otf/.fnt)
 // Handles 100% of binary/asset endpoints in parallel across the worker pool.
 
-import {SSRAArchive} from './vm/ssra.mjs?v=0.2.7';
-import {parsePlist} from './vm/plist.mjs?v=0.2.7';
-import {parseCsb} from './vm/csb.mjs?v=0.2.7';
+import {SSRAArchive} from './vm/ssra.mjs?v=0.2.8';
+import {parsePlist} from './vm/plist.mjs?v=0.2.8';
+import {parseCsb} from './vm/csb.mjs?v=0.2.8';
 
 const SCT2_SIG = 844383059; // "SCT2" LE
 const CTEX_MAGIC = 0x58455443; // "CTEX" LE
@@ -343,7 +343,10 @@ self.onmessage = async ({ data }) => {
     }
     if (type === 'request') {
       const res = await handleRequest(data.method, data.url, data.body);
-      const transfer = res && res.body && res.body.buffer ? [res.body.buffer] : [];
+      const b = res && res.body;
+      const transfer = ArrayBuffer.isView(b) && b.byteOffset === 0 && b.byteLength === b.buffer.byteLength
+        ? [b.buffer]
+        : [];
       self.postMessage({ id, value: res }, transfer);
       return;
     }

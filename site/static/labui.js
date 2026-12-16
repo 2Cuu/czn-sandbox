@@ -19,7 +19,7 @@ function updateLabMonPlaceholders(s){
 function applyLabMon(){
   const target = $("#labMon") && $("#labMon").value; if(!target) return;
   const payload = {type: "lab_mon", target};
-  const hp = $("#labMonHp").value, sh = $("#labMonSh").value, ten = $("#labMonTen").value, cd = $("#labMonCd").value;
+  const hp = $("#labMonHp").value.trim(), sh = $("#labMonSh").value.trim(), ten = $("#labMonTen").value.trim(), cd = $("#labMonCd").value.trim();
   if(hp !== "" && Number.isFinite(+hp)) payload.hp = +hp;
   if(sh !== "" && Number.isFinite(+sh)) payload.shield = +sh;
   if(ten !== "" && Number.isFinite(+ten)) payload.tenacity = +ten;
@@ -72,8 +72,8 @@ function applyLabCs(modeOrRemove, overrideId){
   const cs_id = overrideId || _parseLabCsId($("#labCsId") && $("#labCsId").value);
   if(!target || !cs_id) return;
   const mode = modeOrRemove === true || modeOrRemove === "remove" ? "remove" : (modeOrRemove === "set" ? "set" : "add");
-  const rawStr = $("#labCsVal")?.value;
-  const parsed = rawStr === "" || rawStr == null ? 1 : Number(rawStr);
+  const rawStr = ($("#labCsVal")?.value ?? "").trim();
+  const parsed = rawStr === "" ? 1 : Number(rawStr);
   const allowNeg = LAB_STATUSES === null || _isSignedLabCs(cs_id);
   if(mode === "remove"){
     act({type: "lab_cs", target, cs_id, value: 1, remove: true});
@@ -287,26 +287,46 @@ function _detectWebGLRenderer(){
 }
 
 function _scrubLocalPaths(val){
-  if(typeof val === "string"){
-    return val
-      .replace(/file:\/\/\/[^\s"'`)]+/gi, "file:///<redacted>")
-      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)[^\\"'`\r\n]+(?=\\)/g, "$1<redacted>")
-      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/Users\/)[^\/"'`\r\n]+(?=\/)/g, "$1<redacted>")
-      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)[^\\\s"'`]+/g, "$1<redacted>")
-      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/Users\/)[^\/\s"'`]+/g, "$1<redacted>")
-      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\(?!(?:Users\\<redacted>))[^\s"'`]+)/g, "<redacted-path>")
-      .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/(?!\/)(?!(?:Users\/<redacted>))[^\s"'`]+)/g, "<redacted-path>")
-      .replace(/\\\\[A-Za-z0-9_.-]+\\[^\s"'`]+/g, "<redacted-path>")
-      .replace(/(\/(?:Users|home|Volumes|mnt)\/)[^\/\s"'`]+/g, "$1<redacted>")
-      .replace(/(\/run\/media\/)[^\/\s"'`]+/g, "$1<redacted>");
-  }
-  if(Array.isArray(val)) return val.map(_scrubLocalPaths);
-  if(val && typeof val === "object"){
-    const out = {};
-    for(const [k, v] of Object.entries(val)) out[k] = _scrubLocalPaths(v);
-    return out;
-  }
-  return val;
+  const scrubStr = (s) => s
+    .replace(/file:\/\/\/[^\s"'`)]+/gi, "file:///<redacted>")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)[^\\"'`\r\n]+(?=\\)/gi, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/Users\/)[^\/"'`\r\n]+(?=\/)/gi, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)[^\\\s"'`]+/gi, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/Users\/)[^\/\s"'`]+/gi, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9])[A-Za-z]:\\Program Files(?: \(x86\))?(?:\\[^\s"'`]+)?/gi, "<redacted-path>")
+    .replace(/(?<![A-Za-z0-9])[A-Za-z]:\/Program Files(?: \(x86\))?(?:\/[^\s"'`]+)?/gi, "<redacted-path>")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z]:\\(?!(?:Users\\<redacted>))[^\s"'`]+)/g, "<redacted-path>")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z]:\/(?!\/)(?!(?:Users\/<redacted>))[^\s"'`]+)/g, "<redacted-path>")
+    .replace(/\\\\[A-Za-z0-9_.-]+\\[^\s"'`]+/g, "<redacted-path>")
+    .replace(/(?<![A-Za-z0-9_.-])(\/(?:Users|home|Volumes|mnt)\/)(?:[^\/\s"'`]+(?: [^\/\s"'`]+){0,3})(?=\/)/g, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9_.-])(\/run\/media\/)(?:[^\/\s"'`]+(?: [^\/\s"'`]+){0,3})(?=\/)/g, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9_.-])(\/(?:Users|home|Volumes|mnt)\/)[^\/\s"'`]+/g, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9_.-])(\/run\/media\/)[^\/\s"'`]+/g, "$1<redacted>")
+    .replace(/(?<![A-Za-z0-9_./-])\/(?:tmp|var\/tmp|private\/var)\/[^\s"'`)]+/g, "<redacted-path>");
+  const walk = (v, seen) => {
+    if(typeof v === "string") return scrubStr(v);
+    if(Array.isArray(v)){
+      if(seen.has(v)) return "[Circular]";
+      seen.add(v);
+      try{ return v.map(x => walk(x, seen)); }finally{ seen.delete(v); }
+    }
+    if(v && typeof v === "object"){
+      if(seen.has(v)) return "[Circular]";
+      seen.add(v);
+      try{
+        const out = {};
+        for(const [k, x] of Object.entries(v)){
+          const sk = scrubStr(k);
+          const sv = walk(x, seen);
+          if(sk === "__proto__") Object.defineProperty(out, sk, {value: sv, writable: true, enumerable: true, configurable: true});
+          else out[sk] = sv;
+        }
+        return out;
+      }finally{ seen.delete(v); }
+    }
+    return v;
+  };
+  return walk(val, new WeakSet());
 }
 
 function openFeedback(){
@@ -330,24 +350,23 @@ async function _buildBugReport(){
   const metaBuild = document.querySelector('meta[name="czn-build"]')?.content
     || document.getElementById("czn-vm-badge")?.textContent
     || "unknown";
-  let versionInfo = null;
-  try{
-    const vr = await fetch("version.json", {cache: "no-store"});
-    if(vr.ok) versionInfo = await vr.json();
-  }catch(_){}
-  let vmStatus = null;
-  try{
-    const sr = await fetch("api/vm/status", {cache: "no-store"});
-    if(sr.ok) vmStatus = await sr.json();
-  }catch(_){}
-  let statsSnap = null;
-  try{
-    const ac = new AbortController();
-    const tm = setTimeout(() => ac.abort(), 2000);
-    const stR = await fetch("api/stats", {signal: ac.signal});
-    clearTimeout(tm);
-    if(stR.ok) statsSnap = await stR.json();
-  }catch(_){}
+  const fetchJson = async (url, init = {}, ms = 2500) => {
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const tm = ac ? setTimeout(() => ac.abort(), ms) : null;
+    try{
+      const r = await fetch(url, ac ? {...init, signal: ac.signal} : init);
+      return r.ok ? await r.json() : null;
+    }catch(_){
+      return null;
+    }finally{
+      if(tm) clearTimeout(tm);
+    }
+  };
+  const [versionInfo, vmStatus, statsSnap] = await Promise.all([
+    fetchJson("version.json", {cache: "no-store"}),
+    fetchJson("api/vm/status", {cache: "no-store"}),
+    fetchJson("api/stats"),
+  ]);
 
   const st = (typeof S === "object" && S) ? S : {};
   const rep = st.replay || {};

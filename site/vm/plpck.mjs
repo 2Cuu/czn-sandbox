@@ -91,19 +91,24 @@ export function decryptPlpck(raw, masterKey = null) {
 }
 
 export function readBlobs(plain) {
-  const dv = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
+  const len = plain.byteLength;
+  if (len < HEADER_SIZE) throw new Error(`PLPcK buffer too small: ${len}`);
+  const dv = new DataView(plain.buffer, plain.byteOffset, len);
   const size = dv.getUint16(6, true);
   if (size !== HEADER_SIZE) throw new Error(`Unexpected PLPcK header size: ${size}`);
   const slots = dv.getUint32(21, true);
   const hi = dv.getUint8(25);
   const lo = dv.getUint32(26, true);
   const at = hi * 0x100000000 + lo;
+  if (at < HEADER_SIZE || at + 5 > len) throw new Error(`PLPcK root offset out of bounds: ${at}`);
   const rootSize = dv.getUint32(at, true);
   const kind = dv.getUint8(at + 4);
   if (kind !== 1 || rootSize !== 5 * (slots + 1)) throw new Error("PLPcK root is not hash table");
 
-  const out = new Map();
   const slotBase = at + 5;
+  if (slotBase + slots * 5 > len) throw new Error(`PLPcK hash table truncated (${slotBase + slots * 5} > ${len})`);
+
+  const out = new Map();
   for (let s = 0; s < slots; s++) {
     const sp = slotBase + s * 5;
     const bhi = dv.getUint8(sp);
@@ -112,14 +117,17 @@ export function readBlobs(plain) {
     let entry = bhi * 0x100000000 + blo;
     let guard = 0;
     while (entry) {
+      if (entry < HEADER_SIZE || entry + 15 > len) throw new Error(`PLPcK entry header out of bounds: ${entry}`);
       const nameLen = dv.getUint8(entry + 5);
       const dataLen = dv.getUint32(entry + 6, true);
       const nhi = dv.getUint8(entry + 10);
       const nlo = dv.getUint32(entry + 11, true);
       const nameStart = entry + 15;
       const dataStart = nameStart + nameLen;
+      const dataEnd = dataStart + dataLen;
+      if (dataEnd > len) throw new Error(`PLPcK entry payload out of bounds (${dataEnd} > ${len})`);
       const name = td.decode(plain.subarray(nameStart, dataStart));
-      out.set(name, plain.subarray(dataStart, dataStart + dataLen));
+      out.set(name, plain.subarray(dataStart, dataEnd));
       if (!nhi && !nlo) break;
       entry = nhi * 0x100000000 + nlo;
       if (++guard > 10000000) throw new Error("PLPcK chain loop");
@@ -133,9 +141,14 @@ export function parseTable(raw, masterKey = null) {
   const blobs = readBlobs(plain);
   const rowsBuf = blobs.get("\trows");
   const colsBuf = blobs.get("\tcols");
-  if (!rowsBuf || !colsBuf) throw new Error("PLPcK missing \\trows or \\tcols");
+  if (!rowsBuf || !colsBuf || rowsBuf.byteLength < 4 || colsBuf.byteLength < 4) {
+    throw new Error("PLPcK missing or truncated \\trows or \\tcols");
+  }
   const count = new DataView(rowsBuf.buffer, rowsBuf.byteOffset, rowsBuf.byteLength).getUint32(0, true);
   const width = new DataView(colsBuf.buffer, colsBuf.byteOffset, colsBuf.byteLength).getUint32(0, true);
+  if (count > 1_000_000 || width > 1_000_000 || count * width > 5_000_000) {
+    throw new Error(`PLPcK table dimensions out of range: ${count}x${width}`);
+  }
   const columns = new Array(width);
   for (let i = 0; i < width; i++) {
     const cb = blobs.get(`\t${i}`);

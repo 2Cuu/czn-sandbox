@@ -105,7 +105,7 @@ const DECKUI = (() => {
     for(const c of el.querySelectorAll(".dk-cell")) c.onclick = () => { const i = +c.dataset.i; selIdx = selIdx === i ? null : i; mode = null; tab = "card"; engOpen = -1; log("select card", selIdx); render(); };
     for(const bt of el.querySelectorAll("[data-cact]")) bt.onclick = ev => { ev.stopPropagation();
       const i = +bt.closest(".dk-cell").dataset.i, a = bt.dataset.cact; log("card button", a, i);
-      if(a === "dup"){ if(selIdx != null && selIdx > i) selIdx++; bldSet(c => c.splice(i + 1, 0, Object.assign({}, c[i], {dup: true}))); }
+      if(a === "dup"){ if(selIdx != null && selIdx > i) selIdx++; bldSet(c => c.splice(i + 1, 0, Object.assign(structuredClone(c[i]), {dup: true}))); }
       else if(a === "rm"){ selIdx = null; mode = null; removeCard(i); } };
     el.querySelector('[data-act="pool"]').onclick = () => openPool();
     const u = el.querySelector('[data-act="unique"]'); if(u) u.onclick = () => { mode = {kind: "unique"}; tab = "card"; render(); };
@@ -252,7 +252,7 @@ const DECKUI = (() => {
     A("divine", () => openEpi(selIdx, "divine"));
     A("neutral-x", () => { const i = selIdx; bldSet(c => { delete c[i].neutral; }); });
     A("divine-x", () => { const i = selIdx; bldSet(c => { delete c[i].divine; }); });
-    A("dup", () => { const i = selIdx; selIdx = i + 1; bldSet(c => c.splice(i + 1, 0, Object.assign({}, c[i], {dup: true}))); log("duplicate", i); });
+    A("dup", () => { const i = selIdx; selIdx = i + 1; bldSet(c => c.splice(i + 1, 0, Object.assign(structuredClone(c[i]), {dup: true}))); log("duplicate", i); });
     A("rm", () => { const i = selIdx; selIdx = null; removeCard(i); log("remove", i); });
     for(const b of body.querySelectorAll("[data-slot]")) b.onclick = () => {
       const k = +b.dataset.slot, opening = engOpen !== k;

@@ -298,7 +298,9 @@ export class GamecoreVM {
     for (let i = 2; i + 1 < v.length; i += 2) {
       const k = this.materializeConst(v[i]);
       const val = this._materializeBpElem(v[i + 1]);
-      obj[k] = val === HOLE ? undefined : val;
+      const outVal = val === HOLE ? undefined : val;
+      if (k === "__proto__") this._defineOwn(obj, k, outVal);
+      else obj[k] = outVal;
     }
     return obj;
   }
@@ -1743,11 +1745,13 @@ export class GamecoreVM {
       body.push("_sw:switch(_pc){");
     }
 
+    let straightTerminated = false;
     for (let b = 0; b < blockStarts.length; b++) {
       const bStart = blockStarts[b];
       const bEnd = b + 1 < blockStarts.length ? blockStarts[b + 1] : insList.length;
       if (!straightLine) body.push(`case ${b}:`);
       let curHi = -2;
+      let blockTerminated = false;
       for (let i = bStart; i < bEnd; i++) {
         if (handlerAt !== null) {
           const hi = handlerAt[i];
@@ -2013,6 +2017,7 @@ export class GamecoreVM {
           case "JumpConstant": {
             const t = ins._jIdx;
             body.push(`${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;`);
+            blockTerminated = true;
             break;
           }
           case "JumpIfTrue":
@@ -2113,7 +2118,7 @@ export class GamecoreVM {
           }
           case "ForInStep": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}+1;`); break; }
           case "Throw":
-          case "ReThrow": body.push("throw a;"); break;
+          case "ReThrow": body.push("throw a;"); blockTerminated = true; break;
           case "ThrowReferenceErrorIfHole": body.push(`if(a===_H)throw new ReferenceError(${cpExpr(a[0][1])}+" is not defined / TDZ");`); break;
           case "SetPendingMessage": body.push("{const _t=_pm;_pm=a;a=_t;}"); break;
           case "CallRuntime": {
@@ -2136,14 +2141,16 @@ export class GamecoreVM {
               : `a=_vm._copyDataExcl(${iargs[0] || "undefined"},[${iargs.slice(1).join(",")}]);`);
             break;
           }
-          case "Return": body.push("return a;"); break;
+          case "Return": body.push("return a;"); blockTerminated = true; break;
           default: return bail();
         }
+        if (blockTerminated) break;
       }
+      if (straightLine) straightTerminated = blockTerminated;
     }
 
     if (straightLine) {
-      body.push("return a;");
+      if (!straightTerminated) body.push("return a;");
     } else {
       body.push("default:return a;}");
       if (handlers.length > 0) {

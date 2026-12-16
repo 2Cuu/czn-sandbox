@@ -187,7 +187,7 @@ const FX = (() => {
         r.left = e ? e.animation.duration * 1000 : 0; r.mode = node ? "NODE" : "CLASSIC"; r.restore = !!n.restoration;
         r.done = () => { if(cam.spine !== r) return; cam.spine = null;
           if(r.mode === "NODE"){ cam.px = cam.py = 0; cam.ps = 1; cam.pr = 0; }
-          else if(r.restore){ cam.cx = cam.cy = 0; } res(); };
+          else if(r.restore){ cam.cx = cam.cy = 0; cam.ps = 1; } res(); };
         cam.spine = r;
         fxlog("CAM_SPINE", n.file_name, r.mode, "ms", Math.round(r.left), "restoration", r.restore);
         camSpineTick(0);
@@ -424,7 +424,13 @@ const FX = (() => {
       const pd = await data(`effect/${d.source}.particle`);
       if(!pd || !this.alive || this.stopping) return;
       const ems = [];
-      for(const e of pd.emitters || []){ if(e.disable) continue; ems.push(new Emitter(e, await glTex(this.view, e.textureFileName))); }
+      for(const e of pd.emitters || []){
+        if(e.disable) continue;
+        const tex = await glTex(this.view, e.textureFileName);
+        if(!this.alive || this.stopping) return;
+        ems.push(new Emitter(e, tex));
+      }
+      if(!this.alive || this.stopping) return;
       const pr = {kind:"particle", d, i, ems, delay:num(d.delay, 0), life:num(d.lifeTime, 0), sc:parseVec(d.scale, 1),
                   op:num(d.opacity, 1), started:false, done:false, M:[1, 0, 0, 1, 0, 0]};
       pr.draw = {z:0, visible:true, custom:(view, batcher) => { if(pr.started && !pr.done) pr.ems.forEach(em => em.draw(batcher, pr.M, pr.rel, pr.op * (this.o.opacity ?? 1) * this.boundAlpha())); }};
@@ -509,7 +515,7 @@ const FX = (() => {
         this.prims.forEach(q => { if(q.kind === "particle" && !q.done) q.ems.forEach(em => em.stop()); });
       // a stopping effect waits until its started prims finish; unstarted ones never start
       if(this.stopping) for(const pr of this.prims) if(!pr.started && !pr.done) this.endPrim(pr);
-      if(!live && (this.stopping || (this.prims.length && this.t > 50))) this.kill();
+      if(!live && (this.stopping || (this.prims.length && this.t > 50))) this.kill(this.stopping || !!this.o.loop || !!this.o.presetLoop);
       else if(!this.prims.length && this.t > 3000) this.kill();   // nothing loaded
     }
     boundAlpha(){ const b = this.o.bound; return b && b.bl && typeof blendNow === "function" ? blendNow(b).o : 1; }
@@ -537,8 +543,12 @@ const FX = (() => {
         }
       }
     }
-    kill(){
+    kill(stopSfx = true){
       if(!this.alive) return; this.alive = false;
+      if(this.sfx){
+        const p = this.sfx; this.sfx = null;
+        if(stopSfx) Promise.resolve(p).then(h => { if(h && h.stop) h.stop(); });
+      }
       this.prims.forEach(pr => { if(!pr.done) this.endPrim(pr); });
       const i = effects.indexOf(this); if(i >= 0) effects.splice(i, 1);
     }

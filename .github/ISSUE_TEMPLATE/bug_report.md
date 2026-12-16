@@ -9,8 +9,8 @@ labels: bug
 <!-- Briefly describe what happened vs. what you expected in-game. -->
 
 ## Diagnostic Report
-<!-- In the simulator: open the **Lab** tab → click **Copy Bug Report** → paste directly below.
-     Local OS usernames and folder paths are redacted automatically before copying. -->
+<!-- In the simulator: click the **Feedback** button in the top bar → click **Copy Bug Report** → paste directly below.
+     Common local OS usernames and folder paths are scrubbed on a best-effort basis before copying — please still review before posting. -->
 
 ```
 Paste "Copy Bug Report" output here

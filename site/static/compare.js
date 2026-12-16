@@ -8,7 +8,7 @@ async function importReplay(){
   try{
     const parsed = JSON.parse(raw);
     const r = await fetch("api/replay/import", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(parsed)});
-    if(!r.ok){ const e = await r.json().catch(() => ({})); alert("Import failed: " + (e.detail || r.status)); return; }
+    if(!r.ok){ const e = await r.json().catch(() => ({})); alert("Import failed: " + (e.detail || e.error || r.status)); return; }
     const j = await r.json();
     lastLog = 0; render(j, false, true); await buildScene(); refreshSceneUI(S);
   }catch(e){ alert("Invalid Replay JSON: " + e.message); }
@@ -100,10 +100,10 @@ async function runCompareRotation(useSetupTab){
   const slot = +($("#cmpSlot").value || 0);
   const crit_mode = ($("#cmpCrit") && $("#cmpCrit").value) || "expected";
   const infinite_hp = !!($("#cmpInf") && $("#cmpInf").checked);
-  const lv = $("#cmpLv") ? $("#cmpLv").value : "";
-  const lim = $("#cmpLim") ? $("#cmpLim").value : "";
-  const plv = $("#cmpPLv") ? $("#cmpPLv").value : "";
-  const plim = $("#cmpPLim") ? $("#cmpPLim").value : "";
+  const lv = ($("#cmpLv") ? $("#cmpLv").value : "").trim();
+  const lim = ($("#cmpLim") ? $("#cmpLim").value : "").trim();
+  const plv = ($("#cmpPLv") ? $("#cmpPLv").value : "").trim();
+  const plim = ($("#cmpPLim") ? $("#cmpPLim").value : "").trim();
   const isPresetBattle = !!(S.replay && S.replay.config && S.replay.config.preset);
   if(isPresetBattle && !useSetupTab){
     out.innerHTML = `<div class="cmp-warn">This battle uses a fixed stage preset team — use <b>Compare vs Team tab</b> to compare your own team against the preset.</div>`;

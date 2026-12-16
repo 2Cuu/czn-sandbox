@@ -4,9 +4,9 @@
 // Zero JSON serialization, zero JSON.parse(), integer bone/slot/IK indexing, and lazy
 // per-animation timeline decoding (only parses an animation when first played).
 
-import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.2.7';
-import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.2.7';
-import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.2.7';
+import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.2.8';
+import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.2.8';
+import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.2.8';
 
 const td = new TextDecoder('utf-8');
 const TRANSFORM_MODES = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'];
@@ -529,8 +529,7 @@ function buildRigbyVertices(bones, verts, boneIdToPos, count) {
 /**
  * Decode a decompressed SCSP binary buffer directly into a Rigby `Skeleton`.
  * By default (`lazy: true`), only skeleton topology and animation offsets/durations are parsed
- * upfront; individual animation timelines decode on first call to `anim._ensure()` (or
- * `ensureScspAnimation(sk, index)`).
+ * upfront; individual animation timelines decode on first call to `anim._ensure()`.
  */
 export function readScspBinary(input, opts = {}) {
   const lazy = opts.lazy !== false;
@@ -697,7 +696,7 @@ export function readScspBinary(input, opts = {}) {
     if (count > 0) {
       const list = [];
       for (let i = 0; i < count; i++) {
-        if (pos + 59 > bufSize) break;
+        if (pos + 55 > bufSize) break;
         const name = str(dv.getUint32(pos, true)) || ('transform' + i);
         const order = dv.getUint32(pos + 4, true);
         const skin = u8[pos + 8] !== 0;
@@ -1098,8 +1097,17 @@ export function readScspBinary(input, opts = {}) {
       }
 
       const dupIdx = animByName.get(name);
-      if (dupIdx !== undefined) sk.animations[dupIdx] = anim;
-      else { animByName.set(name, sk.animations.length); sk.animations.push(anim); }
+      if (dupIdx !== undefined) {
+        const prev = sk.animations[dupIdx];
+        if (prev && prev._ensure) {
+          prev._ensure = null;
+          pendingLazy--;
+        }
+        sk.animations[dupIdx] = anim;
+      } else {
+        animByName.set(name, sk.animations.length);
+        sk.animations.push(anim);
+      }
     }
   }
   if (!lazy || pendingLazy === 0) {
@@ -1110,10 +1118,4 @@ export function readScspBinary(input, opts = {}) {
   }
 
   return { skeleton: sk, warnings: [] };
-}
-
-function ensureScspAnimation(rig, animOrIndex) {
-  const anim = typeof animOrIndex === 'number' ? rig.animations[animOrIndex] : animOrIndex;
-  if (anim && anim._ensure) anim._ensure();
-  return anim;
 }

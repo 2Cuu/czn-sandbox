@@ -30,9 +30,11 @@ function setStep(idx, state, statText){
   const row=$('stepRow'+idx), stat=$('stepStat'+idx), dot=$('railDot'+idx);
   setClass(row,'active',state==='active');
   setClass(row,'done',state==='done');
+  setClass(row,'err',state==='err');
   if(stat && statText!==undefined) stat.textContent=statText;
   setClass(dot,'active',state==='active');
   setClass(dot,'done',state==='done');
+  setClass(dot,'err',state==='err');
 }
 
 function setBootProgress(pct, kicker, title, sub){
@@ -74,7 +76,7 @@ function showStatus(text, busy=false) {
     if(st){
       st.textContent=text;
       st.hidden=!text;
-      setClass(st,'is-error',/unable to start|stopped|unavailable/i.test(text));
+      setClass(st,'is-error',/unable to start|stopped|unavailable|failed/i.test(text));
     }
   }
   const btn=$('chooseBtn');
@@ -156,9 +158,11 @@ function handleAppBootProgress(phase, detail, ratio){
   } else if(phase==='ready'){
     if(appReveal) appReveal();
   } else if(phase==='error'){
-    clearRevealTimer();
+    const msg=detail || 'Failed to initialize battle view.';
+    resetWorkerSession(msg);
+    setEngineBadge(false, true);
     setStep(3,'err','failed');
-    showStatus(detail || 'Failed to initialize battle view.');
+    showStatus(msg);
   }
 }
 
@@ -260,7 +264,7 @@ function call(type,extra={}) {
   return new Promise((resolve,reject)=>{
     const id=next++, p={resolve,reject}; waiting.set(id,p);
     // A warning for battle and preview calculations, not a timeout: the simulation is never interrupted without the user choosing reload.
-    if(type==='request' && /(?:^|\/)api\/(?:action|new|undo|preview)(?:\?|$)/.test(extra.url || ''))
+    if(type==='request' && /(?:^|\/)api\/(?:action|new|undo|redo|preview)(?:\?|$)/.test(extra.url || ''))
       p.timer=setTimeout(()=>{if(waiting.has(id)){slowActions.add(id);setHidden($('slowNotice'),false);}},ACTION_NOTICE_MS);
     try { worker.postMessage({id,type,...extra}); } catch(e) { waiting.delete(id);clearSlow(p,id);reject(e); }
   });
@@ -306,6 +310,7 @@ function resetWorkerSession(reason='Worker reset'){
   warmEngine=null; warmDone=false; started=false; appReveal=null;
   clearRevealTimer();
   stopAssetPool();
+  for(let i=0;i<4;i++) setStep(i,'pending','pending');
 }
 async function startAssetPool(selected){
   stopAssetPool();
@@ -450,7 +455,9 @@ window.addEventListener('message',async e=>{
       }
       r=await call('request',{url:reqUrl,method:e.data.method,body:e.data.body});
     }
-    port.postMessage(r,r&&r.body&&r.body.buffer?[r.body.buffer]:[]);
+    const rb=r && r.body;
+    const xfer=ArrayBuffer.isView(rb) && rb.byteOffset===0 && rb.byteLength===rb.buffer.byteLength ? [rb.buffer] : [];
+    port.postMessage(r,xfer);
   }
   catch(err){port.postMessage({error:String(err)});}finally{port.close();}
 });

@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.2.7';
+import { lst, num } from './catalog.mjs?v=0.2.8';
 import {
   battleRow,
   challengeSource,
@@ -15,8 +15,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.2.7';
-import { storyStages } from './roster.mjs?v=0.2.7';
+} from './stages.mjs?v=0.2.8';
+import { storyStages } from './roster.mjs?v=0.2.8';
 
 export { templateId };
 
@@ -509,7 +509,6 @@ export function deckMotionsFromView(cat, view, allCards = null) {
   if (!view) return {};
   const members = view.members || [];
   const owners = new Set(members.map(m => String(m.uid)));
-  const charByUid = new Map(members.map(m => [String(m.uid), String(m.char_id || '')]));
   const uidByChar = new Map(members.map(m => [String(m.char_id || ''), String(m.uid)]));
   const motions = new Map();
   for (const uid of owners) motions.set(uid, new Set());
