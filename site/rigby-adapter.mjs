@@ -6,8 +6,8 @@ import {
   drawSkeletonGeometry,
   Affine,
   AnimationState as RigState,
-} from './rigby/src/core/index.js?v=0.2.8';
-import { readScspBinary } from './vm/scsp.mjs?v=0.2.8';
+} from './rigby/src/core/index.js?v=0.2.9';
+import { readScspBinary } from './vm/scsp.mjs?v=0.2.9';
 
 export function install() {
   const S = window.spine;

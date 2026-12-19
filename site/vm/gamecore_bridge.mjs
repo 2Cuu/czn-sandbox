@@ -13,13 +13,13 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.2.8";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.8";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.8";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.8";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.2.8";
-import { runReplaySummary } from "./replay.mjs?v=0.2.8";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.2.8";
+import { SSRAArchive } from "./ssra.mjs?v=0.2.9";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.9";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.9";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.9";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.2.9";
+import { runReplaySummary } from "./replay.mjs?v=0.2.9";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.2.9";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -169,7 +169,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.2.8";
+    const tag = (preloaded && preloaded.buildTag) || "0.2.9";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -378,26 +378,21 @@ export class GamecoreBridge {
         "action_damage", "action_damage_auto", "action_crit_damage",
         "action_overkill_damage", "action_fatal_attack", "action_fatal_auto_attack",
       ]);
-      if (typeof StressProc?.procDamageStressAction === "function" && !StressProc.procDamageStressAction.__cznCritWrapped) {
-        const origStress = StressProc.procDamageStressAction;
-        const wrappedStress = function(...args) {
+      const wrapSuppress = (obj, method) => {
+        const orig = obj?.[method];
+        if (typeof orig !== "function" || orig.__cznCritWrapped) return;
+        const wrapped = function(...args) {
           critState.suppressed++;
-          try { return origStress.apply(this, args); }
+          try { return orig.apply(this, args); }
           finally { critState.suppressed--; }
         };
-        wrappedStress.__cznCritWrapped = true;
-        StressProc.procDamageStressAction = wrappedStress;
-      }
-      if (typeof BattleCardProc?.pickThreeRSparkCandidates === "function" && !BattleCardProc.pickThreeRSparkCandidates.__cznCritWrapped) {
-        const origPickR = BattleCardProc.pickThreeRSparkCandidates;
-        const wrappedPickR = function(...args) {
-          critState.suppressed++;
-          try { return origPickR.apply(this, args); }
-          finally { critState.suppressed--; }
-        };
-        wrappedPickR.__cznCritWrapped = true;
-        BattleCardProc.pickThreeRSparkCandidates = wrappedPickR;
-      }
+        wrapped.__cznCritWrapped = true;
+        obj[method] = wrapped;
+      };
+      wrapSuppress(StressProc, "procDamageStressAction");
+      wrapSuppress(StressProc, "procTurnStartStressAction");
+      wrapSuppress(BattleCardProc, "pickThreeRSparkCandidates");
+      wrapSuppress(BattleWorktable?.prototype, "checkLead");
       const origCalc = SkillEffectProc.prototype.procDamageCalculate;
       if (typeof origCalc === "function" && !origCalc.__cznCritWrapped) {
         const wrappedCalc = function(...args) {
@@ -5077,12 +5072,21 @@ export class GamecoreBridge {
     const b = wt?.battle;
     if (!b || typeof wt.getPassiveByType !== "function") return;
     const sep = this._getSep();
-    const gmCeil = this._gmCeil || (this._gmCeil = (() => {
+    const gmMath = this._gmMath || (this._gmMath = (() => {
       try {
-        const fn = this.vm?.modules?.get("gamecore/foundation/game_math.js")?.ns?.ceil;
-        return typeof fn === "function" ? fn : null;
-      } catch { return null; }
+        const ns = this.vm?.modules?.get("gamecore/foundation/game_math.js")?.ns;
+        return {
+          ceil: typeof ns?.ceil === "function" ? ns.ceil : null,
+          floor: typeof ns?.floor === "function" ? ns.floor : null,
+          round: typeof ns?.round === "function" ? ns.round : null,
+        };
+      } catch {
+        return { ceil: null, floor: null, round: null };
+      }
     })());
+    const gmCeil = gmMath.ceil || this._gmCeil || ((x) => Math.ceil(x - 1e-8));
+    const gmFloor = gmMath.floor || ((x) => Math.floor(x + 1e-8));
+    const gmRound = gmMath.round || ((x) => Math.round(x + 1e-8));
     const parseArr = lst, isTake = _isTakeOpt, normEgo = _normEgoStr;
     const DMG_EFFS = new Set(["SKILL_EFF_DMG", "SKILL_EFF_EXTRA_DMG", "SKILL_EFF_DMG_IGNORE_COND", "SKILL_EFF_NIHILUM_META_DMG"]);
     const SKIP_DMG_CNT_SORT = new Set(["SORT_COLLAPSE_SKILL", "SORT_COLLAPSE", "SORT_SUPPORT", "SORT_BREAK_IN"]);
@@ -5164,12 +5168,50 @@ export class GamecoreBridge {
     };
 
     const applyAcc = (baseVal, dAcc, fAcc, round = true, mult = 1) => {
-      const done = (v) => Math.max(0, round ? Math.round(v * mult) : v * mult);
-      if (fAcc && fAcc.fix != null) return done(fAcc.fix);
-      if (dAcc.fix != null) return done(dAcc.fix);
-      const pre = (baseVal * (1 + dAcc.multi) + dAcc.plus) * dAcc.dec;
-      const fin = (1 + dAcc.final) * (fAcc ? (1 + fAcc.final) * fAcc.dec : 1);
-      return done(pre * fin);
+      if (fAcc && fAcc.fix != null) {
+        const v = fAcc.fix * mult;
+        return Math.max(0, round ? gmRound(v) : v);
+      }
+      if (dAcc.fix != null) {
+        const v = dAcc.fix * mult;
+        return Math.max(0, round ? gmRound(v) : v);
+      }
+      const finalMult = dAcc.dec * (1 + dAcc.final) * (fAcc ? (1 + fAcc.final) * fAcc.dec : 1);
+      const raw = (baseVal * (1 + dAcc.multi) + dAcc.plus) * finalMult * mult;
+      if (!round) return Math.max(0, raw);
+      if (raw <= 0) return 0;
+      // Match applyDamageValueModifiers / procHealCalculate / procShieldCalculate directional rounding.
+      if (finalMult > 1 + 1e-9) return Math.max(0, gmCeil(raw));
+      if (finalMult < 1 - 1e-9) return Math.max(0, gmFloor(raw));
+      return Math.max(0, gmRound(raw));
+    };
+
+    // Match skill_effect_proc.js::getDamageValueModifiers (@52-256), procHealCalculate (#137 @659),
+    // and procShieldCalculate (#160 @786): r_spark_multiply_pct_value initializes multi_enchant
+    // (additive with dAcc.multi), and DMG_ATTR_STRENGTH_REF_0/_1 adds stack * 20 to plus_enchant.
+    const applySkillBuiltins = (sk, attrs, dAcc, { isDmg = false } = {}) => {
+      const sparkPct = Number(sk?.r_spark_multiply_pct_value ?? 0);
+      if (Number.isFinite(sparkPct) && sparkPct !== 0) {
+        dAcc.multi += sparkPct / 100;
+      }
+      if (isDmg && b.stackMap) {
+        if (attrs.includes("DMG_ATTR_STRENGTH_REF_0")) {
+          const st0 = Number(b.stackMap[sk.stack_value0 ?? -1]?.stack ?? 0);
+          if (Number.isFinite(st0) && st0 !== 0) dAcc.plus += st0 * 20;
+        }
+        if (attrs.includes("DMG_ATTR_STRENGTH_REF_1")) {
+          const st1 = Number(b.stackMap[sk.stack_value1 ?? -1]?.stack ?? 0);
+          if (Number.isFinite(st1) && st1 !== 0) dAcc.plus += st1 * 20;
+        }
+      }
+    };
+
+    const applyFixedSparkPct = (baseVal, sk, isImmutable) => {
+      const sparkPct = Number(sk?.r_spark_multiply_pct_value ?? 0);
+      if (!isImmutable && Number.isFinite(sparkPct) && sparkPct !== 0) {
+        return Math.max(0, gmCeil(baseVal * (1 + sparkPct / 100)));
+      }
+      return Math.max(0, gmRound(baseVal));
     };
 
     const livingMons = [];
@@ -5326,7 +5368,7 @@ export class GamecoreBridge {
       "VALUE_HAND_CARD_AMOUNT_MULTIPLY",
       "VALUE_THIS_CARD_TALENT_BIND_STACK_MULTIPLY",
     ]);
-    const readBaseVal = (vmId, vmCard, sk, er, targetObj, isPct) => {
+    const readBaseVal = (vmId, vmCard, sk, er, targetObj, isPct, attrs = []) => {
       const vt = String(er.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
       const isCalc = LIVE_CALC_VALUE_TYPES.has(vt);
       const isPerUnit = !isCalc && LIVE_PER_UNIT_VALUE_TYPES.has(vt);
@@ -5348,7 +5390,76 @@ export class GamecoreBridge {
       const raw = sk.eff_value != null
         ? Number(sk.eff_value)
         : Number(er.eff_value ?? 0) + evAdd;
-      return Number.isFinite(raw) ? raw : null;
+      if (!Number.isFinite(raw)) return null;
+      if (!isPerUnit) return raw;
+
+      // Per-unit multiplier types intentionally skip procValueType multiplication so
+      // "X% for each ..." text shows per-unit %, while still applying calcValue's dynamic
+      // reinforce, changed_value / VALUE_CHANGE_PASSIVE, and r_spark_value layers.
+      let v = raw;
+      const isImmutable = attrs.some((a) => /IMMUTABLE/i.test(a));
+      if (!isImmutable) {
+        if (isPct) {
+          const chUnit = (b.chars || []).find((c) => c && Number(c.id) === Number(vmId));
+          const stInfo = chUnit?.status?.info;
+          const ST = this.mods?.STAT_TYPE;
+          const hAddKey = ST?.S_CHAR_CARD_DMG_SHIELD_CURE_VALUE_HUND_ADD_PCT ?? "S_CHAR_CARD_DMG_SHIELD_CURE_VALUE_HUND_ADD_PCT";
+          const hAdd = Number(stInfo?.[hAddKey] ?? 0);
+          if (Number.isFinite(hAdd) && hAdd !== 0) v *= (100 + hAdd) / 100;
+          const crRow = this.db.get("card", String(vmCard.res_id || "")) || {};
+          const sort = String(crRow.sort || "");
+          const rfKey = sort === "SORT_START" ? (ST?.S_NODE_REINFORCE_CARD_START ?? "S_NODE_REINFORCE_CARD_START")
+            : sort === "SORT_UNIQUE" ? (ST?.S_NODE_REINFORCE_CARD_UNIQUE ?? "S_NODE_REINFORCE_CARD_UNIQUE")
+            : (sort === "SORT_NEUTRAL" || sort === "SORT_MONSTER_UNIQUE") ? (ST?.S_NODE_REINFORCE_CARD_NEUTRAL ?? "S_NODE_REINFORCE_CARD_NEUTRAL")
+            : null;
+          const rfPct = rfKey
+            ? Number(stInfo?.[rfKey] ?? this.memberSpecByVm.get(vmId)?.reinforce?.[sort] ?? 0)
+            : 0;
+          if (Number.isFinite(rfPct) && rfPct !== 0) v *= (100 + rfPct) / 100;
+        }
+        let chPlus = 0;
+        let chMulti = 0;
+        if (Array.isArray(sk.changed_value)) {
+          for (const cv of sk.changed_value) {
+            const n = Number(cv);
+            if (Number.isFinite(n)) chPlus += n;
+          }
+        } else if (typeof sk.changed_value === "number" && Number.isFinite(sk.changed_value)) {
+          chPlus += sk.changed_value;
+        }
+        const vcpSeen = new Set();
+        for (const [sid, isCard] of [[vmId, false], [vmCard.id, true]]) {
+          for (const psk of qPass(sid, "SKILL_EFF_VALUE_CHANGE_PASSIVE", { isCard, charId: vmId, casterId: vmId })) {
+            if (!psk || psk.removed || vcpSeen.has(psk.skill_id)) continue;
+            vcpSeen.add(psk.skill_id);
+            if (!Array.isArray(psk.eff_opts) || !psk.eff_opts.includes(er.eff)) continue;
+            const per = this.db.get("skill_eff", psk.res_id) || {};
+            const links = parseArr(per.eff_opt_multiple_link);
+            if (links.length && !links.includes(sk.res_id)) continue;
+            const pcs = psk.parent?.type === "CS" ? b.csMap?.[psk.parent.id] : null;
+            if (pcs && pcs.removed) continue;
+            const pv = readPassiveVal(psk, per, pcs, {
+              charId: vmId, casterId: vmId, targetObj, cardId: vmCard.id, skillId: sk.skill_id,
+            });
+            if (!Number.isFinite(pv)) continue;
+            const sg = String(per.eff_value_math_sign || "MATHSIGN_ADD").trim().toUpperCase();
+            if (sg === "MATHSIGN_ADD" || sg === "MATHSIGN_NONE") chPlus += pv;
+            else if (sg === "MATHSIGN_SUBTRACT") chPlus -= pv;
+            else if (sg === "MATHSIGN_ADD_HUND_MULTIPLY_PCT") chMulti += pv / 100;
+            else if (sg === "MATHSIGN_SUBTRACT_HUND_MULTIPLY_PCT") chMulti -= pv / 100;
+            else if (sg === "MATHSIGN_MULTIPLY") chMulti += pv - 1;
+            else if (sg === "MATHSIGN_MULTIPLY_PCT") chMulti += pv / 100 - 1;
+          }
+        }
+        if (chMulti !== 0 || chPlus !== 0) v = v * (1 + chMulti) + chPlus;
+      }
+      const vt2 = String(er.eff_value_type_2 || "").toUpperCase();
+      if (vt2 !== "VALUE_IGNORE_ROUND") v = gmRound(v);
+      if (sk.r_spark_value != null) {
+        const sv = Number(sk.r_spark_value);
+        if (Number.isFinite(sv)) v += sv;
+      }
+      return v;
     };
 
     // Temporarily bind sk.cost_used so procValueType (VALUE_X_COST_MULTIPLY / _ADD)
@@ -5418,11 +5529,12 @@ export class GamecoreBridge {
           const isHlFlat = HL_FLAT_EFFS.has(eff);
           const attrs = parseArr(er.eff_attr);
           const isFixed = attrs.some((a) => /(?:^|_)FIX(?:ED)?$|IMMUTABLE|IGNORE_BUFF|NOT_BUFF/i.test(a));
+          const isImmutable = attrs.some((a) => /IMMUTABLE/i.test(a));
 
           if (isDmg || isSh || isHlPct) {
-            const base0 = readBaseVal(vmId, vmCard, sk, er, null, true);
+            const base0 = readBaseVal(vmId, vmCard, sk, er, null, true, attrs);
             if (base0 == null) continue;
-            let val0 = Math.round(base0);
+            let val0 = gmRound(base0);
             if (isDmg && !isFixed) {
               const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
                 ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, false],
@@ -5434,21 +5546,27 @@ export class GamecoreBridge {
                 ["SKILL_EFF_DAMAGE_VALUE_ADD", false, false],
                 ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, false],
               ], null, false, true);
+              applySkillBuiltins(sk, attrs, dAcc, { isDmg: true });
               const dmgMult = stagePassiveMult("EFF_DMG_UP_RATE_PCT_MULTIPLY", vmId);
               val0 = applyAcc(baseEff, dAcc, fAcc, true, dmgMult);
               dmgSkills.push({ sk, er, attrs, base0, val0, dmgMult });
             } else if (isDmg && isFixed) {
-              dmgSkills.push({ sk, er, attrs, base0, val0, isFixed: true, dmgMult: 1 });
+              val0 = applyFixedSparkPct(base0, sk, isImmutable);
+              dmgSkills.push({ sk, er, attrs, base0, val0, isFixed: true, isImmutable, dmgMult: 1 });
             } else if (isSh && !isFixed) {
               const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
                 ["SKILL_EFF_SHIELD_VALUE_ADD", false, false],
               ], b.char, true, false);
+              applySkillBuiltins(sk, attrs, dAcc);
               val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
+            } else if (isSh && isFixed) {
+              val0 = applyFixedSparkPct(base0, sk, isImmutable);
             } else if (isHlPct && !isFixed) {
               const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
                 ["SKILL_EFF_CURE_VALUE_ADD", false, false],
                 ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
               ], b.char, false, false);
+              applySkillBuiltins(sk, attrs, dAcc);
               val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
             }
             const dbBase = Math.round(Number(er.eff_value ?? 0) + Number(sp.skill_ev_add?.[er.id] || 0));
@@ -5457,14 +5575,15 @@ export class GamecoreBridge {
               liveEffs[er.id] = val0;
             }
           } else if (isHlFlat) {
-            const base0 = readBaseVal(vmId, vmCard, sk, er, null, false);
+            const base0 = readBaseVal(vmId, vmCard, sk, er, null, false, attrs);
             if (base0 != null) {
-              let val0 = Math.round(base0);
+              let val0 = gmRound(base0);
               if (!isFixed) {
                 const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
                   ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
                   ["SKILL_EFF_CURE_VALUE_ADD", false, false],
                 ], b.char, false, false);
+                applySkillBuiltins(sk, attrs, dAcc);
                 val0 = applyAcc(base0, dAcc, fAcc);
               }
               if (val0 !== Number(er.eff_value ?? 0)) {
@@ -5479,7 +5598,7 @@ export class GamecoreBridge {
             if ((vt === "VALUE_COMMON" || vt === "" || vt === "NONE") && Number.isFinite(v0) && v0 !== 0) {
               const hasVcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_VALUE_CHANGE_PASSIVE").length > 0;
               if (hasVcp) {
-                const cv = readBaseVal(vmId, vmCard, sk, er, null, false);
+                const cv = readBaseVal(vmId, vmCard, sk, er, null, false, attrs);
                 if (cv != null && Math.abs(cv - v0) > 1e-6) {
                   if (!liveVals) liveVals = {};
                   liveVals[er.id] = Math.round(cv * 100) / 100;
@@ -5534,9 +5653,9 @@ export class GamecoreBridge {
             if (tMap === undefined) {
               tMap = null;
               for (const ds of dmgSkills) {
-                const baseT = readBaseVal(vmId, vmCard, ds.sk, ds.er, mon.obj, true);
+                const baseT = readBaseVal(vmId, vmCard, ds.sk, ds.er, mon.obj, true, ds.attrs);
                 let bUse = baseT != null ? baseT : ds.base0;
-                let valT = Math.round(bUse);
+                let valT = ds.isFixed ? applyFixedSparkPct(bUse, ds.sk, ds.isImmutable) : gmRound(bUse);
                 if (!ds.isFixed) {
                   const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
                     ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, true],
@@ -5548,12 +5667,13 @@ export class GamecoreBridge {
                     ["SKILL_EFF_DAMAGE_VALUE_ADD", false, true],
                     ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, true],
                   ], mon.obj, false, true);
+                  applySkillBuiltins(ds.sk, ds.attrs, dAcc, { isDmg: true });
                   const weakMult = (egoAttack && dAcc.fix == null && fAcc.fix == null)
                     ? evalWeakMult(vmId, vmCard, ds.sk, mon.obj, probeArgs, sp)
                     : 1;
                   if (Math.abs(weakMult - 1) > 1e-6) {
                     const scaled = applyAcc(bUse, dAcc, fAcc, false, ds.dmgMult ?? 1) * weakMult;
-                    valT = Math.max(0, gmCeil ? gmCeil(scaled) : Math.ceil(scaled - 1e-9));
+                    valT = Math.max(0, gmCeil(scaled));
                   } else {
                     valT = applyAcc(bUse, dAcc, fAcc, true, ds.dmgMult ?? 1);
                   }
@@ -6108,7 +6228,7 @@ export class GamecoreBridge {
     const skip = new Set([
       "vm", "mods", "db", "archive", "irCache", "ready", "build", "roTable", "wasm", "_critState",
       "_csNameCache", "_waveCompByKey", "_synthBattleIds", "_statusListCache",
-      "_sepInst", "_gmCeil", "_cpInst", "_cspInst",
+      "_sepInst", "_gmCeil", "_gmMath", "_cpInst", "_cspInst",
     ]);
     for (const k of Object.keys(this)) {
       if (skip.has(k)) continue;

@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.8';
-import { gearStats } from './domain_core.mjs?v=0.2.8';
-import { gFloor, gRound } from './stages.mjs?v=0.2.8';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.9';
+import { gearStats } from './domain_core.mjs?v=0.2.9';
+import { gFloor, gRound } from './stages.mjs?v=0.2.9';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -917,8 +917,15 @@ export function describeCard(ctx, card, { live = false, raw = null } = {}) {
       const col = kind === 'coeff_ecdv0' ? 'eff_condition_value_0' : 'eff_value';
       const evAdd = (own && col === 'eff_value') ? (member?.skill_ev_add?.[e.id] || 0) : 0;
       const baseV = num(e[col], 100);
-      const v = gRound((baseV + evAdd) * (own ? (100 + reinforce) / 100 : 1));
-      const staticVs = (own && col === 'eff_value') ? gRound((sparkEv(e, baseV) + evAdd) * (100 + reinforce) / 100) : v;
+      const isImm = lst(e.eff_attr).some(a => /IMMUTABLE/i.test(a));
+      const rf = (own && !isImm) ? (100 + reinforce) / 100 : 1;
+      const v = gRound((baseV + evAdd) * rf);
+      let staticVs = v;
+      if (own && col === 'eff_value' && e.id) {
+        const sv = v + (card.spark_value?.[e.id] || 0);
+        const spct = !isImm ? (card.spark_pct?.[e.id] || 0) : 0;
+        staticVs = spct ? gRound(sv * (100 + spct) / 100) : sv;
+      }
       const hasLive = live && own && col === 'eff_value' && card.live_effs && Object.prototype.hasOwnProperty.call(card.live_effs, e.id);
       const vs = hasLive ? Math.round(num(card.live_effs[e.id], staticVs)) : staticVs;
       const txt = `${Math.trunc(vs)}` + (kind.includes('pct_off') ? '' : '%');

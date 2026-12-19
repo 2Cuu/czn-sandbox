@@ -498,14 +498,22 @@ export class GamecoreVM {
     return mod;
   }
 
-  resolveExportBox(mod, name, visited = new Set()) {
+  _findExportBox(mod, name, visited = new Set()) {
     if (visited.has(mod.path)) return null;
     visited.add(mod.path);
     if (mod.exportsByName.has(name)) return mod.exportsByName.get(name);
-    for (const dep of mod.starReexports) {
-      const box = this.resolveExportBox(dep, name, visited);
-      if (box) return box;
+    if (name !== "default") {
+      for (const dep of mod.starReexports) {
+        const box = this._findExportBox(dep, name, visited);
+        if (box) return box;
+      }
     }
+    return null;
+  }
+
+  resolveExportBox(mod, name, visited = new Set()) {
+    const found = this._findExportBox(mod, name, visited);
+    if (found) return found;
     const box = { v: undefined };
     mod.exportsByName.set(name, box);
     return box;
@@ -514,18 +522,20 @@ export class GamecoreVM {
   getNamespace(mod) {
     if (mod.ns) return mod.ns;
     const vm = this;
-    const collectKeys = (m, out = new Set(), seen = new Set()) => {
+    const collectKeys = (m, out = new Set(), seen = new Set(), isStar = false) => {
       if (seen.has(m.path)) return out;
       seen.add(m.path);
-      for (const k of m.exportsByName.keys()) out.add(k);
-      for (const dep of m.starReexports) collectKeys(dep, out, seen);
+      for (const k of m.exportsByName.keys()) {
+        if (!isStar || k !== "default") out.add(k);
+      }
+      for (const dep of m.starReexports) collectKeys(dep, out, seen, true);
       return out;
     };
     mod.ns = new Proxy({}, {
       get(_, prop) {
         if (prop === Symbol.toStringTag) return "Module";
         if (typeof prop !== "string") return undefined;
-        const box = vm.resolveExportBox(mod, prop);
+        const box = vm._findExportBox(mod, prop);
         return box?.v === HOLE ? undefined : box?.v;
       },
       ownKeys() {
@@ -533,7 +543,7 @@ export class GamecoreVM {
       },
       getOwnPropertyDescriptor(_, prop) {
         if (typeof prop === "string" && collectKeys(mod).has(prop)) {
-          const box = vm.resolveExportBox(mod, prop);
+          const box = vm._findExportBox(mod, prop);
           return { enumerable: true, configurable: true, value: box?.v === HOLE ? undefined : box?.v };
         }
         return undefined;
