@@ -6,10 +6,20 @@ void main(){v_light=a_color;v_dark=a_color2;v_texCoords=a_texCoords;gl_Position=
 const FRAG = `precision mediump float; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords; uniform sampler2D u_texture;
 void main(){vec4 t=texture2D(u_texture,v_texCoords);float a=t.a*v_light.a;vec3 rgb=((t.a-1.0)*v_dark.a+1.0-t.rgb)*v_dark.rgb+t.rgb*v_light.rgb;gl_FragColor=vec4(rgb,a);}`;
 
+const BATCHER_ATTRS = Object.freeze([
+  ['a_position', 2, 0],
+  ['a_color', 4, 2],
+  ['a_texCoords', 2, 6],
+  ['a_color2', 4, 8],
+]);
+const INIT_VBO_BYTES = 64 * 1024;
+const INIT_IBO_BYTES = 16 * 1024;
+
 class Context {
   constructor(gl) {
     this.gl = gl;
     this.restorables = [];
+    this._unpackDefaultsSet = false;
   }
   addRestorable(x) { this.restorables.push(x); }
   removeRestorable(x) {
@@ -145,10 +155,11 @@ class GLTexture {
       this._compressed = false;
       this._usx = 1;
       this._usy = 1;
-      const old = g.getParameter(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
-      const flip = g.getParameter(g.UNPACK_FLIP_Y_WEBGL);
-      g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false);
+      if (!this.ctx._unpackDefaultsSet) {
+        g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false);
+        this.ctx._unpackDefaultsSet = true;
+      }
       const im = this._image;
       if (im && im.data && im.width > 0 && im.height > 0) {
         const u8 =
@@ -159,8 +170,6 @@ class GLTexture {
       } else if (im) {
         g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, im);
       }
-      g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, old);
-      g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, flip);
     }
     this.setFilters(g.LINEAR, g.LINEAR);
     this.setWraps(g.CLAMP_TO_EDGE, g.CLAMP_TO_EDGE);
@@ -218,11 +227,46 @@ class PolygonBatcher {
     const g = this.ctx.gl;
     this.vbo = g.createBuffer();
     this.ibo = g.createBuffer();
+    this._vboCap = INIT_VBO_BYTES;
+    this._iboCap = INIT_IBO_BYTES;
+    g.bindBuffer(g.ARRAY_BUFFER, this.vbo);
+    g.bufferData(g.ARRAY_BUFFER, this._vboCap, g.DYNAMIC_DRAW);
+    g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.ibo);
+    g.bufferData(g.ELEMENT_ARRAY_BUFFER, this._iboCap, g.DYNAMIC_DRAW);
+    this._vaos = typeof g.createVertexArray === 'function' ? new Map() : null;
     this.nv = 0;
     this.ni = 0;
     this.texture = null;
     this.src = g.ONE;
     this.dst = g.ONE_MINUS_SRC_ALPHA;
+  }
+
+  _bindAttribs(g, shader) {
+    for (let k = 0; k < BATCHER_ATTRS.length; k++) {
+      const [name, size, offset] = BATCHER_ATTRS[k];
+      let i = shader.attributes.get(name);
+      if (i === undefined) {
+        i = g.getAttribLocation(shader.program, name);
+        shader.attributes.set(name, i);
+      }
+      if (i >= 0) {
+        g.enableVertexAttribArray(i);
+        g.vertexAttribPointer(i, size, g.FLOAT, false, 48, offset * 4);
+      }
+    }
+  }
+
+  dispose() {
+    const g = this.ctx && this.ctx.gl;
+    if (g) {
+      if (this._vaos) {
+        for (const vao of this._vaos.values()) g.deleteVertexArray(vao);
+        this._vaos.clear();
+      }
+      if (this.vbo) { g.deleteBuffer(this.vbo); this.vbo = null; }
+      if (this.ibo) { g.deleteBuffer(this.ibo); this.ibo = null; }
+    }
+    if (this.ctx && this.ctx.removeRestorable) this.ctx.removeRestorable(this);
   }
 
   begin(shader) {
@@ -311,28 +355,45 @@ class PolygonBatcher {
     if (!this.ni) return;
     const g = this.ctx.gl;
     this.texture.bind();
-    g.bindBuffer(g.ARRAY_BUFFER, this.vbo);
-    g.bufferData(g.ARRAY_BUFFER, this.vertices.subarray(0, this.nv * 12), g.DYNAMIC_DRAW);
-    g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.ibo);
-    g.bufferData(g.ELEMENT_ARRAY_BUFFER, this.indices.subarray(0, this.ni), g.DYNAMIC_DRAW);
-    const attrs = [
-      ['a_position', 2, 0],
-      ['a_color', 4, 2],
-      ['a_texCoords', 2, 6],
-      ['a_color2', 4, 8],
-    ];
-    for (const [name, size, offset] of attrs) {
-      let i = this.shader.attributes.get(name);
-      if (i === undefined) {
-        i = g.getAttribLocation(this.shader.program, name);
-        this.shader.attributes.set(name, i);
+    const vView = this.vertices.subarray(0, this.nv * 12);
+    const iView = this.indices.subarray(0, this.ni);
+    const vBytes = vView.byteLength;
+    const iBytes = iView.byteLength;
+
+    if (this._vaos) {
+      const prog = this.shader.program;
+      let vao = this._vaos.get(prog);
+      if (!vao) {
+        vao = g.createVertexArray();
+        g.bindVertexArray(vao);
+        g.bindBuffer(g.ARRAY_BUFFER, this.vbo);
+        g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.ibo);
+        this._bindAttribs(g, this.shader);
+        this._vaos.set(prog, vao);
+      } else {
+        g.bindVertexArray(vao);
+        g.bindBuffer(g.ARRAY_BUFFER, this.vbo);
       }
-      if (i >= 0) {
-        g.enableVertexAttribArray(i);
-        g.vertexAttribPointer(i, size, g.FLOAT, false, 48, offset * 4);
-      }
+    } else {
+      g.bindBuffer(g.ARRAY_BUFFER, this.vbo);
+      g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.ibo);
     }
+
+    if (vBytes > this._vboCap) {
+      while (this._vboCap < vBytes) this._vboCap *= 2;
+      g.bufferData(g.ARRAY_BUFFER, this._vboCap, g.DYNAMIC_DRAW);
+    }
+    g.bufferSubData(g.ARRAY_BUFFER, 0, vView);
+
+    if (iBytes > this._iboCap) {
+      while (this._iboCap < iBytes) this._iboCap *= 2;
+      g.bufferData(g.ELEMENT_ARRAY_BUFFER, this._iboCap, g.DYNAMIC_DRAW);
+    }
+    g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, 0, iView);
+
+    if (!this._vaos) this._bindAttribs(g, this.shader);
     g.drawElements(g.TRIANGLES, this.ni, g.UNSIGNED_SHORT, 0);
+    if (this._vaos) g.bindVertexArray(null);
     this.nv = this.ni = 0;
   }
 }

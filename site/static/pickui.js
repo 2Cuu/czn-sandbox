@@ -18,8 +18,11 @@ const PICKUI = (() => {
     ["CARD_ATK", "Attack", "Attack", "atk"],
     ["CARD_SKILL", "Skill", "Skill", "skill"],
     ["CARD_POWER", "Upgrade", "Upgrade", "power"],
-    ["CARD_ABNORM", "Status", "Status Ailment", "skill"],
+    ["CARD_ABNORM", "Status", "Status Ailment", "abnorm"],
     ["CARD_CURSE", "Curse", "Curse", "curse"],
+    ["CARD_COOK1", "Seeded", "Dish · Seeded", "cook1"],
+    ["CARD_COOK2", "Spiritbeast", "Dish · Spiritbeast", "cook2"],
+    ["CARD_COOK3", "Swarm", "Dish · Swarm", "cook3"],
   ];
   const POOL_COSTS = [
     ["0", "0", "0 AP"], ["1", "1", "1 AP"], ["2", "2", "2 AP"], ["3", "3", "3 AP"],
@@ -31,7 +34,16 @@ const PICKUI = (() => {
   const godName = g => typeof godLabel === "function" ? godLabel(g) : (g ? g.charAt(0) + g.slice(1).toLowerCase() : "");
   const godIc = g => (g && typeof ART !== "undefined" && ART.ok && typeof godItxtPath === "function") ? `<img class="pk-god-ic" src="${img(godItxtPath(g))}" alt="">` : "";
   const pct = (x, sum) => (100 * x.weight / (sum || 1)).toFixed(1) + "%";
-  const costTxt = c => { if(!c || !c[0] || c[0] === "none" || !c[1]) return ""; const s = {MATHSIGN_PLUS: "+", MATHSIGN_MINUS: "−", MATHSIGN_SET: "= "}[c[0]] || c[0] + " "; return `cost ${s}${c[1]}`; };
+  const costTxt = c => {
+    if(!c || !c[0] || c[0] === "none" || c[0] === "MATHSIGN_NONE") return "";
+    const k = c[0], v = Number(c[1]);
+    if(k === "MATHSIGN_SET") return Number.isFinite(v) ? `cost = ${v}` : "";
+    if(!v) return "";
+    const s = {MATHSIGN_ADD: "+", MATHSIGN_PLUS: "+", MATHSIGN_SUBTRACT: "−", MATHSIGN_SUBTRACT_MIN_0: "−", MATHSIGN_SUBTRACT_MIN_1: "−", MATHSIGN_MINUS: "−"}[k];
+    if(!s) return `cost ${k} ${v}`;
+    if(v < 0) return `cost ${s === "−" ? "+" : "−"}${-v}`;
+    return `cost ${s}${v}`;
+  };
 
   // ================= Epiphany =================
   function shell(d, id){

@@ -37,7 +37,10 @@ const LINKFX = (() => {
   }
   function sync(s){
     const uids = wanted(s), sig = uids.length >= 2 ? uids.join(",") : "off";
-    if(sig === L.sig) return;
+    if(sig === L.sig){
+      if(L.active && [...L.fx.values()].some(fx => !fx.alive)) syncFx();
+      return;
+    }
     L.sig = sig;
     if(sig === "off"){ deactivate(); return; }
     L.uids = uids; L.active = true; L.target = MAX_OP;
@@ -53,7 +56,7 @@ const LINKFX = (() => {
   // effect/card_connected.cfx on each linked card, at the card's own scale (child of the card_ui, like the outline)
   function syncFx(){
     const want = new Set(L.active ? L.uids : []);
-    for(const [uid, fx] of L.fx) if(!want.has(uid)){ fx.stop(); L.fx.delete(uid); }
+    for(const [uid, fx] of L.fx) if(!want.has(uid) || !fx.alive){ if(fx.alive) fx.stop(); L.fx.delete(uid); }
     const v = typeof cardFxView === "function" ? cardFxView() : null;
     if(!v || typeof FX === "undefined") return;
     for(const uid of want){
@@ -183,7 +186,10 @@ const LINKFX = (() => {
       g.lineWidth = 3 * k; g.strokeStyle = `rgba(255,255,255,${0.9 * a})`; g.stroke();
     }
   }
-  const use2d = () => { if(L.failed) return true; try { return localStorage.czn_link2d === "1"; } catch(_) { return false; } };
+  let _link2dPref = null;
+  const readLink2d = () => { try { return localStorage.czn_link2d === "1"; } catch(_) { return false; } };
+  if(typeof window !== "undefined") window.addEventListener("storage", e => { if(!e || !e.key || e.key === "czn_link2d") _link2dPref = readLink2d(); });
+  const use2d = () => { if(L.failed) return true; if(_link2dPref === null) _link2dPref = readLink2d(); return _link2dPref; };
 
   // every frame (CardConnectEffect.update + refreshCardConnectEffect)
   function draw(dt){

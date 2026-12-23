@@ -142,7 +142,14 @@ const MOBHUD = (() => {
       if(e.box.parentNode !== L) L.appendChild(e.box);
       e.m = m; try{ drive(e, m, lastCtx); }catch(err){ console.warn("[mobhud] drive", m.uid, err); }
     }
-    for(const [uid, e] of cache) e.box.style.display = live.has(uid) ? "" : "none";
+    for(const [uid, e] of [...cache]){
+      if(!live.has(uid)){
+        if(e.box && e.box.parentNode) e.box.remove();
+        cache.delete(uid);
+      } else {
+        e.box.style.display = "";
+      }
+    }
     place();
   }
   function place(){

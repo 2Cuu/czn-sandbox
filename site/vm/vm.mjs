@@ -109,6 +109,23 @@ function _callJit(jit, thisArg, outerCtx, closureFn, arity, args) {
     }
   }
 }
+function _callJitNt(jit, thisArg, outerCtx, closureFn, newTarget, arity, args) {
+  switch (arity) {
+    case 0: return jit.call(thisArg, outerCtx, closureFn, newTarget);
+    case 1: return jit.call(thisArg, outerCtx, closureFn, newTarget, args[0]);
+    case 2: return jit.call(thisArg, outerCtx, closureFn, newTarget, args[0], args[1]);
+    case 3: return jit.call(thisArg, outerCtx, closureFn, newTarget, args[0], args[1], args[2]);
+    case 4: return jit.call(thisArg, outerCtx, closureFn, newTarget, args[0], args[1], args[2], args[3]);
+    default: {
+      const a = new Array(arity + 3);
+      a[0] = outerCtx;
+      a[1] = closureFn;
+      a[2] = newTarget;
+      for (let i = 0; i < arity; i++) a[i + 3] = args[i];
+      return jit.apply(thisArg, a);
+    }
+  }
+}
 const _objToString = Object.prototype.toString;
 const _CLONE_BAIL = Symbol("CLONE_BAIL");
 
@@ -213,7 +230,7 @@ export class GamecoreVM {
     const off = c === 0 ? o + this.roOffset : o;
     const key = `${c}/${off}`;
     if (key in this.roTable) return this.roTable[key];
-    if (c === 0 && off >= 16896 && off < 20000 && (off - 16896) % 24 === 0) {
+    if (c === 0 && off >= 16896 && off < 23040 && (off - 16896) % 24 === 0) {
       return String.fromCharCode((off - 16896) / 24);
     }
     throw new Error(`Unresolved RO ref: ${c}/${o}`);
@@ -445,7 +462,7 @@ export class GamecoreVM {
 
     const mod = {
       path: normPath,
-      ir,
+      ir: { layout: ir.layout },
       fnMap,
       topFn,
       mi,
@@ -579,6 +596,9 @@ export class GamecoreVM {
     } else {
       const genState = mod._topState;
       this.runBytecode(mod, fn, undefined, [], genState.ctx, null, genState.resumePc, genState, 2);
+      // Top-level module init runs once; release top-level IR & frame state immediately.
+      mod._topState = null;
+      if (fn) { fn.ins = null; fn._offMap = null; }
     }
   }
 
@@ -604,6 +624,19 @@ export class GamecoreVM {
       if (ins.j !== undefined) {
         ins._jIdx = offMap.get(ins.j);
         if (ins._jIdx === undefined) throw _internalErr(`Bad jump target @${ins.j} in ${fn.name}`);
+      }
+      if (!ins.sw && (ins._op === "SwitchOnSmiNoFeedback" || ins._op === "SwitchOnGeneratorState")) {
+        const isGen = ins._op === "SwitchOnGeneratorState";
+        const startIdx = ins.a[isGen ? 1 : 0]?.[1];
+        const tableSize = ins.a[isGen ? 2 : 1]?.[1];
+        const caseBase = isGen ? 0 : (ins.a[2]?.[1] ?? 0);
+        const prefix = ins.op !== ins._op ? 1 : 0;
+        const sw = [];
+        for (let k = 0; k < tableSize; k++) {
+          const entry = fn.cp[startIdx + k];
+          if (entry && entry.t === "smi") sw.push([caseBase + k, ins.o + prefix + entry.v]);
+        }
+        ins.sw = sw;
       }
       if (ins.sw) {
         const swMap = new Map();
@@ -699,6 +732,7 @@ export class GamecoreVM {
     fn._allocs = 0;
     fn._jit = null;
     fn._jitFactory = null;
+    fn._usesNt = false;
     fn._noJit = isAsync;
     fn._prepared = true;
   }
@@ -725,6 +759,11 @@ export class GamecoreVM {
       if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
       const j = fn._jit;
       if (j !== null) {
+        if (fn._usesNt) {
+          return usesArgs
+            ? j.call(this, outerCtx, wrapped, undefined, _argsToArray(arguments))
+            : _callJitNt(j, this, outerCtx, wrapped, undefined, arity, arguments);
+        }
         return usesArgs
           ? j.call(this, outerCtx, wrapped, _argsToArray(arguments))
           : _callJit(j, this, outerCtx, wrapped, arity, arguments);
@@ -1194,12 +1233,15 @@ export class GamecoreVM {
               if (acc === undefined) ip = ins._jIdx;
               break;
             case "JumpIfNotUndefined":
+            case "JumpIfNotUndefinedConstant":
               if (acc !== undefined) ip = ins._jIdx;
               break;
             case "JumpIfNull":
+            case "JumpIfNullConstant":
               if (acc === null) ip = ins._jIdx;
               break;
             case "JumpIfNotNull":
+            case "JumpIfNotNullConstant":
               if (acc !== null) ip = ins._jIdx;
               break;
             case "JumpIfUndefinedOrNull":
@@ -1207,6 +1249,7 @@ export class GamecoreVM {
               if (acc === undefined || acc === null) ip = ins._jIdx;
               break;
             case "JumpIfJSReceiver":
+            case "JumpIfJSReceiverConstant":
               if (acc !== null && (typeof acc === "object" || typeof acc === "function")) ip = ins._jIdx;
               break;
             case "SwitchOnSmiNoFeedback": {
@@ -1382,6 +1425,20 @@ export class GamecoreVM {
   }
 
   _runCtor(mod, fn, thisArg, argObj, outerCtx, closureFn, newTarget) {
+    let j = fn._jit;
+    if (j === null && !fn._noJit && !this._jitDisabled && ++fn._hits >= JIT_THRESHOLD) {
+      j = this.compileFn(mod, fn);
+    }
+    if (j !== null) {
+      if (fn._usesNt) {
+        return fn._usesArgs
+          ? j.call(thisArg, outerCtx, closureFn, newTarget, _argsToArray(argObj))
+          : _callJitNt(j, thisArg, outerCtx, closureFn, newTarget, fn._arity, argObj);
+      }
+      return fn._usesArgs
+        ? j.call(thisArg, outerCtx, closureFn, _argsToArray(argObj))
+        : _callJit(j, thisArg, outerCtx, closureFn, fn._arity, argObj);
+    }
     return this.runBytecode(mod, fn, thisArg, _argsToArray(argObj), outerCtx, closureFn, 0, null, 0, newTarget);
   }
 
@@ -1389,6 +1446,11 @@ export class GamecoreVM {
     if (!fn._noJit && !this._jitDisabled && ++fn._hits >= JIT_THRESHOLD) {
       const jit = this.compileFn(mod, fn);
       if (jit) {
+        if (fn._usesNt) {
+          return fn._usesArgs
+            ? jit.call(thisArg, outerCtx, closureFn, undefined, _argsToArray(argObj))
+            : _callJitNt(jit, thisArg, outerCtx, closureFn, undefined, fn._arity, argObj);
+        }
         return fn._usesArgs
           ? jit.call(thisArg, outerCtx, closureFn, _argsToArray(argObj))
           : _callJit(jit, thisArg, outerCtx, closureFn, fn._arity, argObj);
@@ -1399,7 +1461,7 @@ export class GamecoreVM {
 
   _checkLoop(mod, fn, totalSteps, chunkSize, off, loopState, acc) {
     const nextTotal = totalSteps + chunkSize;
-    const ins = fn.ins[fn._offMap.get(off)] || { o: off, op: "JumpLoop" };
+    const ins = (fn.ins && fn._offMap ? fn.ins[fn._offMap.get(off)] : null) || { o: off, op: "JumpLoop" };
     if (this.onLoopBudget) {
       const grant = this.onLoopBudget(mod.path, fn.name, nextTotal, ins, loopState);
       if (grant && grant.ok) return [nextTotal, grant.state, grant.next || chunkSize];
@@ -2060,17 +2122,20 @@ export class GamecoreVM {
             body.push(`if(a===undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
             break;
           }
-          case "JumpIfNotUndefined": {
+          case "JumpIfNotUndefined":
+          case "JumpIfNotUndefinedConstant": {
             const t = ins._jIdx;
             body.push(`if(a!==undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
             break;
           }
-          case "JumpIfNull": {
+          case "JumpIfNull":
+          case "JumpIfNullConstant": {
             const t = ins._jIdx;
             body.push(`if(a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
             break;
           }
-          case "JumpIfNotNull": {
+          case "JumpIfNotNull":
+          case "JumpIfNotNullConstant": {
             const t = ins._jIdx;
             body.push(`if(a!==null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
             break;
@@ -2081,7 +2146,8 @@ export class GamecoreVM {
             body.push(`if(a===undefined||a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
             break;
           }
-          case "JumpIfJSReceiver": {
+          case "JumpIfJSReceiver":
+          case "JumpIfJSReceiverConstant": {
             const t = ins._jIdx;
             body.push(`if(a!==null&&(typeof a==="object"||typeof a==="function")){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
             break;
@@ -2177,19 +2243,26 @@ export class GamecoreVM {
       body.push("}");
     }
 
+    const rawNtReg = (fn.incoming_reg && fn.incoming_reg < 0 && layout.reg_file_start !== undefined)
+      ? (layout.reg_file_start - fn.incoming_reg)
+      : -1;
+    const usesNt = rawNtReg >= 0 && rawNtReg < regLimit && usedRegs.has(rawNtReg);
+
     const head = ['"use strict";', "const _g=_vm.globals;"];
     if (cellArr.length > 0) {
       const decls = [];
       for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
       head.push(`const ${decls.join(",")};`);
     }
-    const sigParams = ["_ctx", "_clo"];
+    const sigParams = usesNt ? ["_ctx", "_clo", "_nt"] : ["_ctx", "_clo"];
     if (usesArgs) sigParams.push("_args");
     else for (let p = 0; p < arity; p++) sigParams.push(`p${p}`);
     head.push(`return function(${sigParams.join(",")}){`);
     const locals = ["a"];
     if (usedRegs.size > 0) {
-      for (const rIdx of [...usedRegs].sort((x, y) => x - y)) locals.push(`r${rIdx}`);
+      for (const rIdx of [...usedRegs].sort((x, y) => x - y)) {
+        locals.push(usesNt && rIdx === rawNtReg ? `r${rIdx}=_nt` : `r${rIdx}`);
+      }
     }
     if (usesPendingMsg) locals.push("_pm=_H");
     if (hasBackEdge) locals.push("_cs=_vm.onLoopBudget?100000:500000", "_sb=_cs", "_ts=0", "_ls=null");
@@ -2199,7 +2272,7 @@ export class GamecoreVM {
 
     try {
       const bodyStr = body.join("\n");
-      const isAnonDirect = !fn.name && !usesArgs && fn._allocs >= 3;
+      const isAnonDirect = !fn.name && !usesArgs && !usesNt && fn._allocs >= 3;
       let compiled;
       if (isAnonDirect) {
         const directParams = [];
@@ -2213,7 +2286,6 @@ export class GamecoreVM {
         }
         fHead.push("return function(_octx){");
         fHead.push(`return function _clo(${pStr}){`);
-        fHead.push("if(new.target)return _vm._runCtor(_mod,_fn,this,arguments,_octx,_clo,new.target);");
         fHead.push(`let _ctx=_octx,${locals.join(",")};`);
         const fCode = fHead.join("\n") + "\n" + bodyStr + "\n};\n};";
         const outerFactory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", fCode);
@@ -2228,7 +2300,11 @@ export class GamecoreVM {
         const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", code);
         compiled = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx);
       }
+      fn._usesNt = usesNt;
       fn._jit = compiled;
+      // Both normal calls and constructor calls now execute compiled JS; evict decoded IR arrays to reclaim heap.
+      fn.ins = null;
+      fn._offMap = null;
       return compiled;
     } catch (e) {
       if (e && (e.name === "EvalError" || /unsafe-eval|Content Security Policy/i.test(String(e.message)))) {

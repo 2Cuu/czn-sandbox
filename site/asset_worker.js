@@ -11,9 +11,9 @@
 //   - /api/art/font               (.ttf/.otf/.fnt)
 // Handles 100% of binary/asset endpoints in parallel across the worker pool.
 
-import {SSRAArchive} from './vm/ssra.mjs?v=0.2.9';
-import {parsePlist} from './vm/plist.mjs?v=0.2.9';
-import {parseCsb} from './vm/csb.mjs?v=0.2.9';
+import {SSRAArchive} from './vm/ssra.mjs?v=0.3.0';
+import {parsePlist} from './vm/plist.mjs?v=0.3.0';
+import {parseCsb} from './vm/csb.mjs?v=0.3.0';
 
 const SCT2_SIG = 844383059; // "SCT2" LE
 const CTEX_MAGIC = 0x58455443; // "CTEX" LE
@@ -39,8 +39,16 @@ const td = new TextDecoder('utf-8');
 const te = new TextEncoder();
 
 let archive = null;
+let wasmModRef = null;
 let wasmEx = null;
 let dataTag = '"ssra"';
+const WASM_MAX_RETAINED_MEM = 32 * 1024 * 1024;
+
+function resetWasmIfBloated() {
+  if (wasmModRef && wasmEx && wasmEx.memory.buffer.byteLength > WASM_MAX_RETAINED_MEM) {
+    wasmEx = new WebAssembly.Instance(wasmModRef, {}).exports;
+  }
+}
 
 function wasmCall(fnName, u8) {
   const ptr = wasmEx.alloc(u8.byteLength);
@@ -55,6 +63,7 @@ function wasmCall(fnName, u8) {
   const outLen = wasmEx.out_len();
   const out = new Uint8Array(wasmEx.memory.buffer, outPtr, outLen).slice();
   wasmEx.clear_out();
+  resetWasmIfBloated();
   if (rc !== 0) throw new Error(td.decode(out) || `${fnName} failed (${rc})`);
   return out;
 }
@@ -124,12 +133,12 @@ function gpuFormatInfo(fmt, allowAstc, allowEtc) {
 
 async function handleImg(params) {
   const path = safePath(params.get('path') || '');
-  if (!path) return { fallback: true };
+  if (!path) return errResp(400, 'missing image path');
   const ext = fileExt(path);
 
   if (ext !== 'sct') {
     const mime = RAW_IMG_MIME[ext];
-    if (!mime) return { fallback: true };
+    if (!mime) return errResp(400, `unsupported image format: ${ext || 'none'}`);
     if (!hasEntry(path)) return errResp(404, `not in game files: ${path}`);
     const raw = await archive.read(path);
     return okResp(raw, mime);
@@ -226,7 +235,7 @@ async function handleData(params) {
 
 async function handleDataBatch(bodyStr) {
   let payload;
-  try { payload = bodyStr ? JSON.parse(bodyStr) : null; } catch (_) { return { fallback: true }; }
+  try { payload = bodyStr ? JSON.parse(bodyStr) : null; } catch (_) { return errResp(400, 'invalid data-batch JSON'); }
   const paths = (payload && Array.isArray(payload.paths)) ? payload.paths.slice(0, 256) : [];
   const parts = await Promise.all(paths.map(async (p) => {
     if (typeof p !== 'string') return null;
@@ -248,7 +257,7 @@ async function handleShader(params) {
   const name = params.get('name') || '';
   const kind = params.get('kind') || 'frag';
   if (!/^[a-z0-9_]{1,64}$/.test(name) || (kind !== 'frag' && kind !== 'vert')) {
-    return { fallback: true };
+    return errResp(400, 'invalid shader request');
   }
   const path = `system/program/${name}.${kind}`;
   if (!hasEntry(path)) return errResp(404, `not in game files: ${path}`);
@@ -259,7 +268,7 @@ async function handleShader(params) {
 async function handleFont(params) {
   const path = safePath(params.get('path') || '');
   const ext = fileExt(path);
-  if (!path.startsWith('font/') || !FONT_MIME[ext]) return { fallback: true };
+  if (!path.startsWith('font/') || !FONT_MIME[ext]) return errResp(400, 'invalid font request');
   if (!hasEntry(path)) return errResp(404, `not in game files: ${path}`);
   const raw = await archive.read(path);
   return okResp(raw, FONT_MIME[ext]);
@@ -328,6 +337,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (type === 'init') {
       const { manifestBytes, chunkFiles, wasmMod } = data;
+      wasmModRef = wasmMod instanceof WebAssembly.Module ? wasmMod : null;
       const inst = await WebAssembly.instantiate(wasmMod, {});
       wasmEx = inst.exports;
       const cfList = chunkFiles.map(([name, blob]) => ({

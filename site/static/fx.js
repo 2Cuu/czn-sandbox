@@ -71,9 +71,15 @@ const FX = (() => {
 
   // ---------------- game clock (slow motion aware) ----------------
   const clock = {t:0, unscaled:0, slow:null, frozen:0};   // frozen > 0: a cut-in is playing, the battle stands still (EV-042)
-  let timers = [];
+  let timers = [], abortGen = 0;
+  const activeAborts = new Set();
   const after = (ms, fn) => { timers.push({at:clock.t + Math.max(0, ms), fn}); };
-  const wait = ms => new Promise(r => after(ms, r));
+  const wait = ms => new Promise(r => {
+    let settled = false;
+    const done = () => { if(settled) return; settled = true; activeAborts.delete(done); r(); };
+    activeAborts.add(done);
+    after(ms, done);
+  });
   function bezier(spec){                       // "x1,y1,x2,y2" cubic-bezier easing like CSS
     const v = String(spec || "0,0,1,1").split(",").map(Number);
     if(v.length < 4 || v.some(isNaN)) return t => t;
@@ -111,10 +117,13 @@ const FX = (() => {
   const cam = {x:0, y:0, zoom:1, rot:0, shakes:[], tweens:{}};
   async function shake(name, view){
     if(!view) return;
+    const myAbort = abortGen;
     try{
       const a = await view.actor("camera/" + name, {anim:"animation", loop:false, z:-1e12});
       a.visible = false; a.camShake = true;   // updated by step(), never drawn
-      view.remove(a); cam.shakes.push(a);
+      view.remove(a);
+      if(myAbort !== abortGen) return;
+      cam.shakes.push(a);
     }catch(e){ /* missing rig: no shake */ }
   }
   function tween(key, from, to, ms, curve){ cam.tweens[key] = {from, to, t0:clock.t, ms:Math.max(1, ms), ease:bezier(curve)}; }
@@ -137,6 +146,7 @@ const FX = (() => {
   // at once, no easing
   function camReset(){
     cam.tweens = {}; cam.x = cam.y = 0; cam.zoom = 1; cam.rot = 0;
+    cam.sx = cam.sy = 0;
     if(cam.spine){ const r = cam.spine; r.restore = true; r.done(); }
     cam.cx = cam.cy = 0; cam.px = cam.py = 0; cam.ps = 1; cam.pr = 0;
   }
@@ -145,14 +155,18 @@ const FX = (() => {
   // model_data/<id>_camera.srmd and plays its command "cutin" (ABSOLUTE, cutin_mode) -- CAM_SPINE intro, CAM_MOVE /
   // CAM_ZOOM / CAM_ROTATE, WEBP -- and the CUTIN token waits for it; then camReset()
   async function cutinCam(a, n, ctx){
+    const myAbort = abortGen;
     if(ctx.cutinUi && !ctx.cutinUi(a)) return;
     const id = a && a.dir && a.dir.id, path = `model_data/${id}_camera.srmd`;
     const camData = id ? await Promise.resolve(data(path)).catch(() => null) : null;
+    if(myAbort !== abortGen) return;
     if(!camData || !camData.command || !camData.command.cutin){ unsupported(n, "cut-in camera " + path); return; }
     const c2 = Object.assign({}, ctx, {srmd:camData});
     await preload(a, ["cutin"], Object.assign({}, c2, {quiet:true}));
+    if(myAbort !== abortGen) return;
     fxlog("CUTIN TRANSPARENT", path, "cutin");
     await run(a, "cutin", c2);
+    if(myAbort !== abortGen) return;
     camReset();
     fxlog("CUTIN TRANSPARENT end: camera reset");
   }
@@ -177,9 +191,14 @@ const FX = (() => {
   // (endSpineShake). The token stays DURING until left_time (the animation's length) runs out.
   function camSpine(n, view){
     if(!view || !n.file_name) return 0;
+    const myAbort = abortGen;
     return new Promise(res => {
+      let settled = false;
+      const finish = () => { if(settled) return; settled = true; activeAborts.delete(finish); res(); };
+      activeAborts.add(finish);
       view.actor("camera_path/" + n.file_name, {anim:n.animation_name || "node", loop:false, z:-1e12}).then(r => {
         r.visible = false; view.remove(r);
+        if(settled || myAbort !== abortGen){ finish(); return; }
         if(cam.spine && cam.spine.done) cam.spine.done();
         const node = r.skel.findBone("node");
         if(!node && n.animation_name && !r.data.findAnimation(n.animation_name)) unsupported(n, "CAM_SPINE animation " + n.animation_name);
@@ -187,11 +206,11 @@ const FX = (() => {
         r.left = e ? e.animation.duration * 1000 : 0; r.mode = node ? "NODE" : "CLASSIC"; r.restore = !!n.restoration;
         r.done = () => { if(cam.spine !== r) return; cam.spine = null;
           if(r.mode === "NODE"){ cam.px = cam.py = 0; cam.ps = 1; cam.pr = 0; }
-          else if(r.restore){ cam.cx = cam.cy = 0; cam.ps = 1; } res(); };
+          else if(r.restore){ cam.cx = cam.cy = 0; cam.ps = 1; } finish(); };
         cam.spine = r;
         fxlog("CAM_SPINE", n.file_name, r.mode, "ms", Math.round(r.left), "restoration", r.restore);
         camSpineTick(0);
-      }, () => { unsupported(n, "CAM_SPINE rig missing " + n.file_name); res(); });
+      }, () => { if(myAbort === abortGen) unsupported(n, "CAM_SPINE rig missing " + n.file_name); finish(); });
     });
   }
   // GameMap.playLoopCamAnimation (onUseSkill after an exclusive skill, EV-154): the map's camera_source restarts its
@@ -758,6 +777,7 @@ const FX = (() => {
 
   function run(a, name, ctx = {}){
     if(!a || !a.dir) return Promise.resolve();
+    const myAbort = abortGen;
     // ctx.srmd: run a shared command (public_preset.srmd) on this unit without interrupting its own command
     const src = ctx.srmd || a.dir.srmd;
     const cmd = src.command && src.command[name];
@@ -827,19 +847,23 @@ const FX = (() => {
     const p = new Promise(resolve => {
       let finished = false, open = 0;
       const aniOn = new Map();          // ANI tokens of this command that are playing (token -> its end())
-      const finish = why => { if(finished) return; finished = true; basicDone("command over"); motionDone("command over");
+      const onAbort = () => finish("aborted");
+      activeAborts.add(onAbort);
+      const finish = why => { if(finished) return; finished = true; activeAborts.delete(onAbort); basicDone("command over"); motionDone("command over");
         if(log) console.info(`FX: command ${name} done (${why}) after ${Math.round(clock.t - T0)} ms @${Math.round(clock.t)}`);
         if(a.dir.cmdLoops){ a.dir.cmdLoops.filter(x => x.gen === gen).forEach(x => x.fx.stop()); a.dir.cmdLoops = a.dir.cmdLoops.filter(x => x.gen !== gen); }
         resolve(); };
-      const ended = n => { open--;
+      const ended = n => {
+        if(finished || myAbort !== abortGen) return;
+        open--;
         if(isBasic(n) && --basicLeft <= 0) basicDone("last action hit ended");
         if(n.etty !== "CONTROL_ANI") blockOff(n);
         if(log) console.info(`FX: ${name} ${n.etty}${n.file_name ? " " + n.file_name : n.animation_name ? " " + n.animation_name : ""} end @${Math.round(clock.t - T0)}`);
         (kids[n.guid] || []).forEach(c => { if(num(c.sequence, 0) === 0) wake(c); });
         if(open <= 0) finish("all tokens ended"); };
-      const wake = n => { open++; after(num(n.delay, 0), () => begin(n)); };
+      const wake = n => { if(finished || myAbort !== abortGen) return; open++; after(num(n.delay, 0), () => begin(n)); };
       const begin = n => {
-        if(finished){ open--; return; }
+        if(finished || myAbort !== abortGen){ open--; return; }
         if(n.etty === "END"){ finish("END node"); return; }
         if(log) console.info(`FX: ${name} ${n.etty}${n.file_name ? " " + n.file_name : n.animation_name ? " " + n.animation_name : ""} start @${Math.round(clock.t - T0)}`);
         let done = false; const end = () => { if(!done){ done = true; aniOn.delete(n); ended(n); } };
@@ -847,6 +871,7 @@ const FX = (() => {
         // (closure: node_state DURING -> END), so their ON_COMPLETED children start now, then playReservedAnimation
         if(n.etty === "ANI"){ [...aniOn.values()].forEach(f => f()); aniOn.set(n, end); }
         const r = (n.etty === "ANI" && a.dir.cmdGen !== gen) ? null : exec(a, n, ctx, kids, gen);
+        if(finished || myAbort !== abortGen) return;
         if(n.etty === "CONTROL_ANI") blockOff(n);
         (kids[n.guid] || []).forEach(c => { if(num(c.sequence, 0) !== 0) wake(c); });
         const h = nodeEnd(n, r);
@@ -886,8 +911,10 @@ const FX = (() => {
       case "EFFECT": {
         const d = num(n.duration, 0); if(d > 0) return d;
         const list = (Array.isArray(r) ? r : [r]).filter(Boolean); if(!list.length) return 0;
+        const myAbort = abortGen;
         return Promise.all(list.map(fx => fx.ready.then(() => fx.length, () => 0))).then(ls => {
-          const L = Math.max(0, ...ls); return L > 0 ? new Promise(res => after(L, res)) : 0; });
+          if(myAbort !== abortGen) return 0;
+          const L = Math.max(0, ...ls); return L > 0 ? wait(L) : 0; });
       }
       case "CUTIN": case "WEBP": case "PRESET": case "CAM_SPINE": case "STANDBY_ON": case "STANDBY_ACTION": case "STANDBY_OFF":
         return r && typeof r.then === "function" ? r : 0;
@@ -1041,6 +1068,7 @@ const FX = (() => {
   // time the units go back to their slots (onEndNodeAnimation). The token itself ends at once.
   let paths = [];
   async function nodeAni(a, n, ctx){
+    const myAbort = abortGen;
     const tgt = n.target || "TARGET", T = ctx.targets || [];
     let list;
     if(tgt === "STANDBY"){ const sb = a.isReady ? a : ctx.standbyOf ? await Promise.resolve(ctx.standbyOf(a)) : null; list = [sb || null]; }
@@ -1048,11 +1076,13 @@ const FX = (() => {
     else if(tgt === "TARGET") list = T.slice();
     else if(tgt === "ENEMY_ALL" && ctx.enemies) list = ctx.enemies(a);
     else { unsupported(n, "NODE_ANI target " + tgt); return; }
+    if(myAbort !== abortGen) return;
     list = list.filter(u => u && u.skel && !u.dead && !u.removed);
     if(!list.length || !n.file_name) return;
     const view = list[0].isReady ? list[0].view : (ctx.camView || a.view);
     view.actor("node/" + n.file_name, {anim:"animation", loop:false, z:-1e12}).then(r => {
       r.visible = false; view.remove(r);
+      if(myAbort !== abortGen) return;
       const e = r.state.getCurrent(0), off = String(n.offset_xy || "0,0").split(",").map(Number);
       const standby = !!list[0].isReady, pv = n.pivot || "NONE";
       let o = {x:0, y:0};
@@ -1145,7 +1175,8 @@ const FX = (() => {
   // readyCloseCombat: before a play / loop command
   async function readyCloseCombat(a, name, targets){
     if(!a || !a.skel || !a.home) return;
-    if(a.cc && a.cc.back) await a.cc.back;   // still coming back from the last one
+    const myAbort = abortGen;
+    if(a.cc && a.cc.back){ await a.cc.back; if(myAbort !== abortGen || a.removed) return; }   // still coming back from the last one
     const cmd = closeCombatCmd(a, name);
     if(!cmd){ if(a.cc) await endCloseCombat(a, "play command " + name + " is not close combat"); return; }
     const T = (targets || []).filter(t => t && t.skel && t.home && !t.dead && !t.removed && t !== a);
@@ -1178,14 +1209,17 @@ const FX = (() => {
           "offset", off.join(","), "from", Math.round(from.x) + "," + Math.round(from.y), "to", Math.round(x) + "," + Math.round(y), startOnly ? "START_ONLY" : "");
     ccStep(a, hop ? "leave" : "go", slotAt);      // playStartMoveEffect at home (a hop leaves from the target: start-return)
     await frames(1);                          // waitForNextScaledFrame
+    if(myAbort !== abortGen || a.removed || !a.cc) return;
     a.ccHidden = true;                        // fadeOutBySystem() = setOpacity(0); the shadow goes with it
     await frames(1);                          // waitForNextFrame
+    if(myAbort !== abortGen || a.removed || !a.cc) return;
     moveTo(a, x, y, 1, 0, t => t); a.z = z; a.cc.slotAt = slot;
     await frames(startOnly ? 1 : 3);
+    if(myAbort !== abortGen || a.removed || !a.cc) return;
     // closure: START_ONLY waitForNextFrame(10) -> fade in; otherwise 1 frame -> playEndMoveEffect -> fade in + shadow on.
     // procCloseCombat returns here, so the play command starts while the striker is still invisible for that frame
-    const show = startOnly ? frames(10).then(() => { if(a.cc) a.ccHidden = false; })
-      : frames(1).then(() => { if(!a.cc) return; ccStep(a, "arrive", a.cc.slotAt); a.ccHidden = false; });
+    const show = startOnly ? frames(10).then(() => { if(myAbort === abortGen && a.cc) a.ccHidden = false; })
+      : frames(1).then(() => { if(myAbort !== abortGen || !a.cc) return; ccStep(a, "arrive", a.cc.slotAt); a.ccHidden = false; });
     a.cc.shown = show;
   }
   // procEndCloseCombat: back to the slot (BattleStage.onFinishUseSkill starts it, does not wait, sleeps 65 ms and plays
@@ -1194,19 +1228,23 @@ const FX = (() => {
   function endCloseCombat(a, why){
     if(!a || !a.cc) return Promise.resolve();
     if(a.cc.back) return a.cc.back;
+    const myAbort = abortGen;
     const cc = a.cc, h = a.home, face = h.sx < 0 ? -1 : 1, k = Math.abs(h.sy);
     ccLog(uidOf(a), "returns to its slot (" + why + ")", "from", Math.round(a.skel.x) + "," + Math.round(a.skel.y));
     cc.back = (async () => {
       ccStep(a, "leave", cc.slotAt || {x:a.skel.x, y:a.skel.y});    // playStartReturnEffect (z = slot z)
       moves = moves.filter(m => m.a !== a);   // stopAllActions
       a.ccHidden = true;                      // fadeOutBySystem; RANGE_COMBAT
-      await frames(1); await frames(1); await frames(1);   // shadowOffBySystem between
-      await frames(1);                        // detachFromTarget, then
+      await frames(1); if(myAbort !== abortGen || a.cc !== cc || a.removed) return;
+      await frames(1); if(myAbort !== abortGen || a.cc !== cc || a.removed) return;
+      await frames(1); if(myAbort !== abortGen || a.cc !== cc || a.removed) return;   // shadowOffBySystem between
+      await frames(1); if(myAbort !== abortGen || a.cc !== cc || a.removed) return;   // detachFromTarget, then
       moveTo(a, h.x + 76.5 * k * face, h.y + 5.5 * k, 1, 0, t => t); a.z = cc.z0;
-      frames(1).then(() => { if(a.cc === cc) a.ccHidden = false; });   // .then(fadeIn + shadowOn)
+      frames(1).then(() => { if(myAbort === abortGen && a.cc === cc) a.ccHidden = false; });   // .then(fadeIn + shadowOn)
       if(!isMonsterUnit(a)) ccStep(a, "home", {x:h.x, y:h.y});        // playEndReturnEffect (players)
       moveTo(a, h.x, h.y, 1, 100, bezier("0,0,0.2,0.7"));
       await wait(100);
+      if(myAbort !== abortGen) return;
       if(a.cc === cc){ a.cc = null; a.ccHidden = false; }               // finishCloseCombatState: NONE
       ccLog(uidOf(a), "back on its slot");
     })();
@@ -1299,11 +1337,15 @@ const FX = (() => {
     }
   }
   function ppClear(){ ppRuns = []; if(typeof PFX !== "undefined") PFX.clear(); }
-  // B239 (U162): Undo / New battle drop everything still queued or playing. The pending timers are dropped, so a
-  // directing step waiting on FX.wait never resumes on the rebuilt scene; effects, unit moves, camera, slow motion,
-  // the cut-in freeze and screen filters end now (buildScene puts the field's own loops back).
+  // B239 (U162): Undo / New battle drop everything still queued or playing. Incrementing abortGen invalidates
+  // every in-flight async continuation (cut-ins, WebPs, preloads, camera rigs, close-combat steps, command graphs),
+  // and activeAborts settles all waiting run()/wait()/camSpine() promises cleanly so nothing hangs or leaks.
   function abortAll(){
+    abortGen++;
     timers = [];
+    const aborts = [...activeAborts];
+    activeAborts.clear();
+    for(const fn of aborts){ try{ fn(); }catch(e){ console.error(e); } }
     for(const e of effects.slice()) e.kill();
     moves = []; paths = []; shadowFades = [];
     cam.shakes = []; clock.slow = null; clock.frozen = 0;
@@ -1499,8 +1541,11 @@ const FX = (() => {
       }
       case "BG_ANI": {
         if(ctx.bgAni) ctx.bgAni(a, n);
-        else if(n.anim_name && typeof STAGE !== "undefined" && STAGE.field && STAGE.field.ground && STAGE.field.ground.data && STAGE.field.ground.data.findAnimation(n.anim_name)){
-          STAGE.field.ground.state.setAnimation(0, n.anim_name, !!n.loop);
+        else if(n.anim_name && typeof STAGE !== "undefined" && STAGE.view && Array.isArray(STAGE.view.actors)){
+          const gPath = STAGE.field && typeof STAGE.field.ground === "string" ? STAGE.field.ground : "";
+          const bg = STAGE.view.actors.find(x => x.kind === "bg" && !x.removed && (!gPath || x.path === gPath) && x.data && x.data.findAnimation(n.anim_name))
+            || STAGE.view.actors.find(x => x.kind === "bg" && !x.removed && x.data && x.data.findAnimation(n.anim_name));
+          if(bg) bg.state.setAnimation(0, n.anim_name, !!n.loop);
         }
         break;
       }
@@ -1525,7 +1570,12 @@ const FX = (() => {
         // AninodeComponentUnited.playCutin (CURTAIN mode): full-screen cut-in, global time scale 0 until
         // play time − 67 ms, then the command resumes (EV-042)
         const p = ctx.cutin ? ctx.cutin(a, n) : null;
-        if(p){ clock.frozen++; const done = () => { clock.frozen = Math.max(0, clock.frozen - 1); }; p.then(done, done); }
+        if(p){
+          const myAb = abortGen;
+          clock.frozen++;
+          const done = () => { if(myAb === abortGen) clock.frozen = Math.max(0, clock.frozen - 1); };
+          p.then(done, done);
+        }
         return p;
       }
       case "BG_BLEND": if(ctx.bgBlend) ctx.bgBlend(n); break;
@@ -1544,9 +1594,10 @@ const FX = (() => {
       case "STANDBY_ON": return ctx.standbyOn ? ctx.standbyOn(a, n) : (unsupported(n, "STANDBY_ON"), 0);
       case "STANDBY_ACTION": {
         if(!ctx.standbyOf || !n.type){ unsupported(n, "STANDBY_ACTION"); return 0; }
-        const cmd = String(n.type).toLowerCase();
+        const cmd = String(n.type).toLowerCase(), myAb = abortGen;
         return Promise.resolve(ctx.standbyOf(a)).then(sb => {
-          if(!sb){ unsupported(n, "STANDBY_ACTION without a standby model"); return; }
+          if(myAb !== abortGen) return;
+          if(!sb || sb.removed){ unsupported(n, "STANDBY_ACTION without a standby model"); return; }
           fxlog("STANDBY_ACTION", sb.owner || "ready", cmd);
           return run(sb, cmd, Object.assign({}, ctx, {standbyOf:() => sb}));
         });
@@ -1646,6 +1697,7 @@ const FX = (() => {
     return done;
   }
   async function performAll(a, motion, ctx, volleys, onBasic, ag = 0, onPlay = () => {}){
+    const myAbort = abortGen;
     const plan = motionPlan(a, motion);
     // B214 (EV-368): BattleStage.onUseSkill -> GameSoundHelper.playBattleVoice (the card's motion picks the voice line)
     if(plan && typeof SND !== "undefined") SND.action(a, motion);
@@ -1716,14 +1768,16 @@ const FX = (() => {
     if(skipEnd && fxDbg()) console.info(`FX: ${motion} on ${uidOf(a)}: end ${plan.end || "(none)"} skipped -- ${ctx.skipEnd}`);
     // onUseSkillPreProcess: a striker still at an enemy goes home first when this skill's play is not close combat
     const firstPlay = [...playAt.keys()].map(k => seq[k])[0];
-    if(a.cc && !a.cc.back && !(firstPlay && closeCombatCmd(a, firstPlay))){ endCloseCombat(a, "next skill " + motion + " is not close combat"); await frames(1); }
+    if(a.cc && !a.cc.back && !(firstPlay && closeCombatCmd(a, firstPlay))){ endCloseCombat(a, "next skill " + motion + " is not close combat"); await frames(1); if(myAbort !== abortGen) return; }
     await preload(a, seq, ctx);
+    if(myAbort !== abortGen) return;
     // findCurrentActionTargets: the volley's own targets for a loop hit (a random-target hit approaches that enemy)
     const targetsAt = vi => (vi >= 0 && ctx.volleyTargets && ctx.volleyTargets(vi)) || ctx.targets || [];
     // the action's last play command (before the end) carries the basic events; a motion with only ready/end uses its last
     const bi = useEnd && seq.length > 1 ? seq.length - 2 : seq.length - 1;
     let bp = null;
     for(let k = 0; k < seq.length; k++){
+      if(myAbort !== abortGen) return;
       const name = seq[k];
       // onUseSkill queues the end command only after waitForBasicEvents (EV-151 / EV-160): an action hit placed after
       // the play motion (Kyrken's Apostle: HIT "action" at 3200 ms, play complete at ~1.75 s) holds the end and the queue
@@ -1732,15 +1786,15 @@ const FX = (() => {
       // frame until no main-preset ANI token is left, then doEndMotion queues the end IMMEDIATE -- it does not wait for
       // the action hits (those still hold the queue: bp -> onBasic)
       if(k > bi && bp){
-        if(formed){ await frames(1); if(fxDbg()) console.info(`FX: ${motion} on ${uidOf(a)}: play complete -> end ${name} (formation striker, doEndMotion)`); }
-        else{ try{ await bp; }catch(e){} }
+        if(formed){ await frames(1); if(myAbort !== abortGen) return; if(fxDbg()) console.info(`FX: ${motion} on ${uidOf(a)}: play complete -> end ${name} (formation striker, doEndMotion)`); }
+        else{ try{ await bp; }catch(e){} if(myAbort !== abortGen) return; }
       }
       if(name === plan.end && ctx.beforeEnd) ctx.beforeEnd();
       // onFinishUseSkill: checkCloseCombat(play) && not RANGE_COMBAT -> procEndCloseCombat (not awaited), timeSleep(65),
       // then the end motion
-      if(name === plan.end && k > bi && a.cc){ endCloseCombat(a, "action over"); await wait(65); }
+      if(name === plan.end && k > bi && a.cc){ endCloseCombat(a, "action over"); await wait(65); if(myAbort !== abortGen) return; }
       // onUseSkill: `await readyCloseCombat(striker, play)` right before each play / loop command
-      if(playAt.has(k)){ try{ await readyCloseCombat(a, name, targetsAt(playAt.get(k))); }catch(e){ console.error(e); } }
+      if(playAt.has(k)){ try{ await readyCloseCombat(a, name, targetsAt(playAt.get(k))); }catch(e){ console.error(e); } if(myAbort !== abortGen) return; }
       const pr = run(a, name, ctx);
       // BattleStage.onUseSkill (EV-153): `await animationCommand(play)` -- the play command must COMPLETE (its motion
       // and hits; EntityAnimationModule keeps a command queued until then and waitForPlayCommand waits for that) --
@@ -1748,6 +1802,7 @@ const FX = (() => {
       if(k === bi){ bp = Promise.all([pr, pr.basic || pr]); bp.then(onBasic, onBasic); pr.then(onPlay, onPlay); }
       else if(k > bi && !formed) onBasic();
       await pr;
+      if(myAbort !== abortGen) return;
       // a newer ACTION took this unit over while the tail played: stop here. Was `cmdGen !== g`, which every command
       // bumps -- Rossweisse's Kyrken's Apostle (ug_buff) starts an idle command from its own IDLE node at 450 ms, so the
       // action was released at play complete (1.75 s) without waiting for its action hit at 3.2 s; her Shard triggers
@@ -1756,16 +1811,17 @@ const FX = (() => {
         if(fxDbg()) console.info(`FX: action ${motion} on ${a.uid || "?"} taken over by a newer action after ${name}`);
         onPlay(); onBasic(); return; }
     }
+    if(myAbort !== abortGen) return;
     // the action lasts to max(play complete, last action hit) (EV-153 (c)); before, performAll returned at play complete
     // and perform()'s finally released .basic with it -- the 3.2 s hit of Kyrken's Apostle was never waited for (B33)
     // a formation striker without an end command still returns at play complete (onFinishUseSkill runs then)
     const over = a.dir && ag && a.dir.actGen !== ag;
     if(formed && !skipEnd && a.cc && !over) endCloseCombat(a, "action over (play complete)");
-    if(bp){ try{ await bp; }catch(e){} }
+    if(bp){ try{ await bp; }catch(e){} if(myAbort !== abortGen) return; }
     // no end command: the return still starts when the action is over; the motion lasts until it is back
     // skipEnd: playEndMotion skipped onFinishUseSkill -- the striker stays (the next skill's preprocess returns it)
     if(a.cc && !skipEnd && !(a.dir && ag && a.dir.actGen !== ag)) endCloseCombat(a, "action over");
-    if(a.cc && a.cc.back){ try{ await a.cc.back; }catch(e){} }
+    if(a.cc && a.cc.back){ try{ await a.cc.back; }catch(e){} if(myAbort !== abortGen) return; }
     camRelax(250);
   }
 

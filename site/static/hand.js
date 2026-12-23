@@ -193,10 +193,12 @@ const HAND = (() => {
     // cards that left the hand
     const toEx = prev && s.piles.exhaust > prev.piles.exhaust;
     let gone = 0;
+    if(!anim) document.querySelectorAll("#board > .htrail").forEach(el => el.remove());
     for(const [u, o] of [...H.cards]){
-      if(inHand.has(u) || o.st === ST.GONE) continue;
+      if(inHand.has(u)) continue;
+      if(!anim){ o.tw = null; o.wait = 0; o.onstart = null; o.el.remove(); H.cards.delete(u); continue; }
+      if(o.st === ST.GONE) continue;
       if(o.st === ST.ROW || o.st === ST.USING){ o.st = ST.IDLE; }
-      if(!anim){ o.el.remove(); H.cards.delete(u); continue; }
       if(played.has(u)) useOut(o);
       else flyOut(o, toEx ? "#piles .pileb.small" : ($("#pgravei") || "#gpile"), gone++);
     }
@@ -214,7 +216,14 @@ const HAND = (() => {
     for(const c of s.hand){
       let o = H.cards.get(c.uid);
       if(!o){ o = make(c); fresh.push(o); }
-      else fill(o, c);
+      else {
+        fill(o, c);
+        if(!anim && (o.st === ST.USE || o.st === ST.GONE || o.st === ST.ENTRY || o.tw || o.wait)){
+          o.tw = null; o.wait = 0; o.onstart = null; o.el.style.visibility = "";
+          if(o.st === ST.USE || o.st === ST.GONE || o.st === ST.ENTRY) o.st = ST.IDLE;
+          fresh.push(o);
+        }
+      }
       o.el.classList.toggle("na", !c.playable);
     }
     H.order = s.hand.map(c => c.uid);

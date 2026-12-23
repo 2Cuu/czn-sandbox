@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.2.9';
-import { gearStats } from './domain_core.mjs?v=0.2.9';
-import { gFloor, gRound } from './stages.mjs?v=0.2.9';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.0';
+import { gearStats } from './domain_core.mjs?v=0.3.0';
+import { gFloor, gRound } from './stages.mjs?v=0.3.0';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -78,7 +78,7 @@ function baseCardId(cid) {
 }
 
 export class GameData {
-  constructor(cat) { this.src = cat; }
+  constructor(cat) { this._isGameData = true; this.src = cat; }
   row(table, id) { if (!id) return null; try { return this.src.row(table, String(id)); } catch (_) { return null; } }
   rows(table, where = null) { try { return this.src.rows(table, where); } catch (_) { return []; } }
   text(key) { return key ? (this.src.text(String(key)) || '') : ''; }
@@ -146,7 +146,7 @@ export class GameData {
 }
 
 export function gameDataFor(catOrData) {
-  if (catOrData instanceof GameData) return catOrData;
+  if (catOrData instanceof GameData || (catOrData && catOrData._isGameData)) return catOrData;
   return (catOrData.extras._gd ||= new GameData(catOrData));
 }
 
@@ -158,6 +158,7 @@ const TALENT_RESTRICTIONS = {
   TALENT_WORM: ['RESTRICT_COPY', 'RESTRICT_COPY_CANDI'],
   TALENT_MEMORY: ['RESTRICT_SPARK', 'RESTRICT_COPY', 'RESTRICT_COPY_ORIGIN', 'RESTRICT_COPY_CANDI', 'RESTRICT_REMOVE', 'RESTRICT_DRAW', 'RESTRICT_MOVE_TO_HAND'],
   TALENT_MEMORY_SHARD: ['RESTRICT_SPARK', 'RESTRICT_COPY', 'RESTRICT_COPY_ORIGIN', 'RESTRICT_COPY_CANDI', 'RESTRICT_BATTLE_DECK'],
+  TALENT_COOKING: ['RESTRICT_COPY', 'RESTRICT_COPY_CANDI', 'RESTRICT_COPY_ORIGIN', 'RESTRICT_REMOVE', 'RESTRICT_SPARK', 'RESTRICT_TRANSFORM'],
 };
 const SORT_RESTRICTIONS = {
   SORT_COLLAPSE_SKILL: ['RESTRICT_SPARK', 'RESTRICT_COPY', 'RESTRICT_COPY_ORIGIN', 'RESTRICT_COPY_CANDI', 'RESTRICT_SAVEDATA', 'RESTRICT_FILTER', ..._BASE_R],
@@ -247,6 +248,7 @@ const DES = 'des:';
 const SEASON_NAMES = {
   0: 'No season', 1: 'Season 1 · Forbidden', 2: "Season 2 · God's Hammer",
   3: 'Season 3 · Persona', 4: 'Season 4 · Desire', 5: 'Season 5 · Memory',
+  6: 'Season 6 · Dish',
 };
 const RR_SEASON = { ARENA: 2 };
 const MEM_RE = /^(card_ds05_[ab]_[a-z]\d+)_(\d)_(\d)$/;
@@ -271,7 +273,13 @@ export function reward(src, rid) {
 }
 function isExtra(src, sid) { return Boolean(sid) && (String(sid).startsWith(DES) || reward(src, sid) !== null); }
 export function desireId(talent, n) { return `${DES}${talent}:${Math.trunc(Number(n) || 0)}`; }
-function desireName(talent) { return DESIRE_NAMES[talent] || talent; }
+function desireName(talent, src = null) {
+  if (src) {
+    const t = gameDataFor(src).talentTitle(talent);
+    if (t) return t;
+  }
+  return DESIRE_NAMES[talent] || talent;
+}
 function iconPath(name) {
   if (!name || name === 'none') return '';
   return name.startsWith('icon_eidolon') ? `card/${name}.sct` : `img/${name}.sct`;
@@ -523,11 +531,22 @@ export function seasonsMeta(cat) {
       season: rrSeason(cat, r.id), text: _plainSea(_stext(cat, r.description) || r.id, data),
     };
   });
+  const seasonMap = new Map(Object.entries(SEASON_NAMES).map(([k, v]) => [Number(k), v]));
+  for (const r of _srows(cat, 'disaster_season@disaster_season')) {
+    const m = /_s(\d+)$/i.exec(String(r.id || ''));
+    if (!m) continue;
+    const sn = Number(m[1]);
+    if (!seasonMap.has(sn)) {
+      const title = _stext(cat, r.title) || _stext(cat, r.name) || '';
+      seasonMap.set(sn, title ? `Season ${sn} · ${title}` : `Season ${sn}`);
+    }
+  }
+  const seasons = [...seasonMap.entries()].sort((a, b) => a[0] - b[0]).map(([id, name]) => ({ id, name }));
   return (cat.extras._seasonsMeta = {
     engraves, slots: personaSlots(cat), gear_engraves,
-    desire: DESIRE_TALENTS.map(t => ({ id: t, name: desireName(t), icon: desireIcon(t) })),
+    desire: DESIRE_TALENTS.map(t => ({ id: t, name: desireName(t, cat), icon: desireIcon(t) })),
     taboo: _srows(cat, T_TABOO).map(r => ({ sealed: r.penalty_link_card_id, open: r.reward_link_card_id })),
-    seasons: Object.entries(SEASON_NAMES).map(([k, v]) => ({ id: Number(k), name: v })),
+    seasons,
     cap: luxUmbraCap(cat),
   });
 }
@@ -543,11 +562,36 @@ const CS_SET_FAMILY = new Set([
   'SKILL_EFF_CS_SET_ADD_IGNORE_COND',
 ]);
 const SORTIE_PREFIX = 'assault_';
+const MULTI_PREFIX = 'multi_';
+
+function partnerSupportSparkIds(d) {
+  const extras = d.src?.extras;
+  if (extras?._partnerSupportSparkIds) return extras._partnerSupportSparkIds;
+  const ids = new Set();
+  const rows = d.rows('partner_ego_passive@nb_eff');
+  for (const r of (rows.length ? rows : d.rows('nb_eff'))) {
+    if (r.nb_eff !== 'EFF_PARTNER_UNIQUE_SPARK') continue;
+    for (const sid of lst(r.opt_array_multiple_link)) if (sid) ids.add(String(sid));
+  }
+  if (extras) extras._partnerSupportSparkIds = ids;
+  return ids;
+}
+function pickFailSparkId(d) {
+  const r = d.row('constant_metagame@constant_meta', 'r_spark_pick_fail_id') || d.row('constant_meta', 'r_spark_pick_fail_id');
+  return String(r?.value || 'pick_fail_default_r_spark');
+}
 
 export function sparkRow(data, sid) { return sid ? gameDataFor(data).row('r_spark', sid) : null; }
 export function isDivine(row) { const g = row?.god_type || 'none'; return g !== 'none' && g !== 'NONE' && g !== ''; }
 export function allSparks(data, { divine = false } = {}) {
-  return gameDataFor(data).rows('r_spark').filter(r => !String(r.id || '').startsWith(SORTIE_PREFIX) && isDivine(r) === Boolean(divine));
+  const d = gameDataFor(data), supIds = partnerSupportSparkIds(d), failId = pickFailSparkId(d);
+  return d.rows('r_spark').filter(r => {
+    const id = String(r.id || '');
+    if (!id || id.startsWith(SORTIE_PREFIX) || id.startsWith(MULTI_PREFIX)) return false;
+    if (lst(r.link_extra_tag_id).length) return false;
+    if (id === failId || supIds.has(id)) return false;
+    return isDivine(r) === Boolean(divine);
+  });
 }
 export function sparkCost(cost, row) {
   return cost < 0 ? cost : Math.max(0, Math.min(9, Math.trunc(mathSign(row.add_cost_mathsign, cost, num(row.add_cost_value, 0)))));
@@ -569,13 +613,22 @@ function matchCosts(data, baseRow, versionRow, main, { divine = false } = {}) {
 export function eligible(data, baseId, sid, { versionId = null, klass = null, main = null } = {}) {
   const d = gameDataFor(data), row = sparkRow(d, sid);
   if (!row) return [`unknown Epiphany ${sid}`];
-  if (String(sid).startsWith(SORTIE_PREFIX)) return [`Sortie/Assault-only Epiphany ${sid} (not offered in Savedata)`];
+  const extraTags = lst(row.link_extra_tag_id);
+  if (String(sid).startsWith(SORTIE_PREFIX) || extraTags.includes('ca01')) {
+    return [`Sortie/Assault-only Epiphany ${sid} (not offered in Savedata)`];
+  }
+  if (String(sid).startsWith(MULTI_PREFIX) || extraTags.includes('multi')) {
+    return [`Multiplayer-only Epiphany ${sid} (not offered in Savedata)`];
+  }
+  if (partnerSupportSparkIds(d).has(String(sid))) {
+    return [`Partner Support Epiphany ${sid} (set in Partner Epiphanies, not Neutral)`];
+  }
   const base = d.row('card', baseId);
   if (!base) return [`unknown card ${baseId}`];
   const divine = isDivine(row), ver = (versionId ? d.row('card', versionId) : null) || base, why = [];
   if (divine && !main && !isSignatureVersion(d, baseId, versionId)) why.push('needs an Epiphany first (a Signature or Neutral Epiphany)');
   if (num(row.r_spark_ratio, 0) === 0) why.push('never offered (ratio 0)');
-  if (divine && lst(row.link_extra_tag_id).length) why.push(`extra tags [${lst(row.link_extra_tag_id).join(', ')}]`);
+  if (divine && extraTags.length) why.push(`extra tags [${extraTags.join(', ')}]`);
   if ((base.battle_r_spark_enable_flag || 'NO') !== 'YES') why.push('this card takes no Epiphany');
   else if (isCardRestricted(base.sort, lst(base.talent), 'RESTRICT_SPARK') || base.card_category === 'CARD_ABNORM' || base.card_category === 'CARD_CURSE') {
     why.push('this card type takes no Epiphany');
@@ -588,7 +641,13 @@ export function eligible(data, baseId, sid, { versionId = null, klass = null, ma
   const cats = lst(row.target_card_category);
   if (cats.length && !cats.includes(card.card_category)) why.push(`category ${card.card_category} not in [${cats.join(', ')}]`);
   const tal = new Set();
-  for (const t of lst(card.talent)) { tal.add(t); tal.add(talentBase(t)[0]); }
+  for (const t of lst(card.talent)) {
+    tal.add(t);
+    // Match native BattleCardProc.getTalentByInfo(info, { skip_exhaust_n: true }):
+    // numbered Exhaust (TALENT_EXHAUST_2/3/...) counts as TALENT_EXHAUST_N, not TALENT_EXHAUST.
+    if (t.startsWith('TALENT_EXHAUST_')) tal.add('TALENT_EXHAUST_N');
+    else tal.add(talentBase(t)[0]);
+  }
   const inc = lst(row.target_card_include_talent);
   if (inc.length && !inc.some(t => tal.has(t))) why.push(`needs a keyword of [${inc.join(', ')}]`);
   const exc = lst(row.target_card_exclude_talent).filter(t => tal.has(t));
@@ -790,7 +849,7 @@ const COEFF_PCT = new Set([
 ]);
 const HEAL_EFFS = new Set(['SKILL_EFF_HEAL', 'SKILL_EFF_HEAL_IGNORE_COND']);
 const TOKEN_RE = /#([A-Za-z0-9_]+)#/g;
-const FIELD_RE = /^(?:result_|final_|basic_|nrd_|n_)*(coeff_pct_off_ev|damage_pct_off|coeff_ecdv0|damage_noecv|coeff_ev|damage|vt_ecv_mul|vt_mul|vt_add|ecdcv0|ecdcv1|ecdv0|ecdv1|ectc|ecv|ev|value|run_pct|condition_count_value_stack(?:_nbz)?|condition_value_stack(?:_nbz)?|dmg_attr_leech_shield|dmg_attr_leech_hp)_(\d+)(?:_(\d+))?$/;
+const FIELD_RE = /^(?:mark_|result_|final_|basic_|nrd_|n_)*(coeff_pct_off_ev|damage_pct_off|coeff_ecdv0|damage_noecv|coeff_ev|damage|vt_ecv_mul|vt_mul|vt_add|ecdcv0|ecdcv1|ecdv0|ecdv1|ectc|ecv|ev|value|run_pct|condition_count_value_stack(?:_max|_nbz)?|condition_value_stack(?:_max|_nbz)?|dmg_attr_leech_shield|dmg_attr_leech_hp)_(\d+)(?:_(\d+))?$/;
 const AUTO_ECV_SRC = /#(?:result_coeff_ev|result_coeff_pct_off_ev|result_damage_pct_off|result_damage)_(\d+)#/g;
 const SPECIAL_AFTER = /^((?:\s*(?:\[\/\]|<\/>)?\s*(?:%|%\s*(?:\[\/\]|<\/>)?|\s*#n_result_damage_(?:pct_off_)?\d+#|\([^)]*\))?\s*(?:\[(?:fc|cfc|nfc|ncfc)\]|<[A-Za-z_/][^>]*>|\$)?\s*(?:#dmg_attr_class_\d+#|Defense-based Damage|Defense-Based Damage|Piercing Damage|Fixed Damage|Shield|Damage|Extra Attack)(?:\$|\[\/\]|<\/>)?))/i;
 const VT_RE = /^(n_)?(?:result_)?vt_(mul|add|ecv_mul)_(\d+)_(\d+)$/;
@@ -937,6 +996,11 @@ export function describeCard(ctx, card, { live = false, raw = null } = {}) {
     }
     if (kind.startsWith('condition_value_stack') || kind.startsWith('condition_count_value_stack')) {
       const isCnt = kind.startsWith('condition_count_');
+      if (kind.endsWith('_max')) {
+        const cdId = e[`eff_${isCnt ? 'count_' : ''}value_${bIdx || 0}_link_condition_id`];
+        const cd = (cdId && cdId !== 'none') ? data.condition(cdId) : null;
+        return cd && num(cd.stack_value, 0) > 0 ? fmtNum(num(cd.stack_value, 0)) : '0';
+      }
       const nbz = kind.endsWith('_nbz');
       const key = (eIdx !== null && eIdx !== undefined) ? `${isCnt ? 'c' : 'v'}_${eIdx}_${bIdx || 0}` : null;
       const hasVal = live && key && card.cond_stacks && Object.prototype.hasOwnProperty.call(card.cond_stacks, key);
@@ -1191,7 +1255,8 @@ export class Tips {
     const eff = i => (i >= 0 && i < effs.length) ? (d.eff(effs[i]) || {}) : {};
     const repl = (_, tok) => {
       if (tok === 'tv' && lv.tv !== undefined && lv.tv !== null) return fmtNum(lv.tv);
-      if (['tipera_count', 'tipera_max_count', 'olga_count', 'olga_max_count', 'bind_count', 'bind_max_count', 'exhaust_count', 'remove_count', 'recall_count', 'connect_count'].includes(tok) && lv[tok] != null) return fmtNum(lv[tok]);
+      if (['tipera_count', 'tipera_max_count', 'olga_count', 'olga_max_count', 'bind_count', 'bind_max_count', 'exhaust_count', 'remove_count', 'recall_count', 'connect_count', 'cook_order', 'cook_total', 'course_no'].includes(tok) && lv[tok] != null) return fmtNum(lv[tok]);
+      if (tok === 'changed_from_card_name' && lv.changed_from_card_name) return String(lv.changed_from_card_name);
       if (tok === 'lead_pct') {
         const lp = d.constVal('lead_pct');
         return fmtNum(lp !== null && lp !== undefined && lp !== '' ? num(lp, 50) : 50) + '%';
@@ -1281,7 +1346,10 @@ export class Tips {
       text = text.replace(/<span class="scond" data-sc="(\d+_\d+)">/g,
         (m, k) => doneSet.has(k) ? `<span class="scond done" data-sc="${k}">` : m);
     }
-    const cleanTitle = title ? title.replace(TOKEN_RE, repl).replace(/\$([^$#]+?)(?:#\d+)?\$/g, '$1').replace(/<[^>]*>/g, '') : '';
+    const rawTitle = (title && lv.cook_order == null && title.includes('#cook_order#'))
+      ? title.replace(/\s*\(#cook_order#\/#cook_total#\)/g, '')
+      : title;
+    const cleanTitle = rawTitle ? rawTitle.replace(TOKEN_RE, repl).replace(/\$([^$#]+?)(?:#\d+)?\$/g, '$1').replace(/<[^>]*>/g, '') : '';
     const tip = (cleanTitle || text) ? { title: cleanTitle, desc: text } : null;
     if (this._cache.size > 4096) this._cache.clear();
     this._cache.set(ckey, tip);
@@ -1400,10 +1468,11 @@ export class Tips {
             r = m ? this.byId.get(m[1]) : null;
             if (r && m[1] === 'TALENT_UNIQUE_TIPERA') live = { tipera_max_count: Number(m[2]), tipera_count: 0 };
             if (r && m[1] === 'TALENT_UNIQUE_OLGA') live = { olga_max_count: Number(m[2]), olga_count: 0 };
+            if (r && m[1] === 'TALENT_COURSE') live = { course_no: Number(m[2]) };
           }
         }
       }
-      if (r && counts && ['TALENT_UNIQUE_TIPERA', 'TALENT_UNIQUE_OLGA', 'TALENT_BIND'].includes(r.id)) live = { ...(live || {}), ...counts };
+      if (r && counts && ['TALENT_UNIQUE_TIPERA', 'TALENT_UNIQUE_OLGA', 'TALENT_BIND', 'TALENT_COOKING'].includes(r.id)) live = { ...(live || {}), ...counts };
       if (r) add(this._rowTip(r, null, false, live));
     }
     for (const eid of (effIds !== null ? effIds : lst(row.link_skill_eff_id))) {

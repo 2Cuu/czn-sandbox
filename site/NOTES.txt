@@ -1,4 +1,4 @@
-CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.2.7)
+CZN SANDBOX — RELEASE, LICENSE & PRIVACY NOTES (v0.3.0)
 =======================================================
 
 Required Notice: Copyright (c) 2026 2Cuu
@@ -39,7 +39,7 @@ Privacy & Copyright
     still review before sharing).
 
 Compatibility
-  - Tested against PC Build 210. If you select a newer or older version, the
+  - Tested against PC Build 229. If you select a newer or older version, the
     header badge warns upfront.
   - Must be served over HTTPS (or localhost); opening index.html via file://
     cannot register the local Service Worker router.

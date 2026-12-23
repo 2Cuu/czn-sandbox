@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.2.9";
-import { fastClone } from "./vm.mjs?v=0.2.9";
+import { round2, round4 } from "./catalog.mjs?v=0.3.0";
+import { fastClone } from "./vm.mjs?v=0.3.0";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -218,23 +218,44 @@ export async function runReplaySummary(spec, actions, opts = {}) {
   };
 
   const RETRY_WITH_SNAP = Symbol("RETRY_WITH_SNAP");
+  const outerSnap = this._snapshotBridgeFields();
+  let sharedStartSnap = null;
 
   const runSingle = async (mode, recordProbs = false, useStepSnap = false, overrideHints = undefined) => {
     const collecting = collectHints && overrideHints === undefined;
     const baselineHints = collecting ? null : hintsForMode(mode, overrideHints);
     const baseProfile = baselineHints ? buildRotationProfile(baselineHints) : null;
     const specCopy = { ...spec, crit_mode: mode };
-    const snap = this._snapshotBridgeFields();
     const divergences = [];
     const hints = collecting ? new Array(acts.length).fill(null) : null;
     let killTurn = null, actionsRun = 0, origMatched = 0, deferredCount = 0, fillerPlays = 0, synthEnds = 0;
     const memberCritAcc = {}, stepHits = new Map(), memberLiveProbAcc = {}, cardLiveProbAcc = {};
 
-    try {
+    if (this._critState) {
+      this._critState.recordProbs = recordProbs;
+      this._critState.probByActionId.clear();
+      this._critState.depth = 0;
+      this._critState.suppressed = 0;
+      this._critState.applied = 0;
+      this._critState.calcStack.length = 0;
+    }
+    if (sharedStartSnap) {
+      this._restorePreviewSnap(sharedStartSnap, true, { restoreWarnings: true });
+      this.spec = specCopy;
+      this.critMode = mode;
+      this._undoStack = [];
+      this.redoStack = [];
+      this._previewCache.clear();
       if (this._critState) {
+        this._critState.mode = mode;
         this._critState.recordProbs = recordProbs;
         this._critState.probByActionId.clear();
+        this._critState.depth = 0;
+        this._critState.suppressed = 0;
+        this._critState.applied = 0;
+        this._critState.calcStack.length = 0;
       }
+    } else {
       try {
         await this.startBattle(specCopy);
       } catch (startErr) {
@@ -243,6 +264,21 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           await this.startBattle(retrySpec);
         } else throw startErr;
       }
+      // Reuse Turn-1 post-startBattle state across expected-mode passes whenever startBattle
+      // was completely independent of crit_mode (zero crit checks, zero start damage, zero start interrupts).
+      if (
+        critMode === "expected"
+        && (this._critState?.applied ?? 1) === 0
+        && !this._hasPendingInterrupt()
+        && !(this.log || []).some((e) => e?.kind === "damage")
+      ) {
+        try {
+          sharedStartSnap = this._capturePreviewSnap({ includeRedo: false });
+        } catch (_) {
+          sharedStartSnap = null;
+        }
+      }
+    }
 
       const { STAT_TYPE } = this.mods;
       const monMetaCache = new Map();
@@ -740,7 +776,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         }
       }
 
-      const st = this.getState(), t = st.totals || {};
+      const t = this.totals || {};
       const baseCritRates = {}, critRates = {};
       for (const [nm, acc] of Object.entries(memberCritAcc)) {
         const statP = acc.n > 0 ? clamp01((acc.sum / acc.n) / 100) : 0;
@@ -760,7 +796,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         crits: Number(t.crits || 0),
         kill_turn: killTurn,
         result: isPartyDead(this) ? "lose" : (this.result || null),
-        turn: Number(st.turn || 1),
+        turn: Number(this.wt?.battle?.turn || 1),
         actions_run: actionsRun,
         orig_total: origTotal,
         orig_matched: origMatched,
@@ -775,9 +811,6 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         cardLiveProbAcc,
         hints,
       };
-    } finally {
-      this._restoreBridgeFields(snap);
-    }
   };
   const runWithRetry = async (mode, recordProbs = false, overrideHints = undefined) => {
     try { return await runSingle(mode, recordProbs, false, overrideHints); }
@@ -787,135 +820,139 @@ export async function runReplaySummary(spec, actions, opts = {}) {
     }
   };
 
-  if (critMode !== "expected") {
-    const r = await runWithRetry((critMode === "always" || critMode === "never") ? critMode : "random", true);
-    delete r.stepHits; delete r.cardLiveProbAcc;
-    return r;
-  }
+  try {
+    if (critMode !== "expected") {
+      const r = await runWithRetry((critMode === "always" || critMode === "never") ? critMode : "random", true);
+      delete r.stepHits; delete r.cardLiveProbAcc;
+      return r;
+    }
 
-  let rNev = await runWithRetry("never", true);
-  let rAlw = await runWithRetry("always", true);
-  if (collectHints && rNev.orig_matched < rAlw.orig_matched && rAlw.hints) {
-    const guided = await runWithRetry("never", true, rAlw.hints);
-    if (guided.orig_matched > rNev.orig_matched) rNev = guided;
-  } else if (collectHints && rAlw.orig_matched < rNev.orig_matched && rNev.hints) {
-    const guided = await runWithRetry("always", true, rNev.hints);
-    if (guided.orig_matched > rAlw.orig_matched) rAlw = guided;
-  }
+    let rNev = await runWithRetry("never", true);
+    let rAlw = await runWithRetry("always", true);
+    if (collectHints && rNev.orig_matched < rAlw.orig_matched && rAlw.hints) {
+      const guided = await runWithRetry("never", true, rAlw.hints);
+      if (guided.orig_matched > rNev.orig_matched) rNev = guided;
+    } else if (collectHints && rAlw.orig_matched < rNev.orig_matched && rNev.hints) {
+      const guided = await runWithRetry("always", true, rNev.hints);
+      if (guided.orig_matched > rAlw.orig_matched) rAlw = guided;
+    }
 
-  const byMember = {}, byCard = {}, byTurn = {};
-  let totalExp = 0, expCrits = 0;
+    const byMember = {}, byCard = {}, byTurn = {};
+    let totalExp = 0, expCrits = 0;
 
-  const fallbackProb = (att, card) => {
-    const ca = rNev.cardLiveProbAcc[`${att}\0${card}`] || rAlw.cardLiveProbAcc[`${att}\0${card}`];
-    if (ca?.w > 0) return ca.wsum / ca.w;
-    if (ca?.n > 0) return ca.sum / ca.n;
-    return rNev.member_crit_rates[att] ?? rAlw.member_crit_rates[att] ?? 0;
-  };
+    const fallbackProb = (att, card) => {
+      const ca = rNev.cardLiveProbAcc[`${att}\0${card}`] || rAlw.cardLiveProbAcc[`${att}\0${card}`];
+      if (ca?.w > 0) return ca.wsum / ca.w;
+      if (ca?.n > 0) return ca.sum / ca.n;
+      return rNev.member_crit_rates[att] ?? rAlw.member_crit_rates[att] ?? 0;
+    };
 
-  const allSteps = [...new Set([...rNev.stepHits.keys(), ...rAlw.stepHits.keys()])].sort((a, b) => {
-    if (a === b) return 0;
-    if (a === "start") return -1;
-    if (b === "start") return 1;
-    const na = typeof a === "number", nb = typeof b === "number";
-    return (na && nb) ? a - b : (na ? -1 : (nb ? 1 : String(a).localeCompare(String(b))));
-  });
+    const allSteps = [...new Set([...rNev.stepHits.keys(), ...rAlw.stepHits.keys()])].sort((a, b) => {
+      if (a === b) return 0;
+      if (a === "start") return -1;
+      if (b === "start") return 1;
+      const na = typeof a === "number", nb = typeof b === "number";
+      return (na && nb) ? a - b : (na ? -1 : (nb ? 1 : String(a).localeCompare(String(b))));
+    });
 
-  // Empirical crit multipliers from paired steps (fallback only when one crit branch ended markedly shorter)
-  const ratioCard = new Map(), ratioAtt = new Map();
-  for (const sk of allSteps) {
-    const nh = rNev.stepHits.get(sk), ah = rAlw.stepHits.get(sk);
-    if (!nh || !ah || nh.length !== ah.length) continue;
-    for (let i = 0; i < nh.length; i++) {
-      if (nh[i].attacker === ah[i].attacker && nh[i].card === ah[i].card && nh[i].amount > 0 && ah[i].amount >= nh[i].amount) {
-        for (const [m, k] of [[ratioCard, `${nh[i].attacker}\0${nh[i].card}`], [ratioAtt, nh[i].attacker]]) {
-          const r = m.get(k) || { n: 0, a: 0 }; r.n += nh[i].amount; r.a += ah[i].amount; m.set(k, r);
+    // Empirical crit multipliers from paired steps (fallback only when one crit branch ended markedly shorter)
+    const ratioCard = new Map(), ratioAtt = new Map();
+    for (const sk of allSteps) {
+      const nh = rNev.stepHits.get(sk), ah = rAlw.stepHits.get(sk);
+      if (!nh || !ah || nh.length !== ah.length) continue;
+      for (let i = 0; i < nh.length; i++) {
+        if (nh[i].attacker === ah[i].attacker && nh[i].card === ah[i].card && nh[i].amount > 0 && ah[i].amount >= nh[i].amount) {
+          for (const [m, k] of [[ratioCard, `${nh[i].attacker}\0${nh[i].card}`], [ratioAtt, nh[i].attacker]]) {
+            const r = m.get(k) || { n: 0, a: 0 }; r.n += nh[i].amount; r.a += ah[i].amount; m.set(k, r);
+          }
         }
       }
     }
-  }
-  const critMultOf = (att, card) => {
-    const rc = ratioCard.get(`${att}\0${card}`);
-    if (rc?.n > 0) return rc.a / rc.n;
-    const ra = ratioAtt.get(att);
-    return ra?.n > 0 ? ra.a / ra.n : 1;
-  };
+    const critMultOf = (att, card) => {
+      const rc = ratioCard.get(`${att}\0${card}`);
+      if (rc?.n > 0) return rc.a / rc.n;
+      const ra = ratioAtt.get(att);
+      return ra?.n > 0 ? ra.a / ra.n : 1;
+    };
 
-  const addExp = (att, card, turn, val, pUsed) => {
-    byMember[att || "Team"] = (byMember[att || "Team"] || 0) + val;
-    byCard[card || "?"] = (byCard[card || "?"] || 0) + val;
-    byTurn[String(turn || "1")] = (byTurn[String(turn || "1")] || 0) + val;
-    totalExp += val;
-    if (pUsed != null) expCrits += pUsed;
-  };
+    const addExp = (att, card, turn, val, pUsed) => {
+      byMember[att || "Team"] = (byMember[att || "Team"] || 0) + val;
+      byCard[card || "?"] = (byCard[card || "?"] || 0) + val;
+      byTurn[String(turn || "1")] = (byTurn[String(turn || "1")] || 0) + val;
+      totalExp += val;
+      if (pUsed != null) expCrits += pUsed;
+    };
 
-  const alwFuller = rAlw.orig_matched >= rNev.orig_matched + 3 && rAlw.total_damage > 0;
-  const nevFuller = rNev.orig_matched >= rAlw.orig_matched + 3 && rNev.total_damage > 0;
+    const alwFuller = rAlw.orig_matched >= rNev.orig_matched + 3 && rAlw.total_damage > 0;
+    const nevFuller = rNev.orig_matched >= rAlw.orig_matched + 3 && rNev.total_damage > 0;
 
-  for (const sk of allSteps) {
-    const nh = rNev.stepHits.get(sk) || [], ah = rAlw.stepHits.get(sk) || [];
-    if (nh.length && ah.length && nh.length === ah.length && nh.every((n, hi) => n.attacker === ah[hi].attacker && n.card === ah[hi].card)) {
-      for (let hi = 0; hi < nh.length; hi++) {
-        const n = nh[hi], a = ah[hi], p = n.prob ?? a.prob ?? fallbackProb(n.attacker, n.card);
-        addExp(n.attacker, n.card, n.turn, n.amount * (1 - p) + a.amount * p, (n.prob != null || a.prob != null || a.amount !== n.amount) ? p : 0);
-      }
-    } else if (!nh.length && ah.length && alwFuller) {
-      for (const a of ah) {
-        const p = a.prob ?? fallbackProb(a.attacker, a.card), cm = critMultOf(a.attacker, a.card);
-        addExp(a.attacker, a.card, a.turn, (cm > 0 ? a.amount / cm : a.amount) * (1 - p) + a.amount * p, p);
-      }
-    } else if (!ah.length && nh.length && nevFuller) {
-      for (const n of nh) {
-        const p = n.prob ?? fallbackProb(n.attacker, n.card), cm = critMultOf(n.attacker, n.card);
-        addExp(n.attacker, n.card, n.turn, n.amount * (1 - p) + (n.amount * cm) * p, p);
-      }
-    } else {
-      const usedA = new Set();
-      for (const n of nh) {
-        const ai = ah.findIndex((x, idx) => !usedA.has(idx) && x.attacker === n.attacker && x.card === n.card);
-        const a = ai >= 0 ? ah[ai] : null;
-        if (ai >= 0) usedA.add(ai);
-        const p = n.prob ?? a?.prob ?? fallbackProb(n.attacker, n.card);
-        addExp(n.attacker, n.card, n.turn, a ? (n.amount * (1 - p) + a.amount * p) : (n.amount * (1 - p)), (n.prob != null || a?.prob != null || (a && a.amount !== n.amount)) ? p : 0);
-      }
-      for (let ai = 0; ai < ah.length; ai++) {
-        if (usedA.has(ai)) continue;
-        const a = ah[ai], p = a.prob ?? fallbackProb(a.attacker, a.card);
-        addExp(a.attacker, a.card, a.turn, a.amount * p, p);
+    for (const sk of allSteps) {
+      const nh = rNev.stepHits.get(sk) || [], ah = rAlw.stepHits.get(sk) || [];
+      if (nh.length && ah.length && nh.length === ah.length && nh.every((n, hi) => n.attacker === ah[hi].attacker && n.card === ah[hi].card)) {
+        for (let hi = 0; hi < nh.length; hi++) {
+          const n = nh[hi], a = ah[hi], p = n.prob ?? a.prob ?? fallbackProb(n.attacker, n.card);
+          addExp(n.attacker, n.card, n.turn, n.amount * (1 - p) + a.amount * p, (n.prob != null || a.prob != null || a.amount !== n.amount) ? p : 0);
+        }
+      } else if (!nh.length && ah.length && alwFuller) {
+        for (const a of ah) {
+          const p = a.prob ?? fallbackProb(a.attacker, a.card), cm = critMultOf(a.attacker, a.card);
+          addExp(a.attacker, a.card, a.turn, (cm > 0 ? a.amount / cm : a.amount) * (1 - p) + a.amount * p, p);
+        }
+      } else if (!ah.length && nh.length && nevFuller) {
+        for (const n of nh) {
+          const p = n.prob ?? fallbackProb(n.attacker, n.card), cm = critMultOf(n.attacker, n.card);
+          addExp(n.attacker, n.card, n.turn, n.amount * (1 - p) + (n.amount * cm) * p, p);
+        }
+      } else {
+        const usedA = new Set();
+        for (const n of nh) {
+          const ai = ah.findIndex((x, idx) => !usedA.has(idx) && x.attacker === n.attacker && x.card === n.card);
+          const a = ai >= 0 ? ah[ai] : null;
+          if (ai >= 0) usedA.add(ai);
+          const p = n.prob ?? a?.prob ?? fallbackProb(n.attacker, n.card);
+          addExp(n.attacker, n.card, n.turn, a ? (n.amount * (1 - p) + a.amount * p) : (n.amount * (1 - p)), (n.prob != null || a?.prob != null || (a && a.amount !== n.amount)) ? p : 0);
+        }
+        for (let ai = 0; ai < ah.length; ai++) {
+          if (usedA.has(ai)) continue;
+          const a = ah[ai], p = a.prob ?? fallbackProb(a.attacker, a.card);
+          addExp(a.attacker, a.card, a.turn, a.amount * p, p);
+        }
       }
     }
+
+    const roundMap = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, round2(v)]));
+    const mergedCrit = Object.fromEntries(
+      [...new Set([...Object.keys(rNev.member_crit_rates), ...Object.keys(rAlw.member_crit_rates)])]
+        .map((nm) => [nm, rAlw.member_crit_rates[nm] ?? rNev.member_crit_rates[nm] ?? 0])
+    );
+    const best = rAlw.orig_matched >= rNev.orig_matched ? rAlw : rNev;
+
+    return {
+      total_damage: round2(totalExp),
+      taken: Math.round((rNev.taken + rAlw.taken) / 2),
+      by_member: roundMap(byMember),
+      by_card: roundMap(byCard),
+      by_turn: roundMap(byTurn),
+      hits: Math.round((rNev.hits + rAlw.hits) / 2),
+      crits: Math.round(expCrits * 10) / 10,
+      kill_turn: rNev.kill_turn ?? rAlw.kill_turn ?? null,
+      result: best.result,
+      turn: Math.max(rNev.turn, rAlw.turn),
+      actions_run: best.actions_run,
+      orig_total: origTotal,
+      orig_matched: best.orig_matched,
+      deferred: best.deferred,
+      filler_plays: best.filler_plays,
+      synth_ends: best.synth_ends,
+      alignment: best.alignment,
+      member_crit_rates: mergedCrit,
+      member_base_crit_rates: best.member_base_crit_rates,
+      non_crit_damage: rNev.total_damage,
+      all_crit_damage: rAlw.total_damage,
+      divergences: best.divergences,
+      hints: (rNev.hints || rAlw.hints) ? { never: rNev.hints || null, always: rAlw.hints || null } : null,
+    };
+  } finally {
+    this._restoreBridgeFields(outerSnap);
   }
-
-  const roundMap = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, round2(v)]));
-  const mergedCrit = Object.fromEntries(
-    [...new Set([...Object.keys(rNev.member_crit_rates), ...Object.keys(rAlw.member_crit_rates)])]
-      .map((nm) => [nm, rAlw.member_crit_rates[nm] ?? rNev.member_crit_rates[nm] ?? 0])
-  );
-  const best = rAlw.orig_matched >= rNev.orig_matched ? rAlw : rNev;
-
-  return {
-    total_damage: round2(totalExp),
-    taken: Math.round((rNev.taken + rAlw.taken) / 2),
-    by_member: roundMap(byMember),
-    by_card: roundMap(byCard),
-    by_turn: roundMap(byTurn),
-    hits: Math.round((rNev.hits + rAlw.hits) / 2),
-    crits: Math.round(expCrits * 10) / 10,
-    kill_turn: rNev.kill_turn ?? rAlw.kill_turn ?? null,
-    result: best.result,
-    turn: Math.max(rNev.turn, rAlw.turn),
-    actions_run: best.actions_run,
-    orig_total: origTotal,
-    orig_matched: best.orig_matched,
-    deferred: best.deferred,
-    filler_plays: best.filler_plays,
-    synth_ends: best.synth_ends,
-    alignment: best.alignment,
-    member_crit_rates: mergedCrit,
-    member_base_crit_rates: best.member_base_crit_rates,
-    non_crit_damage: rNev.total_damage,
-    all_crit_damage: rAlw.total_damage,
-    divergences: best.divergences,
-    hints: (rNev.hints || rAlw.hints) ? { never: rNev.hints || null, always: rAlw.hints || null } : null,
-  };
 }

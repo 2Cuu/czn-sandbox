@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.2.9';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.2.9';
-import {LabApi} from './vm/api.mjs?v=0.2.9';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.2.9';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.2.9';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.2.9';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.2.9';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.0';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.3.0';
+import {LabApi} from './vm/api.mjs?v=0.3.0';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.0';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.0';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.0';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.0';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -35,26 +35,33 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-async function warmup() {
+async function warmup(wasmMod = null) {
   if (!warmPromise) {
     warmPromise = (async () => {
       emitProgress('wasm', 'Loading WebAssembly runtime…');
       const cacheMode = buildTag ? 'default' : 'no-store';
+      const hasMod = wasmMod instanceof WebAssembly.Module;
       const [wasmBuf, roTable] = await Promise.all([
-        fetch('vm/czn_decoder.wasm' + qv, {cache: cacheMode}).then(r => {
-          if (!r.ok) throw Error(`Could not load vm/czn_decoder.wasm: ${r.status}`);
-          return r.arrayBuffer();
-        }),
+        hasMod
+          ? Promise.resolve(null)
+          : fetch('vm/czn_decoder.wasm' + qv, {cache: cacheMode}).then(r => {
+              if (!r.ok) throw Error(`Could not load vm/czn_decoder.wasm: ${r.status}`);
+              return r.arrayBuffer();
+            }),
         fetch('vm/ro_table.json' + qv, {cache: cacheMode}).then(r => {
           if (!r.ok) throw Error(`Could not load vm/ro_table.json: ${r.status}`);
           return r.json();
         }),
       ]);
-      vmPreload = {wasmBuf, roTable, buildTag};
+      vmPreload = {wasmMod: hasMod ? wasmMod : null, wasmBuf, roTable, buildTag};
       emitProgress('warm_done', 'Native JS + WebAssembly runtime ready');
     })().catch(e => { warmPromise = null; throw e; });
   }
-  return warmPromise;
+  await warmPromise;
+  if (wasmMod instanceof WebAssembly.Module && vmPreload && !vmPreload.wasmMod) {
+    vmPreload.wasmMod = wasmMod;
+  }
+  return vmPreload;
 }
 
 function decoratedVmState(logFrom = null, logGen = null) {
@@ -64,18 +71,18 @@ function decoratedVmState(logFrom = null, logGen = null) {
 
 async function startVmBattleFromSession() {
   const spec = labApi.extractSpec(null, null, {commit: true});
-  await vmBridge.startBattle(spec);
+  const raw = await vmBridge.startBattle(spec);
   vmActive = true;
-  return decoratedVmState();
+  return labApi ? labApi.decorateView(raw) : raw;
 }
 
-async function init(files) {
+async function init(files, wasmMod = null) {
   if (labApi) throw Error('Reload the page before selecting a different folder.');
-  await warmup();
+  await warmup(wasmMod);
   emitProgress('mount', `Opening ${files.length} local files (read-only)…`);
   await vmBridge.init(files, emitProgress, new URL('./vm/', self.location.href).href, vmPreload || {buildTag});
   emitProgress('catalog', 'Indexing catalog tables, cards, stages & scene metadata…');
-  const cat = new Catalog(vmBridge.archive, {masterKey: vmBridge.masterKey, textMap: vmBridge.text});
+  const cat = new Catalog(vmBridge.archive, {masterKey: vmBridge.masterKey, textMap: vmBridge.text, rawStore: vmBridge.rawStore});
   labApi = new LabApi(cat);
   audioEng = new AudioEngine(vmBridge.archive, async () => {
     const cacheMode = buildTag ? 'default' : 'no-store';
@@ -549,14 +556,14 @@ async function drainQueues() {
   try {
     while (hiQueue.length || midQueue.length || loQueue.length) {
       const fromHi = hiQueue.length > 0;
-      const {id, type, files, url, method, body} = fromHi
+      const {id, type, files, wasmMod, url, method, body} = fromHi
         ? hiQueue.shift()
         : (midQueue.length > 0 ? midQueue.shift() : loQueue.shift());
       try {
         const val = type === 'warmup'
-          ? (await warmup(), {ok: true})
+          ? (await warmup(wasmMod), {ok: true})
           : type === 'init'
-            ? await init(files)
+            ? await init(files, wasmMod)
             : await request(url, method, body);
         send(id, val);
       } catch (e) {

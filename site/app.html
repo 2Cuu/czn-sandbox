@@ -1,38 +1,40 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.2.9">
+<meta name="czn-build" content="0.3.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.2.9"></script><script src="relay.js?v=0.2.9"></script>
+<script src="browser-setup.js?v=0.3.0"></script><script src="relay.js?v=0.3.0"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.2.9"></script>
-<script src="static/fx.js?v=0.2.9"></script>
-<script src="static/audio.js?v=0.2.9"></script>
-<script src="static/csbui.js?v=0.2.9"></script>
-<script src="static/hand.js?v=0.2.9"></script>
-<script src="static/linkfx.js?v=0.2.9"></script>
-<script src="static/ghud.js?v=0.2.9"></script>
-<script src="static/bxui.js?v=0.2.9"></script>
-<script src="static/teamui.js?v=0.2.9"></script>
-<script src="static/pieceui.js?v=0.2.9"></script>
-<script src="static/potui.js?v=0.2.9"></script>
-<script src="static/deckui.js?v=0.2.9"></script>
-<script src="static/pickui.js?v=0.2.9"></script>
-<script src="static/mobhud.js?v=0.2.9"></script>
-<script src="static/stageui.js?v=0.2.9"></script>
-<script src="static/compare.js?v=0.2.9"></script>
-<script src="static/labui.js?v=0.2.9"></script>
+<script src="static/postfx.js?v=0.3.0"></script>
+<script src="static/fx.js?v=0.3.0"></script>
+<script src="static/audio.js?v=0.3.0"></script>
+<script src="static/csbui.js?v=0.3.0"></script>
+<script src="static/hand.js?v=0.3.0"></script>
+<script src="static/linkfx.js?v=0.3.0"></script>
+<script src="static/ghud.js?v=0.3.0"></script>
+<script src="static/bxui.js?v=0.3.0"></script>
+<script src="static/teamui.js?v=0.3.0"></script>
+<script src="static/pieceui.js?v=0.3.0"></script>
+<script src="static/potui.js?v=0.3.0"></script>
+<script src="static/deckui.js?v=0.3.0"></script>
+<script src="static/pickui.js?v=0.3.0"></script>
+<script src="static/mobhud.js?v=0.3.0"></script>
+<script src="static/stageui.js?v=0.3.0"></script>
+<script src="static/compare.js?v=0.3.0"></script>
+<script src="static/labui.js?v=0.3.0"></script>
+<script src="static/stage_gl.js?v=0.3.0"></script>
+<script src="static/stage_scene.js?v=0.3.0"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.2.9">
+<link rel="stylesheet" href="static/app.css?v=0.3.0">
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="brand"><span class="zmark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/></svg></span><span>C<span class="z-acc">Z</span>N</span><span class="bsep" aria-hidden="true">/</span><span class="bsub" id="czn-vm-badge" title="CZN Sandbox · Build 210">SANDBOX · 210</span></div>
+    <div class="brand"><span class="zmark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/></svg></span><span>C<span class="z-acc">Z</span>N</span><span class="bsep" aria-hidden="true">/</span><span class="bsub" id="czn-vm-badge" title="CZN Sandbox · Build 229">SANDBOX · 229</span></div>
     <span class="hsep" aria-hidden="true"></span>
     <button id="stageBtn" class="stage-btn" onclick="openStages()" title="Choose the stage: Battle Missions (Normal / Hard / Abyss), Story fights (Main / Characters / Events), Simulation, or a Custom Fight"><span class="sdot" aria-hidden="true"></span><span id="stageName">—</span><span class="schev" aria-hidden="true">▾</span></button>
     <select id="node" hidden onchange="stageLabel()"></select>
@@ -95,7 +97,7 @@
       <button class="on" data-t="team" title="Edit team, levels, partners, decks, fragments, and potentials">Team</button>
       <button data-t="totals" title="Total damage, DPS breakdown by character, card, and turn">Damage</button>
       <button data-t="compare" title="Replay your recorded rotation with variant builds or rank +1 substat rolls">Compare</button>
-      <button id="statsTabBtn" data-t="stats" title="Live Build 210 stats for party, combatants, and enemies">Stats</button>
+      <button id="statsTabBtn" data-t="stats" title="Live Build 229 stats for party, combatants, and enemies">Stats</button>
       <button data-t="log" title="Step-by-step combat log with expandable native hit details">Log</button>
       <button data-t="lab" title="Battle options, give cards, AP/EP/Stress, enemy & status overrides">Lab</button>
     </div>
@@ -506,15 +508,17 @@ function busy(){
   return LOCK.anim > 0;
 }
 function updateLock(){ document.body.classList.toggle("busy", busy()); if(typeof HAND !== "undefined" && !busy()) HAND.setLowered(false); if(typeof PV !== "undefined"){ if(busy()) clearPV(); else updatePV(); } }
+let RESET_GEN = 0;
 async function act(a){
   const battle = BATTLE_ACTS.has(a.type) && !a.picks;      // answering a card's picker continues the same action
   if(battle && busy()) return;
+  const rg = RESET_GEN;
   sel = null; if(typeof clearAimFx === "function") clearAimFx();
   if(battle){ PICK.key = null; PICK.cancelled = false; }   // a new action may open the same picker again after an Esc
   if(a.type === "end") HAND.setLowered(true);      // idle cards sit 70 lower on the enemy turn (CardLayoutSkill.calc)
   if(battle){ LOCK.inflight = true; updateLock(); }
-  try{ const j = await logApi("api/action", a); if(j) render(j, true); }
-  finally{ if(battle){ LOCK.inflight = false; updateLock(); } }
+  try{ const j = await logApi("api/action", a); if(j && rg === RESET_GEN) render(j, true); }
+  finally{ if(battle && rg === RESET_GEN){ LOCK.inflight = false; updateLock(); } }
 }
 function _canFastSceneSync(prevS, nextS){
   if(!ART.ok || !ART.scene || !STAGE.sceneBuilt || !prevS || !nextS) return false;
@@ -522,13 +526,43 @@ function _canFastSceneSync(prevS, nextS){
   const pm = prevS.monsters || [], nm = nextS.monsters || [];
   if(pm.length !== nm.length) return false;
   for(let i = 0; i < pm.length; i++){
-    if(pm[i].uid !== nm[i].uid || pm[i].alive !== nm[i].alive || pm[i].model_id !== nm[i].model_id
-       || pm[i].skin !== nm[i].skin || pm[i].cmdset !== nm[i].cmdset || pm[i].phase !== nm[i].phase) return false;
+    if(pm[i].uid !== nm[i].uid || pm[i].alive !== nm[i].alive || (pm[i].half_dead || "") !== (nm[i].half_dead || "")
+       || pm[i].model_id !== nm[i].model_id || pm[i].skin !== nm[i].skin || pm[i].cmdset !== nm[i].cmdset || pm[i].phase !== nm[i].phase) return false;
   }
   return true;
 }
-async function undo(){ sel = null; if(typeof clearAimFx === "function") clearAimFx(); stopDirecting(); const prevS = S; const j = await logApi("api/undo", {}); if(j){ lastLog = 0; const prev = ART.scene; const fast = _canFastSceneSync(prevS, j); render(j, false, !fast); if(!fast){ await buildScene(); if(!prev || ART.scene !== prev) refreshSceneUI(S); } } }
-async function redo(){ sel = null; if(typeof clearAimFx === "function") clearAimFx(); stopDirecting(); const prevS = S; const j = await logApi("api/redo", {}); if(j){ lastLog = 0; const prev = ART.scene; const fast = _canFastSceneSync(prevS, j); render(j, false, !fast); if(!fast){ await buildScene(); if(!prev || ART.scene !== prev) refreshSceneUI(S); } } }
+async function undo(){
+  const rg = ++RESET_GEN;
+  sel = null; if(typeof clearAimFx === "function") clearAimFx();
+  stopDirecting();
+  const prevS = S;
+  const j = await logApi("api/undo", {});
+  if(rg !== RESET_GEN) return;
+  stopDirecting();
+  if(j){
+    lastLog = 0;
+    const prev = ART.scene;
+    const fast = _canFastSceneSync(prevS, j);
+    render(j, false, !fast);
+    if(!fast){ await buildScene(); if(rg === RESET_GEN && (!prev || ART.scene !== prev)) refreshSceneUI(S); }
+  }
+}
+async function redo(){
+  const rg = ++RESET_GEN;
+  sel = null; if(typeof clearAimFx === "function") clearAimFx();
+  stopDirecting();
+  const prevS = S;
+  const j = await logApi("api/redo", {});
+  if(rg !== RESET_GEN) return;
+  stopDirecting();
+  if(j){
+    lastLog = 0;
+    const prev = ART.scene;
+    const fast = _canFastSceneSync(prevS, j);
+    render(j, false, !fast);
+    if(!fast){ await buildScene(); if(rg === RESET_GEN && (!prev || ART.scene !== prev)) refreshSceneUI(S); }
+  }
+}
 // B108 (U122): action / undo replies carry only the log entries the page does not have yet (log_from = where they start);
 // they are joined to S.log here. A reply that does not fit (other generation, shorter log) -> the full state.
 async function logApi(path, body){
@@ -586,15 +620,19 @@ async function newBattle(keepSeed, opts){
       && JSON.stringify(canon(cur.team)) === JSON.stringify(canon(cfg.team));
     if(sameNoSeed && (fix || keepSeed === true) && +cur.seed === +seed) return;
   }
+  const rg = ++RESET_GEN;
   $("#seed").value = seed;
   lastLog = 0;
   const j = await api("api/new", cfg);
+  if(rg !== RESET_GEN) return;
+  stopDirecting();
   if(j){
     const prev = ART.scene;
     const deferBanner = !!(j.result && hasIntroMotion(j) && ART.ok && !INSTANT());
     render(j, false, true);
     if(deferBanner){ bannerTok++; const bn = $("#banner"); bn.className = ""; bn.innerHTML = ""; }
     await buildScene();
+    if(rg !== RESET_GEN) return;
     if(!prev || ART.scene !== prev) refreshSceneUI(S);
     if(!(opts && opts.deferIntro)) playIntroLog(j);
   }
@@ -622,1340 +660,6 @@ function gearNbNote(nb) {   // EV-142: equipment non-battle parts; only truly un
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function ini(n){ return (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase(); }
 
-
-// ====================== F11 battle view: game art read live from the install ======================
-// Spine 3.8 web runtime (a local copy: bundled in the desktop app / local/data/vendor in a checkout; never downloaded at run time). Every asset comes from
-// /api/art/* which decodes it from the user's game files and caches it outside the repo.
-const ART = { ok:false, scene:null, build:null, docs:{} };
-const EGO_COLOR = {creed:"#a26bff", instinct:"#ff9a3c", love:"#ff4b6e", narcissism:"#3d8bff", norms:"#2fd08a", basic:"#c9cbd6"};
-const CAT_LABEL = {atk:"Attack", skill:"Skill", power:"Upgrade", curse:"Curse", abnorm:"Status", potion:"Item", collapse:"Collapse"};
-const img = p => CSB.imgUrl(p);
-function linkGlProgram(gl, vsSrc, fsSrc, label){
-  const compile = (type, src) => {
-    const sh = gl.createShader(type);
-    gl.shaderSource(sh, src);
-    gl.compileShader(sh);
-    if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
-      const log = gl.getShaderInfoLog(sh);
-      gl.deleteShader(sh);
-      throw new Error(label + " shader: " + log);
-    }
-    return sh;
-  };
-  let vs = null, fs = null, pg = null;
-  try{
-    vs = compile(gl.VERTEX_SHADER, vsSrc);
-    fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-    pg = gl.createProgram();
-    gl.attachShader(pg, vs);
-    gl.attachShader(pg, fs);
-    gl.linkProgram(pg);
-    if(!gl.getProgramParameter(pg, gl.LINK_STATUS)){
-      const log = gl.getProgramInfoLog(pg);
-      gl.deleteProgram(pg);
-      throw new Error(label + " link: " + log);
-    }
-    return pg;
-  } finally {
-    if(vs) gl.deleteShader(vs);
-    if(fs) gl.deleteShader(fs);
-  }
-}
-const GPU_TEX_EXTS = (() => {
-  try {
-    const c = document.createElement("canvas");
-    const gl = c.getContext("webgl", {alpha:true}) || c.getContext("experimental-webgl");
-    if (!gl) return "";
-    const ex = [];
-    if (gl.getExtension("WEBGL_compressed_texture_astc")) ex.push("astc");
-    if (gl.getExtension("WEBGL_compressed_texture_etc")) ex.push("etc");
-    const lose = gl.getExtension("WEBGL_lose_context");
-    if (lose) try { lose.loseContext(); } catch (_) {}
-    return ex.join(",");
-  } catch (_) { return ""; }
-})();
-const imgRaw = p => p ? (p.endsWith(".sct")
-  ? (GPU_TEX_EXTS
-      ? `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=gpu&ext=${GPU_TEX_EXTS}`
-      : `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=rgba`)
-  : img(p)) : "";
-
-function loadDoc(path){
-  const hit = ART.docs[path];
-  if(hit){ delete ART.docs[path]; ART.docs[path] = hit; return hit; }
-  const keys = Object.keys(ART.docs);
-  if(keys.length >= 96) delete ART.docs[keys[0]];
-  const pending = fetch(`api/art/spine?path=${encodeURIComponent(path)}&b=${ART.build||0}`)
-    .then(async r => {
-      if(!r.ok) throw new Error(path + ": HTTP " + r.status);
-      const ct = r.headers.get("content-type") || "";
-      if(ct.includes("application/x-czn-scsp")){
-        const buf = await r.arrayBuffer();
-        const dv = new DataView(buf);
-        if(buf.byteLength < 8 || dv.getUint32(0, true) !== 0x50435343) throw new Error(path + ": bad CSCP envelope");
-        const metaLen = dv.getUint32(4, true);
-        const meta = JSON.parse(new TextDecoder("utf-8").decode(new Uint8Array(buf, 8, metaLen)));
-        meta.skeleton = new Uint8Array(buf, 8 + metaLen);
-        return meta;
-      }
-      return r.json();
-    })
-    .catch(e => { if(ART.docs[path] === pending) delete ART.docs[path]; throw e; });
-  ART.docs[path] = pending;
-  return pending;
-}
-
-// Spine atlases are already premultiplied. ImageBitmap preserves the original bytes, but Linux WebKit's
-// GPU path can corrupt other WebGL canvases when large animated effect atlases are uploaded from ImageBitmaps
-// (U173 / EV-450). For effect textures there, use a transient decoded image instead; this can introduce minor
-// alpha-rounding differences, but keeps the animation and hardware rendering instead of disabling compositing.
-// Other browsers and the battlefield's own atlases retain the byte-exact ImageBitmap path.
-const LINUX_WEBKIT = typeof navigator !== "undefined" && /Linux/i.test(navigator.userAgent) &&
-  /AppleWebKit/i.test(navigator.userAgent) && !/(Chrome|Chromium|CriOS|Edg|OPR)/i.test(navigator.userAgent);
-function loadTex(path){
-  return fetch(typeof imgRaw === "function" ? imgRaw(path) : img(path)).then(async r => {
-    if(!r.ok) throw new Error("image " + path);
-    const ctype = r.headers ? (r.headers.get("content-type") || "") : "";
-    if(ctype.startsWith("application/x-czn-tex")){
-      const buf = await r.arrayBuffer(), dv = new DataView(buf);
-      const internalFormat = dv.getUint32(4, true);
-      const sw = dv.getUint32(8, true), sh = dv.getUint32(12, true);
-      const tw = dv.getUint32(16, true) || sw, th = dv.getUint32(20, true) || sh;
-      return { __cznCompressed: true, internalFormat, width: tw, height: th, storageWidth: sw, storageHeight: sh, bytes: new Uint8Array(buf, 24) };
-    }
-    if(ctype.startsWith("application/x-czn-rgba") && typeof ImageData !== "undefined"){
-      const buf = await r.arrayBuffer(), dv = new DataView(buf), w = dv.getUint32(4, true), h = dv.getUint32(8, true);
-      return new ImageData(new Uint8ClampedArray(buf, 12, w * h * 4), w, h);
-    }
-    const b = await r.blob();
-    if(!LINUX_WEBKIT || !String(path).startsWith("effect/"))
-      return createImageBitmap(b, {premultiplyAlpha:"none", colorSpaceConversion:"none"});
-    const url = URL.createObjectURL(b), image = new Image();
-    try{ image.src = url; await image.decode(); return image; }
-    finally{ URL.revokeObjectURL(url); }
-  });
-}
-
-class SpineView {
-  constructor(canvas){
-    this.canvas = canvas;
-    const gl = canvas.getContext("webgl", {alpha:true, premultipliedAlpha:true, antialias:true, stencil:true});
-    if(!gl) throw new Error("WebGL is not available");
-    if(GPU_TEX_EXTS){
-      try { gl.getExtension("WEBGL_compressed_texture_astc"); } catch (_) {}
-      try { gl.getExtension("WEBGL_compressed_texture_etc"); } catch (_) {}
-    }
-    this.gl = gl; this.ctx = new spine.webgl.ManagedWebGLRenderingContext(gl);
-    this.shader = spine.webgl.Shader.newTwoColoredTextured(this.ctx);
-    // COLOR_BLEND shader (EV-147, game u_blendColor): the final pixel moves toward the blend colour by its alpha, so a
-    // full-alpha White / Black / red stop turns the unit into a flat silhouette of that colour (hit flashes)
-    const twoColorVs = `
-attribute vec4 a_position; attribute vec4 a_color; attribute vec4 a_color2; attribute vec2 a_texCoords;
-uniform mat4 u_projTrans; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords;
-void main(){ v_light = a_color; v_dark = a_color2; v_texCoords = a_texCoords; gl_Position = u_projTrans * a_position; }`;
-    const twoColorFsHdr = `
-#ifdef GL_ES
-precision mediump float;
-#endif
-varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords; uniform sampler2D u_texture;`;
-    this.blendShader = new spine.webgl.Shader(this.ctx, twoColorVs, twoColorFsHdr + ` uniform vec4 u_blend;
-void main(){ vec4 t = texture2D(u_texture, v_texCoords); vec4 c;
-  c.a = t.a * v_light.a; c.rgb = ((t.a - 1.0) * v_dark.a + 1.0 - t.rgb) * v_dark.rgb + t.rgb * v_light.rgb;
-  c.rgb = mix(c.rgb, u_blend.rgb * c.a, u_blend.a); gl_FragColor = c; }`);
-    this.alphaMaskShader = new spine.webgl.Shader(this.ctx, twoColorVs, twoColorFsHdr + ` uniform vec4 u_alpha;
-void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light.a;
-  if(a <= u_alpha.x) discard; gl_FragColor = vec4(t.rgb + v_dark.rgb * 0.0, a); }`);
-    this.batcher = new spine.webgl.PolygonBatcher(this.ctx);
-    this.renderer = new spine.webgl.SkeletonRenderer(this.ctx); this.renderer.premultipliedAlpha = true;   // EV-031
-    this.mvp = new spine.webgl.Matrix4(); this.data = {}; this.tex = {}; this.actors = [];
-    // A pre-existing WebGL context bypasses Spine's canvas loss hooks. Explicitly restore its managed
-    // shaders/meshes and refetch released texture bitmaps before drawing again (EV-449).
-    this.gpuLost = false; this.gpuRecovering = false; this.gpuEpoch = 0; this.assetEpoch = 0; this.useGen = 0; this.gpuTextures = new Map(); this.texUsed = new Map(); this.texBytes = new Map(); this.dataUsed = new Map(); this.dataPages = new Map();
-    canvas.addEventListener("webglcontextlost", e => {
-      e.preventDefault(); this.gpuLost = true; this.gpuRecovering = true; this.gpuEpoch++;
-      this.gpuReady = new Promise(resolve => { this.gpuReadyResolve = resolve; });
-      this.sfb = null; this.sbp = null; this._clipProg = null;
-      if(typeof HFX !== "undefined" && HFX.prog && HFX.prog.gl === this.gl) HFX.prog = null;
-    });
-    canvas.addEventListener("webglcontextrestored", () => { this.restoreGPU().catch(e => console.error("[WebGL restore]", e)); });
-  }
-  async waitGPU(){ if(this.gpuLost) await this.gpuReady; }
-  async restoreGPU(){
-    const epoch = this.gpuEpoch, assetEpoch = this.assetEpoch;
-    try{
-      // Spine's texture restorable list intentionally excludes released ImageBitmaps; other resources stay registered.
-      if(GPU_TEX_EXTS){ try{ this.gl.getExtension('WEBGL_compressed_texture_astc'); }catch(_){} try{ this.gl.getExtension('WEBGL_compressed_texture_etc'); }catch(_){} }
-      for(const resource of this.ctx.restorables.slice()) resource.restore();
-      this.gpuLost = false;
-      const ready = this.gpuReadyResolve; this.gpuReadyResolve = null; if(ready) ready();
-      // Keep CPU bitmap memory and bridge pressure bounded during restoration of a large scene.
-      const textures = [...this.gpuTextures], failures = []; let next = 0;
-      const worker = async () => {
-        while(next < textures.length && epoch === this.gpuEpoch && assetEpoch === this.assetEpoch){
-          const [path, t] = textures[next++]; let im;
-          try{
-            im = await loadTex(path);
-            if(epoch !== this.gpuEpoch || assetEpoch !== this.assetEpoch || this.gl.isContextLost()) return;
-            t._image = im; t.restore(); t.textureEpoch = epoch;
-            if(t.gpuFilters) t.setFilters(...t.gpuFilters);
-            if(t.gpuWraps) t.setWraps(...t.gpuWraps);
-          } catch(e){ failures.push(e); }
-          finally { if(im){ t._image = {width:im.width, height:im.height}; if(im.close) im.close(); } }
-        }
-      };
-      await Promise.all(Array.from({length:Math.min(4, textures.length)}, worker));
-      if(failures.length) console.error("[WebGL restore] texture reload failed", failures.length, failures[0]);
-    } finally {
-      if(epoch === this.gpuEpoch){
-        // Never leave an in-flight texture request waiting forever if resource restoration throws.
-        this.gpuLost = false; this.gpuRecovering = false;
-        const ready = this.gpuReadyResolve; this.gpuReadyResolve = null; if(ready) ready();
-      }
-    }
-  }
-  async glTex(path){
-    if(this.texUsed) this.texUsed.set(path, this.useGen || 0);
-    if(!this.tex[path]) { const assetEpoch = this.assetEpoch;
-    const pending = (async () => {
-      // A context may disappear while fetching or decoding. Don't cache a texture created for an old epoch.
-      for(;;){
-        await this.waitGPU(); if(assetEpoch !== this.assetEpoch) throw Error("stale scene texture");
-        const epoch = this.gpuEpoch, im = await loadTex(path);
-        if(assetEpoch !== this.assetEpoch){ if(im.close) im.close(); throw Error("stale scene texture"); }
-        if(epoch !== this.gpuEpoch || this.gpuLost || this.gl.isContextLost()) { if(im.close) im.close(); await this.waitGPU(); continue; }
-        const t = new spine.webgl.GLTexture(this.ctx, im); t.textureEpoch = this.gpuEpoch;
-        // Atlas sampling settings must survive creation of the replacement WebGLTexture.
-        for(const [method, key] of [["setFilters", "gpuFilters"], ["setWraps", "gpuWraps"]]){
-          const original = t[method]; t[method] = function(...args){ this[key] = args; return original.apply(this, args); };
-        }
-        // Textures can't restore the GPU context after this: we deliberately release the CPU bitmap (assets can be
-        // refetched on restore). All SpineViews share one browser, so a decoded 2048x2048 bitmap per page (often 3
-        // times) otherwise exhausts WebKit's address space after playing a few cards, kills the web process and makes
-        // it silently reload at default. Only dimensions are read from _image after the GPU upload (AtlasReader). Never
-        // delete a cached GLTexture while skeleton data / active FX may still reference it (EV-417 / U168).
-        const w = im.width, h = im.height;
-        if(this.ctx.removeRestorable) this.ctx.removeRestorable(t);
-        t._image = {width:w, height:h}; if(im.close) im.close();
-        this.gpuTextures.set(path, t);
-        if(this.texBytes) this.texBytes.set(path, im.__cznCompressed ? im.bytes.byteLength : w * h * 4);
-        if(this.texUsed) this.texUsed.set(path, this.useGen || 0);
-        return t;
-      }
-    })().catch(e => { if(this.tex[path] === pending) delete this.tex[path]; throw e; });
-    this.tex[path] = pending; }
-    return this.tex[path];
-  }
-  skeletonData(path, additive){
-    const key = path + (additive ? "#add" : "");
-    if(this.dataUsed) this.dataUsed.set(key, this.useGen || 0);
-    if(!this.data[key]) { const assetEpoch = this.assetEpoch;
-    const pending = (async () => {
-      const doc = await loadDoc(path);
-      if(assetEpoch !== this.assetEpoch) throw Error("stale scene skeleton");
-      if(this.dataPages) this.dataPages.set(key, doc.pages || []);
-      const loaded = await Promise.all((doc.pages || []).map(p => this.glTex(p).then(t => [p.split("/").pop(), t])));
-      if(assetEpoch !== this.assetEpoch) throw Error("stale scene skeleton");
-      const pages = Object.fromEntries(loaded);
-      const first = Object.values(pages)[0];
-      const atlas = new spine.TextureAtlas(doc.atlas, name => pages[name] || first);
-      const json = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas));
-      const data = json.readSkeletonData(doc.skeleton);
-      if(additive) data.slots.forEach(s => s.blendMode = spine.BlendMode.Additive);
-      return data;
-    })().catch(e => { if(this.data[key] === pending) delete this.data[key]; if(this.dataPages) this.dataPages.delete(key); throw e; });
-    this.data[key] = pending; }
-    return this.data[key];
-  }
-  touchDoc(path){
-    if(!path) return;
-    const g = this.useGen || 0;
-    for(const k of [path, path + "#add"]){
-      if(this.data[k]){
-        if(this.dataUsed) this.dataUsed.set(k, g);
-        for(const pg of (this.dataPages && this.dataPages.get(k)) || []) if(this.texUsed) this.texUsed.set(pg, g);
-      }
-    }
-  }
-  touchActorAssets(a){
-    if(!a) return;
-    this.touchDoc(a.path);
-    (a.parts || []).forEach(pa => this.touchDoc(pa.path));
-  }
-  pruneBattleAssets(minGen, maxBytes = 768 * 1024 * 1024){
-    let total = 0;
-    for(const b of this.texBytes.values()) total += b;
-    if(total <= maxBytes) return false;
-    this.actors.forEach(a => this.touchActorAssets(a));
-    for(const k of Object.keys(this.data)){
-      if((this.dataUsed.get(k) || 0) < minGen){ delete this.data[k]; this.dataUsed.delete(k); this.dataPages.delete(k); }
-    }
-    const pinned = new Set();
-    for(const pages of this.dataPages.values()) for(const pg of pages) pinned.add(pg);
-    for(const [path, t] of [...this.gpuTextures]){
-      if((this.texUsed.get(path) || 0) < minGen && !pinned.has(path)){
-        if(!this.gpuLost && !this.gl.isContextLost() && t.textureEpoch === this.gpuEpoch){
-          if(typeof t.dispose === "function") t.dispose(); else if(t.texture) this.gl.deleteTexture(t.texture);
-        }
-        this.gpuTextures.delete(path); delete this.tex[path]; this.texUsed.delete(path); this.texBytes.delete(path);
-      }
-    }
-    const pruned = typeof FX !== "undefined" && FX.pruneViewPreloads ? FX.pruneViewPreloads(this, minGen) : [];
-    if(Array.isArray(pruned) && pruned.length && typeof STAGE !== "undefined" && STAGE.warmedMotions){
-      const dead = new Set(pruned);
-      let dropped = false;
-      for(const [wk, touched] of [...STAGE.warmedMotions.entries()]){
-        if(Array.isArray(touched) && touched.some(([, tk]) => dead.has(tk))){ STAGE.warmedMotions.delete(wk); dropped = true; }
-      }
-      if(STAGE.warmedDeath && STAGE.warmedDeath.entries){
-        for(const [dk, touched] of [...STAGE.warmedDeath.entries()]){
-          if(Array.isArray(touched) && touched.some(([, tk]) => dead.has(tk))){ STAGE.warmedDeath.delete(dk); dropped = true; }
-        }
-      }
-      if(dropped) STAGE.warmedEpoch = -1;
-    }
-    return true;
-  }
-  // Retire resources after all actors/effects of this view are detached.
-  resetBattleAssets(){
-    if(typeof STAGE !== "undefined" && STAGE.warmedMotions){ STAGE.warmedMotions.clear(); STAGE.warmedDeath && STAGE.warmedDeath.clear(); STAGE.warmedEpoch = -1; }
-    this.clear(); this.assetEpoch++;
-    this.data = {}; this.tex = {};
-    if(this.dataUsed) this.dataUsed.clear();
-    if(this.dataPages) this.dataPages.clear();
-    if(this.texUsed) this.texUsed.clear();
-    if(this.texBytes) this.texBytes.clear();
-    for(const t of this.gpuTextures.values()){
-      if(this.gpuLost || this.gl.isContextLost() || t.textureEpoch !== this.gpuEpoch) continue;
-      if(typeof t.dispose === "function") t.dispose(); else if(t.texture) this.gl.deleteTexture(t.texture);
-    }
-    this.gpuTextures.clear();
-    if(FX.resetViewPreloads) FX.resetViewPreloads(this);
-  }
-  resize(){
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), c = this.canvas;
-    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
-    if(c.width !== w || c.height !== h){ c.width = w; c.height = h; }
-    return [c.clientWidth, c.clientHeight];
-  }
-  // cam = {x, y, w, h} in world units (y up). clip(actor) may return a scissor rect in CSS px.
-  // scam: the fixed screen camera (no zoom / move / shake) for screen-layer effects, with .design = visible design view
-  draw(cam, dt, scam){
-    if(this.gpuLost || this.gpuRecovering || this.gl.isContextLost()) return;
-    const gl = this.gl; this.resize();
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    this.mvp.ortho2d(cam.x, cam.y, cam.w, cam.h);
-    // CAM_SPINE NODE path rotation (B42 / U83, EV-185): path_node.setRotation(bone) turns the whole board about the
-    // screen centre, counter-clockwise by the bone's spine angle -- world' = R(about the view centre) x world
-    const pr = scam && typeof FX !== "undefined" && FX.cam ? (FX.cam.pr || 0) : 0;
-    if(pr){
-      const a = pr * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2;
-      const R = new spine.webgl.Matrix4(), v = R.values;   // column-major: v[col * 4 + row]
-      v[0] = c; v[1] = sn; v[4] = -sn; v[5] = c; v[12] = cx - c * cx + sn * cy; v[13] = cy - sn * cx - c * cy;
-      this.mvp.multiply(R);
-    }
-    // B86 CAM_ROTATE: camera_node (inside camera_root at -(640, 360)) turns clockwise by cam.rot degrees about its
-    // origin = the design screen's bottom-left corner at rest (screen = c + zoom (R (m + (640, 360)) + p - (640, 360)))
-    const cr = scam && typeof FX !== "undefined" && FX.cam ? (FX.cam.rot || 0) : 0;
-    if(cr){
-      const a = -cr * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
-      const cx = scam.x + scam.w / 2 - 640, cy = scam.y + scam.h / 2 - 360;
-      const R = new spine.webgl.Matrix4(), v = R.values;
-      v[0] = c; v[1] = sn; v[4] = -sn; v[5] = c; v[12] = cx - c * cx + sn * cy; v[13] = cy - sn * cx - c * cy;
-      this.mvp.multiply(R);
-    }
-    this.shader.bind(); this.shader.setUniformi(spine.webgl.Shader.SAMPLER, 0);
-    this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
-    // B85 (U107) srmd parts (createSubPart): follow their unit -- place, scale, tint, flashes, visibility; drawn just
-    // above / below it by part_info.zorder (inside the unit, so other units never come between)
-    for(const a of this.actors){
-      const M = a.master; if(!M) continue;
-      a.visible = M.visible !== false && !M.removed; a.ccHidden = M.ccHidden; a.bl = M.bl; a.stopUntil = M.stopUntil;
-      a.z = M.z + (a.partZ || 0) * 1e-4; a.shadowK = M.shadowK;
-      const s = a.skel, m = M.skel; s.x = m.x; s.y = m.y; s.scaleX = m.scaleX; s.scaleY = m.scaleY;
-      const mr = m.getRootBone && m.getRootBone(), sr = s.getRootBone && s.getRootBone();
-      if(mr && sr) sr.rotation = mr.rotation;
-      if(m.skin && (!s.skin || s.skin.name !== m.skin.name)){ const sk2 = a.data && a.data.findSkin && a.data.findSkin(m.skin.name); if(sk2){ s.setSkin(sk2); s.setSlotsToSetupPose(); } }
-      s.color.set(m.color.r, m.color.g, m.color.b, m.color.a);
-    }
-    const list = this.actors.filter(a => a.visible !== false).sort((a, b) => a.z - b.z);
-    // pose everything first: unit shadows are drawn from the current pose before any unit (EV-145)
-    for(const a of list){
-      if(a.custom || a.master) continue;
-      a.tick && a.tick(dt);
-      const d = a.stopUntil && FX.clock.t < a.stopUntil ? 0 : dt;   // STOP_SUBJECTS hit-stop
-      a.state.update(d); a.state.apply(a.skel); a.skel.updateWorldTransform();
-    }
-    for(const a of list){         // parts play their unit's motion at the same time (same animation names)
-      if(!a.master) continue;
-      const me = a.master.state.getCurrent(0);
-      if(me && me.animation){
-        let pe = a.state.getCurrent(0);
-        if(a.srcEntry !== me){
-          a.srcEntry = me;
-          if(a.data.findAnimation(me.animation.name)){ a.skel.setToSetupPose(); pe = a.state.setAnimation(0, me.animation.name, me.loop); }
-        }
-        if(pe && pe.animation && pe.animation.name === me.animation.name) pe.trackTime = me.trackTime;
-      }
-      a.state.update(0); a.state.apply(a.skel); a.skel.updateWorldTransform();
-    }
-    const shadowed = this.drawShadows(list, cam);
-    this.batcher.begin(this.shader);
-    let shadowDone = !shadowed, stencilTarget = null;
-    const endStencil = () => {
-      if(!stencilTarget) return;
-      this.batcher.end(); gl.disable(gl.STENCIL_TEST); stencilTarget = null;
-      this.shader.bind(); this.batcher.begin(this.shader);
-    };
-    const beginStencil = (target, thr) => {
-      if(stencilTarget === target) return;
-      this.batcher.end();
-      gl.enable(gl.STENCIL_TEST);
-      gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
-      gl.colorMask(false, false, false, false);
-      gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-      const MS = this.alphaMaskShader; MS.bind();
-      MS.setUniformi(spine.webgl.Shader.SAMPLER, 0);
-      MS.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
-      MS.setUniform4f("u_alpha", thr ?? 0.08, 0, 0, 0);
-      this.batcher.begin(MS);
-      const drawMask = u => {
-        if(!u || !u.skel || u.visible === false || u.removed || u.ccHidden) return;
-        const mB = u.bl ? blendNow(u) : null, c = u.skel.color, al = c.a;
-        if(mB){ if(mB.o <= 0.003) return; c.a = al * mB.o; }
-        this.renderer.draw(this.batcher, u.skel);
-        c.a = al;
-      };
-      drawMask(target);
-      for(const pt of list) if(pt.master === target) drawMask(pt);
-      this.batcher.end();
-      gl.colorMask(true, true, true, true);
-      gl.stencilFunc(gl.EQUAL, 1, 0xff);
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-      this.shader.bind(); this.batcher.begin(this.shader);
-      stencilTarget = target;
-    };
-    for(const a of list){
-      if(a.screen) continue;   // screen layers are drawn after the world with the fixed camera
-      if(a.ccHidden) continue; // close combat blink (fadeOutBySystem = opacity 0, shadow off): posed, not drawn (EV-161)
-      if(webpHidden(a)) continue;   // WEBP node: battle entities hidden while it plays (EV-233)
-      if(!shadowDone && (a.kind === "member" || a.kind === "monster")){ shadowDone = true; this.compositeShadows(); }
-      if(a.innerTarget){
-        const tgt = a.innerTarget;
-        if(tgt.visible === false || tgt.removed || tgt.ccHidden){ endStencil(); continue; }
-        beginStencil(tgt, a.alphaThreshold ?? 0.08);
-      } else endStencil();
-      if(a.custom){ a.custom(this, this.batcher); continue; }
-      let clipMode = 0, savedMvp = null;
-      if(a.clip){
-        this.batcher.end();
-        const r = a.clip, rot = r.rot || 0;
-        const kx = this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1;
-        const ky = this.canvas.clientHeight ? this.canvas.height / this.canvas.clientHeight : 1;
-        if(Math.abs(rot) > 0.25 && r.cx != null && r.cy != null){
-          clipMode = 2;
-          if(!this._clipProg){
-            const pg = linkGlProgram(gl,
-              "attribute vec2 a_p; uniform mat4 u_m; void main(){ gl_Position = u_m * vec4(a_p, 0.0, 1.0); }",
-              "precision mediump float; void main(){ gl_FragColor = vec4(1.0); }",
-              "stencil clip");
-            this._clipProg = { pg, loc: gl.getAttribLocation(pg, "a_p"), uM: gl.getUniformLocation(pg, "u_m"), buf: gl.createBuffer() };
-          }
-          const cp = this._clipProg, rad = -rot * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
-          const hw = r.w / 2, hh = r.h / 2;
-          const pt = (lx, ly) => [r.cx + lx * cs - ly * sn, r.cy + lx * sn + ly * cs];
-          const [x0,y0] = pt(-hw,-hh), [x1,y1] = pt(hw,-hh), [x2,y2] = pt(hw,hh), [x3,y3] = pt(-hw,hh);
-          gl.enable(gl.STENCIL_TEST);
-          gl.stencilMask(0xff); gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
-          gl.colorMask(false, false, false, false);
-          gl.stencilFunc(gl.ALWAYS, 1, 0xff); gl.stencilOp(gl.REPLACE, gl.REPLACE, gl.REPLACE);
-          gl.useProgram(cp.pg);
-          gl.uniformMatrix4fv(cp.uM, false, this.mvp.values);
-          gl.bindBuffer(gl.ARRAY_BUFFER, cp.buf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([x0,y0, x1,y1, x2,y2, x0,y0, x2,y2, x3,y3]), gl.STREAM_DRAW);
-          gl.enableVertexAttribArray(cp.loc);
-          gl.vertexAttribPointer(cp.loc, 2, gl.FLOAT, false, 0, 0);
-          gl.drawArrays(gl.TRIANGLES, 0, 6);
-          gl.disableVertexAttribArray(cp.loc);
-          gl.colorMask(true, true, true, true);
-          gl.stencilFunc(gl.EQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-          savedMvp = new Float32Array(this.mvp.values);
-          const R = new spine.webgl.Matrix4(), mv = R.values;
-          mv[0] = cs; mv[1] = sn; mv[4] = -sn; mv[5] = cs;
-          mv[12] = r.cx - cs * r.cx + sn * r.cy; mv[13] = r.cy - sn * r.cx - cs * r.cy;
-          this.mvp.multiply(R);
-          this.shader.bind();
-          this.shader.setUniformi(spine.webgl.Shader.SAMPLER, 0);
-          this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
-        } else {
-          clipMode = 1;
-          gl.enable(gl.SCISSOR_TEST);
-          gl.scissor(Math.round(r.x * kx), Math.round(r.y * ky), Math.max(0, Math.round(r.w * kx)), Math.max(0, Math.round(r.h * ky)));
-        }
-        this.batcher.begin(this.shader);
-      }
-      const B = a.bl ? blendNow(a) : null;
-      if(B){ if(B.o > 0.003){ const c = a.skel.color, al = c.a; c.a = al * B.o;
-        if(B.c[3] > 0.003){   // colour stop: draw this unit with the blend shader
-          this.batcher.end(); const S = this.blendShader; S.bind(); S.setUniformi(spine.webgl.Shader.SAMPLER, 0);
-          S.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); S.setUniform4f("u_blend", B.c[0], B.c[1], B.c[2], B.c[3]);
-          this.batcher.begin(S); this.renderer.draw(this.batcher, a.skel); this.batcher.end();
-          this.shader.bind(); this.batcher.begin(this.shader);
-        } else this.renderer.draw(this.batcher, a.skel);
-        c.a = al; } }
-      else this.renderer.draw(this.batcher, a.skel);
-      if(clipMode){
-        this.batcher.end();
-        if(clipMode === 1){ gl.disable(gl.SCISSOR_TEST); }
-        else {
-          gl.disable(gl.STENCIL_TEST);
-          if(savedMvp){ this.mvp.values.set(savedMvp); this.shader.bind(); this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); }
-        }
-        this.batcher.begin(this.shader);
-      }
-    }
-    endStencil();
-    if(!shadowDone) this.compositeShadows();
-    const scr = list.filter(a => a.screen);
-    if(scr.length && scam){
-      this.batcher.end(); this.mvp.ortho2d(scam.x, scam.y, scam.w, scam.h);
-      this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); this.batcher.begin(this.shader);
-      for(const a of scr){ if(a.custom) a.custom(this, this.batcher); else this.renderer.draw(this.batcher, a.skel); }
-    }
-    this.batcher.end(); this.shader.unbind();
-    // letterbox (game: SHOW_ALL on the 1280..1580 x 720 design view, getLetterWidth/Height): nothing outside it shows.
-    // B75 (U99): off on the lab board (PC-first, taller than 16:9): the map art goes on past the design view
-    if(scam && scam.design && scam.bars){
-      const W = this.canvas.width, H = this.canvas.height, kx = W / scam.w, ky = H / scam.h;
-      const bw = Math.max(0, Math.floor((scam.w - scam.design.w) / 2 * kx)), bh = Math.max(0, Math.floor((scam.h - scam.design.h) / 2 * ky));
-      if(bw || bh){
-        gl.enable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, this.letterboxClear ? 0 : 1);
-        [[0, 0, W, bh], [0, H - bh, W, bh], [0, 0, bw, H], [W - bw, 0, bw, H]].forEach(([x, y, w, h]) => { if(w > 0 && h > 0){ gl.scissor(x, y, w, h); gl.clear(gl.COLOR_BUFFER_BIT); } });
-        gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0);
-      }
-    }
-  }
-  // ---- unit shadows (EV-145): AninodeComponentShadow + NodeEffects.updateShadow + system/program/sprite_shadow.frag.
-  // Each unit's body is rendered into one shared shadow layer (so overlapping shadows do not darken twice), flipped and
-  // squashed under its feet (root scaleY -0.47 x renderer scaleY 1.5 x map shadow_length) and skewed by -shadow_angle;
-  // the layer is drawn black at alpha (u_force + 1) / 3 = 2/3 below every unit. Monsters with a built-in 'shadow'
-  // attachment keep it instead (hasBuiltinShadow).
-  shadowFbo(){
-    // Full canvas resolution with a ping-pong target for a smooth 2-pass separable Gaussian blur.
-    // Avoids the stair-stepping and sparse 3x3 grid blocks caused by half-res single-pass blurs on vertically squashed shadows.
-    const gl = this.gl, cap = 2560;
-    const scale = Math.min(1, cap / Math.max(1, this.canvas.width, this.canvas.height));
-    const w = Math.max(1, Math.round(this.canvas.width * scale)), h = Math.max(1, Math.round(this.canvas.height * scale));
-    if(this.sfb && this.sfb.w === w && this.sfb.h === h) return this.sfb;
-    if(this.sfb){
-      gl.deleteTexture(this.sfb.tex); gl.deleteFramebuffer(this.sfb.fb);
-      if(this.sfb.tex2) gl.deleteTexture(this.sfb.tex2);
-      if(this.sfb.fb2) gl.deleteFramebuffer(this.sfb.fb2);
-    }
-    const mk = () => {
-      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR));
-      [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
-      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      return {tex, fb};
-    };
-    const a = mk(), b = mk();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.sfb = {tex:a.tex, fb:a.fb, tex2:b.tex, fb2:b.fb, w, h, fake:{bind(){ gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, a.tex); }}};
-    return this.sfb;
-  }
-  drawShadows(list, cam){
-    if(!this.shadows || lsGet("czn_shadow") === "0") return false;
-    const casters = list.filter(a => (a.kind === "member" || a.kind === "monster" || a.kind === "part") && !a.custom && a.skel.color.a > 0.01
-                                    && (a.shadowK ?? 1) > 0.01 && !a.ccHidden && !webpHidden(a) && !hasBuiltinShadow(a));
-    if(!casters.length) return false;
-    const gl = this.gl, F = this.shadowFbo(), len = this.shadows.length, ang = this.shadows.angle * Math.PI / 180;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, F.fb); gl.viewport(0, 0, F.w, F.h);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    // cocos skew is applied in the renderer's own space before its scale: x' = x + tan(skewX) * y with skewX = -angle
-    // on the unsquashed body height, so the shadow leans left by tan(angle) x height (light from the upper right)
-    const sY = -0.47 * 1.5 * len, kx = Math.tan(-ang), M = new spine.webgl.Matrix4();
-    for(const a of casters){
-      const sk = a.skel, fx = sk.x, fy = sk.y;
-      // world -> world: x' = x + kx (y - fy), y' = fy + sY (y - fy)  (column-major 4x4)
-      const S = [1, 0, 0, 0,  kx, sY, 0, 0,  0, 0, 1, 0,  -kx * fy, fy - sY * fy, 0, 1];
-      M.set(mul4(this.mvp.values, S));
-      this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, M.values);
-      const c = sk.color, keep = [c.r, c.g, c.b, c.a], hid = [];
-      sk.slots.forEach(sl => { if(sl.data.blendMode !== spine.BlendMode.Normal && sl.color.a > 0){ hid.push([sl, sl.color.a]); sl.color.a = 0; } });
-      c.set(0, 0, 0, keep[3] * (a.shadowK ?? 1) * (a.bl ? blendNow(a).o : 1));
-      this.batcher.begin(this.shader); this.renderer.draw(this.batcher, sk); this.batcher.end();
-      c.set(...keep); hid.forEach(([sl, al]) => sl.color.a = al);
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
-    return true;
-  }
-  shadowBlur(){
-    if(this.sbp) return this.sbp;
-    const gl = this.gl;
-    // 13-tap bilinear-sampled separable Gaussian (7 texture fetches/pass, sigma = 2.4, normalized weights)
-    const pr = linkGlProgram(gl,
-      "attribute vec2 p; varying vec2 uv; void main(){ uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }",
-      `precision mediump float; uniform sampler2D t; uniform vec2 dir; uniform float k; varying vec2 uv;
-      void main(){
-        vec2 o1 = dir * 1.435261;
-        vec2 o2 = dir * 3.352598;
-        vec2 o3 = dir * 5.277908;
-        float a = texture2D(t, uv).a * 0.167292
-          + (texture2D(t, uv + o1).a + texture2D(t, uv - o1).a) * 0.271599
-          + (texture2D(t, uv + o2).a + texture2D(t, uv - o2).a) * 0.118306
-          + (texture2D(t, uv + o3).a + texture2D(t, uv - o3).a) * 0.026449;
-        gl_FragColor = vec4(0.0, 0.0, 0.0, a * k); }`,
-      "shadow blur");
-    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), gl.STATIC_DRAW);
-    return this.sbp = {pr, buf, p:gl.getAttribLocation(pr, "p"), t:gl.getUniformLocation(pr, "t"), dir:gl.getUniformLocation(pr, "dir"), k:gl.getUniformLocation(pr, "k")};
-  }
-  compositeShadows(){
-    const F = this.sfb; if(!F) return;
-    // strength: the game's map shadow uniforms are an undecoded constant (UNK-092); 1/2, softened with a 2-pass separable Gaussian
-    const gl = this.gl, b = this.batcher, k = 0.5;
-    b.end();
-    let P = null; try{ P = this.shadowBlur(); }catch(e){ if(!this.sbErr){ this.sbErr = true; console.warn(String(e)); } }
-    if(P && F.fb2){
-      const dpr = F.w / Math.max(1, this.canvas.clientWidth || this.canvas.width);
-      const passes = dpr > 1.3 ? 2 : 1;
-      const step = Math.max(0.75, Math.min(1.25, dpr / Math.sqrt(passes)));
-      gl.useProgram(P.pr); gl.bindBuffer(gl.ARRAY_BUFFER, P.buf); gl.enableVertexAttribArray(P.p); gl.vertexAttribPointer(P.p, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform1i(P.t, 0); gl.activeTexture(gl.TEXTURE0);
-      gl.disable(gl.BLEND);
-      for(let i = 0; i < passes; i++){
-        // Horizontal pass: F.tex -> F.fb2
-        gl.bindFramebuffer(gl.FRAMEBUFFER, F.fb2); gl.viewport(0, 0, F.w, F.h);
-        gl.bindTexture(gl.TEXTURE_2D, F.tex);
-        gl.uniform2f(P.dir, step / F.w, 0.0); gl.uniform1f(P.k, 1.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-        const last = i === passes - 1;
-        // Vertical pass: F.tex2 -> F.fb (intermediate) or default framebuffer (final)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : F.fb);
-        gl.viewport(0, 0, last ? this.canvas.width : F.w, last ? this.canvas.height : F.h);
-        if(last){ gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
-        gl.bindTexture(gl.TEXTURE_2D, F.tex2);
-        gl.uniform2f(P.dir, 0.0, step / F.h); gl.uniform1f(P.k, last ? k : 1.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-      }
-      gl.disableVertexAttribArray(P.p); gl.bindBuffer(gl.ARRAY_BUFFER, null);
-      this.shader.bind(); this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); b.begin(this.shader);
-      return;
-    }
-    const V = new Float32Array(48), m = new spine.webgl.Matrix4();
-    m.ortho2d(0, 0, 1, 1); this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, m.values); b.begin(this.shader);
-    b.setBlendMode(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([x, y], i) => V.set([x, y, k, k, k, k, x, y, 0, 0, 0, 0], i * 12));
-    b.draw(F.fake, V, [0, 1, 2, 2, 3, 0]);
-    b.end(); this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); b.begin(this.shader);
-  }
-  async actor(path, o = {}){
-    // A scene may have been replaced while its skeleton/texture request was in flight (EV-448).
-    if(o.guard && !o.guard()) return null;
-    const data = await this.skeletonData(path, o.additive);
-    if(o.guard && !o.guard()) return null;
-    const skel = new spine.Skeleton(data);
-    // the game never sets a mix (spine default 0): every switch is a cut (EV-145)
-    const sd = new spine.AnimationStateData(data); sd.defaultMix = 0;
-    const a = {path, data, skel, state:new spine.AnimationState(sd), z:o.z || 0, uid:o.uid, kind:o.kind, view:this};
-    if(o.kind === "member" || o.kind === "monster" || o.kind === "ready") gameAnimState(a);
-    skel.x = o.x || 0; skel.y = o.y || 0; skel.scaleX = (o.flip ? -1 : 1) * (o.scale || 1); skel.scaleY = o.scale || 1;
-    if(o.rot) skel.getRootBone().rotation += o.rot;
-    if(o.tint) skel.color.set(o.tint[0], o.tint[1], o.tint[2], 1);
-    skel.setToSetupPose();
-    if(o.skin) applySkin(a, o.skin);
-    skel.updateWorldTransform();
-    // U106: a missing start motion falls back to the model's own *_idle (Pharanes: stance1_idle), not to motion 0
-    const idl = data.animations.find(x => /(^|_)idle$/.test(x.name));
-    const anim = o.anim && data.findAnimation(o.anim) ? o.anim : ((idl || data.animations[0] || {}).name);
-    if(anim) a.state.setAnimation(0, anim, o.loop !== false);
-    if(anim && o.randomStart){ const e = a.state.getCurrent(0); e.trackTime = Math.random() * e.animation.duration; }
-    if(o.kind === "member" || o.kind === "monster") a.home = {x:skel.x, y:skel.y, sx:skel.scaleX, sy:skel.scaleY};   // slot (MOVE returns here)
-    this.actors.push(a); return a;
-  }
-  remove(a){ if(a){ a.removed = true; (a.parts || []).forEach(p => p.removed = true); }
-    this.actors = this.actors.filter(x => x !== a && !(a && x.master === a)); }
-  clear(){
-    this.actors.forEach(a => a.removed = true); this.actors = [];
-    FX.effects.slice().forEach(e => e.view === this && e.kill());
-    // Do not dispose shared effect textures here: in-flight loads and preloaded effects can still reference them.
-
-  }
-}
-
-// B223 (U159, EV-376): EntityActor.changeSkin -> animation_component.setSkin(monster_pattern.skin). The skin's
-// attachments come first and the model's default skin fills the rest (Via: 8 colour parts exist only in its 6
-// coloured skins, so drawing the default skin alone left them out).
-function applySkin(a, name){
-  const sk = a.data.findSkin(name || "default");
-  if(!sk) return;
-  a.skel.setSkin(sk); a.skel.setSlotsToSetupPose(); a.skin = name || "default";
-}
-
-// AnimationComponent.setAnimation (EV-145): spine_body.setToSetupPose(); setAnimation(0, name, loop); update(0) -- no
-// crossfade, and a loop that is already playing (idle / groggy) is not restarted. Queued entries (addAnimation) start
-// from the setup pose too, so nothing keyed by the previous animation (front/back-view attachments, draw order) lingers.
-function gameAnimState(a){
-  const st = a.state, set = st.setAnimation.bind(st);
-  st.setAnimation = (track, name, loop) => {
-    const cur = st.getCurrent(track);
-    if(cur && loop && cur.loop && cur.animation && cur.animation.name === (typeof name === "string" ? name : name.name)) return cur;
-    a.skel.setToSetupPose();
-    return set(track, name, loop);
-  };
-  st.addListener({start: e => { if(e.trackIndex === 0) a.skel.setToSetupPose(); }});
-}
-function hasBuiltinShadow(a){
-  if(a.builtinShadow === undefined) a.builtinShadow = a.kind === "monster" && !!a.skel.findSlot("shadow") && !!a.skel.getAttachmentByName("shadow", "shadow");
-  return a.builtinShadow;
-}
-function mul4(A, B){   // column-major 4x4: A * B
-  const R = new Array(16);
-  for(let c = 0; c < 4; c++) for(let r = 0; r < 4; r++){ let v = 0; for(let k = 0; k < 4; k++) v += A[r + k * 4] * B[k + c * 4]; R[r + c * 4] = v; }
-  return R;
-}
-function hasAnim(a, n){ return !!(a && n && a.data.findAnimation(n)); }
-function playSeq(a, names, idle){
-  if(!a) return 0;
-  const seq = names.filter(n => hasAnim(a, n));
-  if(!seq.length) return 0;
-  let t = 0;
-  a.state.setAnimation(0, seq[0], false); t += a.data.findAnimation(seq[0]).duration;
-  for(const n of seq.slice(1)){ a.state.addAnimation(0, n, false, 0); t += a.data.findAnimation(n).duration; }
-  if(idle && hasAnim(a, idle)) a.state.addAnimation(0, idle, true, 0);
-  return t;
-}
-const tone = s => { if(!s) return null; const v = String(s).split(",").map(Number); return v.length >= 3 ? [v[0]/255, v[1]/255, v[2]/255] : null; };
-const soften = (t, k) => t && t.map(c => 1 - (1 - c) * k);
-
-// ---------------- the stage ----------------
-const STAGE = { view:null, over:null, cam:{x:-650, y:-500, w:1300, h:730}, units:{}, center:[0,0], field:null,
-                busy:0, ready:null, readyFor:null, cardActor:null, cardFor:null, last:performance.now(),
-                warmedMotions:new Map(), warmedDeath:new Map(), warmedEpoch:-1, warmedOverEpoch:-1, dmPending:null, dmCache:null, earlyScene:null, earlyDm:null, sceneSig:null, deckSig:null, bgPreloadP:null, sceneBuilt:false, builtArt:false, cardFxWarmed:false };
-
-async function initArt(){
-  try{
-    const st = await (await fetch("api/art/status")).json();
-    if(!st.ok) throw new Error(st.error || "game art unavailable");
-    if(typeof spine === "undefined") throw new Error("WebGL animation runtime did not load");
-    ART.build = st.build;
-    STAGE.view = new SpineView($("#stage")); STAGE.over = new SpineView($("#overlay")); STAGE.face = new SpineView($("#cardface"));
-    ART.ok = true;
-    FX.data("model_data/public_preset.srmd").then(d => { PRESET = d; if(typeof syncUnitSystemFx === "function") syncUnitSystemFx(); });
-    initEndTurnArt();
-  }catch(e){ $("#artmsg").style.display = "block"; $("#artmsg").textContent = "Game art off: " + e.message + " — the lab works without it."; }
-  if(typeof HAND !== "undefined" && HAND.setExternalLoop) HAND.setExternalLoop(true);
-  requestAnimationFrame(frame);
-}
-
-async function buildScene(){
-  if(!ART.ok) return;
-  const gen = STAGE.gen = (STAGE.gen || 0) + 1;   // a newer build (new battle / undo) supersedes this one
-  const fastTry = typeof likelySameScene === "function" && likelySameScene();
-  if(!fastTry){ STAGE.loadingDeck = true; updateLock(); }
-  const current = () => gen === STAGE.gen;
-  if(typeof SND !== "undefined") SND.load();   // B214: sound for this battle (music, command sounds, voices) -- right away, not after the art
-  try{
-    STAGE.readyFor = null; STAGE.ready = null; STAGE.standbyP = null; STAGE.holder = null;
-    const v = STAGE.view, canReuse = !!(ART.scene && v.gpuTextures);
-    if(!canReuse){
-      $("#loading").textContent = "loading art…";
-      v.resetBattleAssets(); STAGE.over.resetBattleAssets(); PREFETCH_PRESET = false;
-    }
-    const curSig = (typeof S !== "undefined" && S && S.scene_sig) || null;
-    let scene;
-    if(curSig && canReuse && STAGE.sceneSig === curSig && STAGE.sceneBuilt){
-      scene = ART.scene;
-    } else if(STAGE.earlyScene && (!curSig || STAGE.earlyScene.sig === curSig)){
-      const p = STAGE.earlyScene.p; STAGE.earlyScene = null;
-      scene = await p;
-    } else {
-      STAGE.earlyScene = null;
-      const sr = await fetch("api/art/scene");
-      scene = await sr.json().catch(() => null);
-      if(!sr.ok && !scene) throw new Error(`HTTP ${sr.status}`);
-    }
-    if(gen !== STAGE.gen) return;
-    if(!scene || !scene.members) throw new Error((scene && (scene.error || scene.detail)) || "no scene data");
-    const prevScene = ART.scene, prevField = STAGE.field, f = scene.field;
-    const fieldKey = x => x ? JSON.stringify([x.ground, x.props, x.slots, x.camera_scale, x.player_center, x.enemy_center, x.tones, x.shadow_length, x.shadow_angle]) : "";
-    const sameField = !!(canReuse && prevField && fieldKey(prevField) === fieldKey(f)
-      && (!f || !f.ground || v.actors.some(a => a.kind === "bg" && a.path === f.ground && !a.removed)));
-    if(!sameField && !STAGE.loadingDeck){ STAGE.loadingDeck = true; updateLock(); }
-    const nextModels = new Set([
-      ...Object.values(scene.members || {}).map(m => m && m.model),
-      ...Object.values(scene.monsters || {}).map(m => m && m.model),
-    ].filter(Boolean));
-    const hasOverlap = sameField || (canReuse && Object.values(STAGE.units || {}).some(a => a && a !== "loading" && !a.removed && nextModels.has(a.path)));
-    if(canReuse && !hasOverlap){
-      $("#loading").textContent = "loading art…";
-      v.clear(); if(STAGE.over.clear) STAGE.over.clear();
-      if(v.pruneBattleAssets) v.pruneBattleAssets((v.useGen || 0) - 4);
-      if(STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets((STAGE.over.useGen || 0) - 4, 256 * 1024 * 1024);
-    }
-    if(v.useGen != null) v.useGen++;
-    if(STAGE.over && STAGE.over.useGen != null) STAGE.over.useGen++;
-    if(canReuse && hasOverlap && STAGE.over.clear) STAGE.over.clear();
-    ART.scene = scene; STAGE.field = f;
-    v.shadows = f ? {length:f.shadow_length > 0 ? f.shadow_length : 0.2, angle:f.shadow_angle != null ? f.shadow_angle : 35} : {length:0.2, angle:35};
-
-    if(sameField){
-      if(v.touchActorAssets) v.actors.forEach(a => { if(a.kind === "bg" && !a.removed) v.touchActorAssets(a); });
-      if(typeof S !== "undefined" && S){
-        const tones = (f && f.tones) || {}, want = new Set();
-        const resetActor = (a, x, y, z, scale, slotScale, tint, skin) => {
-          if(a.dir){ a.dir.cmdGen++; a.dir.actGen = 0; a.dir.effects = {}; }
-          if(a._sysFxLoops){ for(const fx of Object.values(a._sysFxLoops)) if(fx && fx.alive && !fx.stopping) fx.stop(); a._sysFxLoops = null; }
-          if(a._auraLoops){ for(const k of Object.keys(a._auraLoops)) if(typeof FX !== "undefined" && FX.stopEffectById) FX.stopEffectById(a, k, 0); a._auraLoops = null; }
-          a._sysFxOnce = null;
-          a.dead = false; a.down = false; a.busy = false; a.visible = true; a.removeLater = false;
-          a.tick = null; a.cc = null; a.ccHidden = false; a.bl = null; a.stopUntil = 0;
-          a.shadowK = 1; a.clip = null; a.screen = false;
-          a.skel.x = x; a.skel.y = y; a.skel.scaleX = scale; a.skel.scaleY = scale;
-          a.z = z; a.slotScale = slotScale; a.home = {x, y, sx:scale, sy:scale};
-          a.skel.getRootBone().rotation = 0;
-          if(tint) a.skel.color.set(tint[0], tint[1], tint[2], 1);
-          if(a.state.clearTracks) a.state.clearTracks();
-          else if(a.state.rig && a.state.rig.stop){ a.state.rig.stop(); if(a.state.sync) a.state.sync(); }
-          a.skel.setToSetupPose();
-          const wantSkin = skin || "default";
-          if((a.skin || "default") !== wantSkin) applySkin(a, wantSkin);
-          a.skel.updateWorldTransform();
-        };
-        for(const [i, m] of partyOrder(S.members || []).entries()){
-          want.add(m.uid);
-          const a = STAGE.units[m.uid], art = scene.members[m.uid];
-          if(a && a !== "loading" && !a.removed && a.kind === "member" && art && a.path === art.model && a.dir && a.dir.id === art.id){
-            const p = memberPos(i), zoom = art.ignore_cam ? 1 : camZoom(), sc = (art.scale || 1) * p.scale * zoom;
-            resetActor(a, p.x, p.y, p.z, sc, (p.slot || 1) * zoom, soften(tone(tones.char_tone), .6));
-            idleOf(a);
-            if(v.touchActorAssets) v.touchActorAssets(a);
-          } else if(a && a !== "loading"){ v.remove(a); delete STAGE.units[m.uid]; }
-        }
-        const alive = S.monsters || [];
-        for(const [i, m] of alive.entries()){
-          want.add(m.uid);
-          const baseArt = scene.monsters[m.monster_id];
-          const art = (baseArt && m.model_id && baseArt.alt_models && baseArt.alt_models[m.model_id]) || baseArt;
-          const a = STAGE.units[m.uid];
-          if(a && a !== "loading" && !a.removed && a.kind === "monster" && art && a.path === art.model && a.dir && a.dir.id === art.id
-             && (a.parts || []).length === (art.parts || []).length){
-            const p = monsterPos(i, alive.length, m.slot, art, m.stance), zoom = art.ignore_cam ? 1 : camZoom(), sc = (art.scale || 1) * p.scale * zoom;
-            const down = !!(m.half_dead === "half_death" && m.hp <= 0);
-            resetActor(a, p.x, p.y, p.z, sc, (p.slot || 1) * zoom, soften(tone(tones.mon_tone), .6), m.skin || "default");
-            for(const pa of a.parts || []){
-              resetActor(pa, p.x, p.y, p.z, sc, (p.slot || 1) * zoom, null, null);
-              if(pa.data && pa.data.findAnimation("normal_idle")) pa.state.setAnimation(0, "normal_idle", true);
-            }
-            a.slotRow = p.row || null; a.touchR = TOUCH_R[art.scale_grade] || 75; a.scaleGrade = art.scale_grade || ""; a.grade = art.grade || "";
-            a.hpbarOffset = art.hpbar_stance_offset || null;
-            a.posOffset = art.position_stance_offset || null;
-            a.stance = m.stance || "normal"; a.cmdsets = art.cmdsets || []; a.hdAct = !!art.half_death_act;
-            if(a.cmdset && a.cmdset !== (m.cmdset || null)){ await FX.attach(a, art.id, "monster"); if(!current()) return; a.cmdset = null; }
-            if(m.cmdset){ await pushCmdSet(a, m.cmdset); if(!current()) return; }
-            if(down) halfDeathPose(a, true, true);
-            else idleOf(a);
-            if(!m.alive && !m.half_dead && !PENDING_KILL.has(m.uid)){ a.visible = false; a.dead = true; }
-            if(v.touchActorAssets) v.touchActorAssets(a);
-          } else if(a && a !== "loading"){ v.remove(a); delete STAGE.units[m.uid]; }
-        }
-        for(const [uid, a] of Object.entries(STAGE.units)){
-          if(!want.has(uid)){ if(a && a !== "loading") v.remove(a); delete STAGE.units[uid]; }
-        }
-        const liveSet = new Set(Object.values(STAGE.units).filter(x => x && x !== "loading"));
-        v.actors.slice().forEach(x => { if(x.kind !== "bg" && !liveSet.has(x) && (!x.master || !liveSet.has(x.master))) v.remove(x); });
-      }
-    } else {
-      $("#loading").textContent = "loading art…";
-      v.clear(); STAGE.units = {};
-      if(typeof warmStagePrefetch === "function") warmStagePrefetch(scene, f, v, gen, current, {skipProps: true});
-      let C = [0, 0], bones = {};
-      if(f && f.ground){
-        // B79 (U101 "missing part of floor shows on refresh, then disappears as other stuff loads"): GameMap.initCoordinates
-        // puts ground_source under the ground node at setLocalZOrder(-5000) and initializeModelProp adds every prop to the
-        // same node at its own zorder (EV-221) -- so the far sky / backdrop props (zorder < -5000) sit BEHIND the floor and
-        // only the nearer ones (-3800 .. -2000, 2100+) cover it. At -1e9 the backdrops painted over the floor once loaded
-        const g = await v.actor(f.ground, {z:-5000, loop:true, kind:"bg", guard:current});
-        if(!current() || !g) return;
-        const cc = g.skel.findBone("coord_center"); if(cc){ C = [cc.worldX, cc.worldY]; STAGE.cc = cc; }
-        g.skel.bones.forEach(b => bones[b.data.name] = b);
-      }
-      STAGE.center = C; if(!f || !f.ground) STAGE.cc = null;
-      if(!current()) return;
-      var startProps = f ? (() => Promise.all(f.props.map(p => { const b = bones[p.bone];
-          const x = b ? b.worldX + b.a * p.x + b.b * p.y : C[0] + p.x, y = b ? b.worldY + b.c * p.x + b.d * p.y : C[1] + p.y;
-          const k = b ? Math.hypot(b.a, b.c) : 1;
-          return v.actor(p.src, {x, y, z:p.z, scale:(p.scale || 1) * k, rot:-(p.rot || 0), additive:p.additive, loop:true, randomStart:true, kind:"bg", guard:current})
-            .catch(e => console.warn("prop", p.src, e)); }))) : null;
-    }
-    if(gen !== STAGE.gen) return;
-    if(typeof bootNotify === "function") bootNotify("units", "Loading combatant & enemy rigs…");
-    const loadedUnits = await syncUnits(true);
-    if(!current()) return;
-    layoutCamera();
-    const nextDeckSig = (typeof deckSignature === "function") ? deckSignature() : "";
-    const overEp = STAGE.over ? STAGE.over.assetEpoch : 0;
-    const skipPreload = !!(fastTry && nextDeckSig && STAGE.deckSig === nextDeckSig && STAGE.warmedEpoch === v.assetEpoch && STAGE.warmedOverEpoch === overEp);
-    if(skipPreload && typeof FX !== "undefined" && FX.touchPreload){
-      for(const touched of STAGE.warmedMotions.values()) if(Array.isArray(touched)) for(const [tv, tk] of touched) FX.touchPreload(tv, tk);
-      for(const touched of STAGE.warmedDeath.values()) if(Array.isArray(touched)) for(const [tv, tk] of touched) FX.touchPreload(tv, tk);
-    }
-    STAGE.sceneSig = curSig; STAGE.deckSig = nextDeckSig;
-    // Tier 2 warm: during initial boot (`!_bootReadySent`, loading screen still covering the viewport),
-    // run at full speed with live bootNotify progress and await before reveal so the stage never stutters
-    // for seconds after the loading screen hides. On later in-app battle swaps, run non-blocking with
-    // throttled concurrency and frame yields so interactions stay smooth.
-    const blockWarm = !_bootReadySent;
-    const bgYield = () => new Promise(r => setTimeout(r, 16));
-    const warmPreset = () => {
-      if(typeof PRESET === "undefined" || !PRESET || typeof FX === "undefined" || !FX.preload || PREFETCH_PRESET) return Promise.resolve();
-      const anyUnit = Array.isArray(loadedUnits) ? loadedUnits.find(a => a && a.dir && !a.removed) : null;
-      if(!anyUnit) return Promise.resolve();
-      PREFETCH_PRESET = true;
-      const pNames = ["system_eff_buff", "system_eff_debuff", "system_eff_heal", "system_eff_damaged"]
-        .filter(nm => PRESET.command && PRESET.command[nm]);
-      return pNames.length
-        ? FX.preload(anyUnit, pNames, {overView:() => STAGE.over || null, camView:STAGE.view, srmd:PRESET, preloadCap:false, quiet:true}).catch(() => {})
-        : Promise.resolve();
-    };
-    STAGE.bgPreloadP = (async () => {
-      try {
-        if(!current()) return;
-        if(blockWarm){
-          const propsP = typeof startProps === "function" ? startProps().catch(() => {}) : Promise.resolve();
-          if(!skipPreload){
-            await preloadDeckMotions(current, false, {allField: true, sig: nextDeckSig, lock: false}).catch(() => {});
-            if(!current()) return;
-          }
-          if(typeof bootNotify === "function") bootNotify("standby", "Preloading standby, cut-ins & effects…");
-          const extras = [propsP, warmPreset()];
-          if(typeof preloadCardFx === "function" && !STAGE.cardFxWarmed){
-            STAGE.cardFxWarmed = true;
-            extras.push(Promise.resolve(preloadCardFx()).catch(() => {}));
-          }
-          if(typeof preloadCutins === "function") extras.push(Promise.resolve(preloadCutins()).catch(() => {}));
-          if(typeof warmStandby === "function") extras.push(Promise.resolve(warmStandby()).catch(() => {}));
-          await Promise.all(extras);
-          if(!current()) return;
-        } else {
-          await bgYield();
-          if(!current()) return;
-          if(typeof startProps === "function") await startProps().catch(() => {});
-          if(!current()) return;
-          if(!skipPreload){
-            // Priority pass: opening hand & ready Ego skill animations first
-            await preloadDeckMotions(current, true, {priorityOnly: true, sig: nextDeckSig}).catch(() => {});
-            if(!current()) return;
-            await bgYield();
-          }
-          await warmPreset();
-          if(!current()) return;
-          if(!skipPreload){
-            await bgYield();
-            await preloadDeckMotions(current, true, {allField: true, sig: nextDeckSig}).catch(() => {});
-          }
-          if(!current()) return;
-          await bgYield();
-          if(typeof preloadCardFx === "function" && !STAGE.cardFxWarmed){
-            STAGE.cardFxWarmed = true;
-            await Promise.resolve(preloadCardFx()).catch(() => {});
-          }
-          if(!current()) return;
-          await bgYield();
-          if(typeof preloadCutins === "function") await Promise.resolve(preloadCutins()).catch(() => {});
-          if(!current()) return;
-          await bgYield();
-          if(typeof warmStandby === "function") await Promise.resolve(warmStandby()).catch(() => {});
-          if(!current()) return;
-        }
-        if(Array.isArray(loadedUnits)) loadedUnits.forEach(a => { if(a) a._prefetched = true; });
-        if(v.pruneBattleAssets){
-          v.pruneBattleAssets(v.useGen);
-          if(STAGE.over && STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets(STAGE.over.useGen, 256 * 1024 * 1024);
-        }
-      } catch (_) {}
-    })();
-    STAGE.loadingDeck = false; $("#loading").textContent = ""; updateLock();
-    STAGE.sceneBuilt = true; STAGE.builtArt = ART.ok;
-  }catch(e){ if(current()){ console.error(e); $("#artmsg").style.display = "block"; $("#artmsg").textContent = "Art error: " + e.message; } }
-  finally { if(current()){ STAGE.loadingDeck = false; $("#loading").textContent = ""; updateLock(); } }
-}
-
-// The game sorts the party by class formation: left→right REAR, MIDDLE, FRONT (BattleHelper.formationSort, EV-030).
-function partyOrder(members){
-  const rank = m => { const a = ART.scene && ART.scene.members[m.uid]; return a && a.formation != null ? a.formation : 1; };
-  return members.map((m, i) => [m, i]).sort((x, y) => (rank(y[0]) - rank(x[0])) || (x[1] - y[1])).map(x => x[0]);
-}
-// Local offsets are relative to bone coord_center of the ground rig; its parent 'scene' bone scales by 0.8.
-function local(x, y){
-  const b = STAGE.cc; if(!b) return {x:STAGE.center[0] + x, y:STAGE.center[1] + y, k:1};
-  return {x:b.worldX + b.a * x + b.b * y, y:b.worldY + b.c * x + b.d * y, k:Math.hypot(b.a, b.c)};
-}
-function sideNode(ours){
-  const f = STAGE.field, c = f && (ours ? f.player_center : f.enemy_center);
-  return c ? local(c[0], c[1]) : null;
-}
-function memberPos(i){
-  const f = STAGE.field, s = f && f.slots && f.slots["char_" + i];
-  if(s){ const p = local(s.x, s.y); return {x:p.x, y:p.y, z:s.z, scale:(s.scale || 1) * p.k, slot:s.scale || 1}; }
-  const pc = f ? f.player_center : [-330, -150], p = local(pc[0] + (i - 1) * 125, pc[1] - [35, 65, 45][i % 3]);
-  return {x:p.x, y:p.y, z:1000 + [0, 200, 100][i % 3], scale:p.k};
-}
-// Monster slots come from battletemplate/<battle_id> (coord row y00..y05 + coord_dx), per wave (EV-030).
-// B72 (EV-207): GameMap.applyMapDocument map_camera_zoom = the arena's camera_scale (0.7 in boss arenas); attachBySlotInfo
-// multiplies every actor's slot scale by it unless the model's setting has ignore_map_camera_scale_flag
-function camZoom(){ const f = STAGE.field; return f && f.camera_scale > 0 ? f.camera_scale : 1; }
-// BattleUnitLayout.isUnitTouched: touch radius around the model's TARGET bone by model_setting.scale_grade
-// (MONSTER_SIZE SMALL 100 / MIDDLE 170 / LARGE 220, anything else 75), world px; the closest centre wins
-const TOUCH_R = {SMALL: 100, MIDDLE: 170, LARGE: 220};
-function stancePosOff(posOff, stance){
-  const o = posOff && posOff[stance || "normal"];
-  return o && typeof o === "object" ? {x: Number(o.x) || 0, y: Number(o.y) || 0} : {x: 0, y: 0};
-}
-function setMonsterStance(a, nextStance){
-  const prev = a.stance || "normal", next = nextStance || "normal";
-  if(prev === next) return;
-  a.stance = next;
-  if(a.posOffset){
-    const o0 = stancePosOff(a.posOffset, prev), o1 = stancePosOff(a.posOffset, next);
-    if(o0.x !== o1.x || o0.y !== o1.y){
-      const p0 = local(o0.x, o0.y), p1 = local(o1.x, o1.y), dx = p1.x - p0.x, dy = p1.y - p0.y;
-      if(a.home){ a.home.x += dx; a.home.y += dy; }
-      if(a.skel && !a.busy){ a.skel.x += dx; a.skel.y += dy; }
-      for(const pa of a.parts || []){
-        if(pa.home){ pa.home.x += dx; pa.home.y += dy; }
-        if(pa.skel && !a.busy){ pa.skel.x += dx; pa.skel.y += dy; }
-      }
-    }
-  }
-}
-function monsterPos(i, n, slot, art, stance){
-  // battletemplate slots carry the battle slot id; a summon / sparse wave uses its own slot, not its list index
-  const f = STAGE.field, row = f && f.monster_slots && f.monster_slots[(S.wave || 1) - 1];
-  const po = stancePosOff(art && art.position_stance_offset, stance);
-  const s = row && ((slot != null && (row.find(r => r && r.id != null && +String(r.id).replace(/^\D+/, "") === +slot) || row[slot])) || row[i]);
-  if(s){ const p = local(s.x + po.x, s.y + po.y); return {x:p.x, y:p.y, z:s.z, scale:(s.scale || 1) * p.k, slot:s.scale || 1, row:s}; }
-  if(row && row.length && slot != null){   // a slot the template doesn't list (lab-forced summon): step past its last slot
-    const last = row[row.length - 1], k = slot - row.length + 1, p = local(last.x + 150 * k + po.x, last.y + 60 * (k % 2 ? 1 : -1) + po.y);
-    return {x:p.x, y:p.y, z:(last.z || -1000) - 100 * k, scale:(last.scale || 1) * p.k};
-  }
-  const ec = f ? f.enemy_center : [275, -125], spread = n >= 3 ? 210 : 250;
-  const p = local(ec[0] + (i - (n - 1) / 2) * spread + po.x, ec[1] - (i % 2) * 18 + po.y);
-  return {x:p.x, y:p.y, z:-1000 - (i % 2) * 200, scale:p.k};
-}
-
-async function ensureMonsterArt(scene, monsterId){
-  let base = scene.monsters[monsterId];
-  if(base !== undefined) return base;
-  const P = scene._monP || (scene._monP = {});
-  P[monsterId] = P[monsterId] || fetch("api/art/monster?id=" + encodeURIComponent(monsterId)).then(r => r.ok ? r.json() : null).catch(() => null);
-  base = await P[monsterId];
-  if(base) scene.monsters[monsterId] = base; else delete P[monsterId];
-  return base;
-}
-function attachMonsterParts(v, a, m, art, p, zoom, stance, isOk){
-  a.slotScale = (p.slot || 1) * zoom;
-  a.parts = [];                     // B85: srmd parts (Luscus' head + weapon arm), see SpineView.draw
-  const anim = `${stance}_idle`;
-  const partsP = Promise.all((art.parts || []).map(async pt => {
-    try{
-      const pa = await v.actor(pt.model, {kind:"part", x:p.x, y:p.y, z:p.z, scale:(art.scale || 1) * p.scale * zoom, anim, guard:isOk});
-      if(!pa || !isOk()){ if(pa) v.remove(pa); return false; }
-      pa.master = a; pa.partZ = pt.z || 0; pa.uid = m.uid + "#" + pt.model; a.parts.push(pa);
-      if(a.removed) v.remove(pa);
-      return true;
-    }catch(e){ console.warn("[scene] part", pt.model, "failed:", e); return true; }
-  }));
-  // B72: battletemplate slot (offset_x / offset_y move HP bar) and touch radius (scale_grade)
-  a.slotRow = p.row || null; a.touchR = TOUCH_R[art.scale_grade] || 75; a.scaleGrade = art.scale_grade || ""; a.grade = art.grade || "";
-  a.hpbarOffset = art.hpbar_stance_offset || null;
-  a.posOffset = art.position_stance_offset || null;
-  a.stance = stance; a.cmdsets = art.cmdsets || []; a.hdAct = !!art.half_death_act;
-  return partsP;
-}
-function monsterArtFor(scene, monsterId, modelId){
-  const base = scene && scene.monsters && scene.monsters[monsterId];
-  if(!base) return base;
-  if(modelId && base.alt_models && base.alt_models[modelId]) return base.alt_models[modelId];
-  return base;
-}
-async function swapMonsterModel(uid, d){
-  const v = STAGE.view, scene = ART.scene;
-  if(!v || !scene || !S) return;
-  const alive = S.monsters.filter(m => m.alive || m.half_dead || PENDING_KILL.has(m.uid));
-  const idx = alive.findIndex(m => m.uid === uid);
-  const m = idx >= 0 ? alive[idx] : S.monsters.find(x => x.uid === uid);
-  if(!m) return;
-  await ensureMonsterArt(scene, m.monster_id);
-  const art = monsterArtFor(scene, m.monster_id, d.model_id || m.model_id);
-  if(!art || !art.model) return;
-  const cur = STAGE.units[uid];
-  const newStance = d.stance || m.stance || "normal";
-  const newSkin = d.skin || m.skin || "default";
-  const newCmdset = d.cmdset != null ? d.cmdset : m.cmdset;
-  if(cur && cur !== "loading" && cur.path === art.model){
-    setMonsterStance(cur, newStance);
-    if(newCmdset && cur.cmdset !== newCmdset) await pushCmdSet(cur, newCmdset);
-    if(newSkin !== (cur.skin || "default")) applySkin(cur, newSkin);
-    idleOf(cur);
-    return;
-  }
-  const dg = DIRECT_GEN, sg = STAGE.gen;
-  const ok = () => dg === DIRECT_GEN && sg === STAGE.gen && STAGE.view === v;
-  const skelP = v.skeletonData(art.model).catch(() => null);
-  const oldStance = d.stance_from || (cur && cur !== "loading" && cur.stance) || "normal";
-  const toCmd = `${oldStance}_model_transform_to_${newStance}`;
-  if(cur && cur !== "loading" && !cur.removed && !INSTANT() && cur.dir && cur.dir.srmd && cur.dir.srmd.command && cur.dir.srmd.command[toCmd]){
-    cur.busy = true;
-    try{ await FX.run(cur, toCmd, dctx()); }catch(e){ console.warn("[scene] transform out failed:", e); }
-    cur.busy = false;
-  }
-  await skelP;
-  if(!ok()) return;
-  const tones = (STAGE.field && STAGE.field.tones) || {};
-  const p = monsterPos(Math.max(0, idx), Math.max(1, alive.length), m.slot, art, newStance), zoom = art.ignore_cam ? 1 : camZoom();
-  const a = await v.actor(art.model, {uid:m.uid, kind:"monster", x:p.x, y:p.y, z:p.z, scale:(art.scale || 1) * p.scale * zoom,
-    anim:`${newStance}_idle`, tint:soften(tone(tones.mon_tone), .6), skin:newSkin, guard:ok});
-  if(!a || !ok()){ if(a) v.remove(a); return; }
-  const partsP = attachMonsterParts(v, a, m, art, p, zoom, newStance, ok);
-  const [dir, partOk] = await Promise.all([FX.attach(a, art.id, "monster"), partsP]);
-  if(partOk.some(x => !x) || !ok()){ v.remove(a); return; }
-  a.deathFx = dir.srmd.death_effect_name; a.deathBone = dir.srmd.death_effect_bone || "target";
-  if(newCmdset) await pushCmdSet(a, newCmdset);
-  if(!ok()){ v.remove(a); return; }
-  const prev = STAGE.units[uid];
-  if(prev && prev !== "loading" && prev !== a) v.remove(prev);
-  STAGE.units[uid] = a;
-  syncUnitSystemFx();
-  const endCmd = `${newStance}_model_transform_end`;
-  if(!INSTANT() && dir.srmd && dir.srmd.command && dir.srmd.command[endCmd]){
-    a.busy = true;
-    try{ await FX.run(a, endCmd, dctx()); }catch(e){ console.warn("[scene] transform in failed:", e); }
-    a.busy = false;
-  }
-  if(ok() && !a.removed && !a.dead) idleOf(a);
-}
-async function syncUnits(first){
-  if(!ART.ok || !ART.scene || !S) return;
-  const scene = ART.scene, gen = STAGE.gen, stale = () => ART.scene !== scene || STAGE.gen !== gen;   // a rebuild started meanwhile
-  const v = STAGE.view, f = STAGE.field || {}, tones = f.tones || {};
-  const want = new Set(), jobs = [], loaded = [];
-  const hasIdleFx = (dir, cn) => { const c = dir && dir.srmd && dir.srmd.command && dir.srmd.command[cn]; return !!(c && ((c.effect && c.effect.length) || (c.effect_event && c.effect_event.length))); };
-  for(const [i, m] of partyOrder(S.members).entries()){
-    want.add(m.uid);
-    const curM = STAGE.units[m.uid];
-    if(curM){
-      if(curM !== "loading"){
-        const wasCol = !!curM.collapsed, wantCol = !!m.collapsed;
-        curM.collapsed = wantCol;
-        if(!S.result && (curM.outcome || /^(victory|death)(_ready)?$/.test(actorTrackAnim(curM)))){
-          curM.outcome = null;
-          if(!curM.busy) idleOf(curM);
-        } else if(wasCol !== wantCol && !curM.busy && !curM.outcome){
-          idleOf(curM);
-        }
-      }
-      continue;
-    }
-    const art = scene.members[m.uid]; if(!art || !art.model) continue;
-    STAGE.units[m.uid] = "loading";
-    // U153: every unit loads at the same time (was one after another, ~2-3 s each) and one model that fails no
-    // longer stops the others
-    jobs.push((async () => { try{
-        const p = memberPos(i), zoom = art.ignore_cam ? 1 : camZoom();
-        // the game's resting pose is "idle"; "b_idle" (weapon out) is only used while a card is held
-        const a = await v.actor(art.model, {uid:m.uid, kind:"member", x:p.x, y:p.y, z:p.z, scale:(art.scale || 1) * p.scale * zoom,
-          anim:"idle", tint:soften(tone(tones.char_tone), .6), randomStart:true, guard:() => !stale()});
-        if(!a || stale()) return null;
-        a.slotScale = (p.slot || 1) * zoom;
-        await FX.attach(a, art.id, "member");
-        // U65: warm ALL of the unit's command effects (the game loads them with the stage), one unit after another, plus the
-        // shared public_preset effects (buff / debuff / heal) once
-        loaded.push(a);
-        if(stale()){ v.remove(a); return null; }
-        a.collapsed = !!m.collapsed;
-        STAGE.units[m.uid] = a;
-        if(a.collapsed || hasIdleFx(a.dir, "idle")) idleOf(a);
-    }catch(e){ console.warn("[scene] member", m.uid, art.model, "failed:", e); if(!stale() && STAGE.units[m.uid] === "loading") delete STAGE.units[m.uid]; } })());
-  }
-  const alive = S.monsters;
-  for(const [i, m] of alive.entries()){
-    want.add(m.uid);
-    const cur = STAGE.units[m.uid];
-    const wantArt = monsterArtFor(scene, m.monster_id, m.model_id);
-    const down = !!(m.half_dead === "half_death" && m.hp <= 0);
-    // Data-driven phase model change (monster_pattern.change_link_model_define_id): swap actor if model changed
-    let swapped = false;
-    if(cur && cur !== "loading" && wantArt && wantArt.model && cur.path !== wantArt.model){
-      v.remove(cur); delete STAGE.units[m.uid]; swapped = true;
-    } else if(cur && cur !== "loading"){
-      if(m.cmdset && cur.cmdset !== m.cmdset) pushCmdSet(cur, m.cmdset);
-      if((m.stance || "normal") !== (cur.stance || "normal")){ setMonsterStance(cur, m.stance || "normal"); if(!cur.busy && !cur.down) idleOf(cur); }
-      const wantBroken = !!m.broken;
-      if(wantBroken !== !!cur.broken){ cur.broken = wantBroken; if(!cur.busy && !cur.down && !cur.dead) idleOf(cur); }
-      if(down !== !!cur.down) halfDeathPose(cur, down);
-      if((m.skin || "default") !== (cur.skin || "default")) applySkin(cur, m.skin);   // B223: phase change skin
-    }
-    if(STAGE.units[m.uid]) continue;
-    STAGE.units[m.uid] = "loading";
-    jobs.push((async () => { try{
-      if(scene.monsters[m.monster_id] === undefined){
-        await ensureMonsterArt(scene, m.monster_id);
-        if(stale()) return null;
-      }
-      const art = monsterArtFor(scene, m.monster_id, m.model_id);
-      if(!art || !art.model){ if(STAGE.units[m.uid] === "loading") delete STAGE.units[m.uid]; return null; }
-        const p = monsterPos(i, alive.length, m.slot, art, m.stance), zoom = art.ignore_cam ? 1 : camZoom();
-        const stAnim = (m.stance || "normal") + "_idle";
-        const a = await v.actor(art.model, {uid:m.uid, kind:"monster", x:p.x, y:p.y, z:p.z, scale:(art.scale || 1) * p.scale * zoom,
-          anim:stAnim, tint:soften(tone(tones.mon_tone), .6), randomStart:true, skin:m.skin, guard:() => !stale()});
-        if(!a || stale()){ if(a) v.remove(a); return null; }
-        const partsP = attachMonsterParts(v, a, m, art, p, zoom, m.stance || "normal", () => !stale());
-        const [dir, partOk] = await Promise.all([FX.attach(a, art.id, "monster"), partsP]);
-        if(partOk.some(ok => !ok) || stale()){ v.remove(a); return null; }
-        loaded.push(a);
-        if(stale()){ v.remove(a); return null; }
-        a.deathFx = dir.srmd.death_effect_name; a.deathBone = dir.srmd.death_effect_bone || "target";
-        if(m.cmdset) await pushCmdSet(a, m.cmdset);
-        if(stale()){ v.remove(a); return null; }
-        a.broken = !!m.broken;
-        STAGE.units[m.uid] = a;
-        const en = stanceName(a, "enter");
-        if(down) halfDeathPose(a, true, true);
-        else if(!first && !swapped && dir.srmd.command[en]) FX.run(a, en, dctx()).then(() => idleOf(a));
-        else if(a.broken || a.stance !== "normal" || swapped || hasIdleFx(dir, stAnim)) idleOf(a);
-        // comatose (EV-125) stays on the field hidden; a unit whose death is still queued in this step stays alive until its
-        // kill event plays (B41: a wave killed as it enters)
-        if(!m.alive && !m.half_dead && !PENDING_KILL.has(m.uid)){ a.visible = false; a.dead = true; }
-    }catch(e){ console.warn("[scene] monster", m.uid, m.monster_id, "failed:", e); if(!stale() && STAGE.units[m.uid] === "loading") delete STAGE.units[m.uid]; } })());
-  }
-  await Promise.all(jobs);
-  if(stale()) return;
-  // U65: then warm ALL of each unit's command effects, one unit after another (after every model is up, so they
-  // do not hold the browser's few connections while the units are still loading)
-  if(loaded.length && !first) setTimeout(() => loaded.reduce((p, a) => p.then(() => a.removed ? null : prefetchUnit(a)), Promise.resolve()), 300);
-  for(const [uid, a] of Object.entries(STAGE.units)){
-    if(!want.has(uid) && a && a !== "loading"){
-      if(a.dead && a.visible !== false) a.removeLater = true; else v.remove(a);   // let the death finish
-      delete STAGE.units[uid];
-    }
-  }
-  syncUnitSystemFx();
-  return loaded;
-}
-
-function layoutCamera(){
-  const c = $("#stage"), aspect = Math.max(.6, c.clientWidth / Math.max(1, c.clientHeight));
-  const f = STAGE.field, C = STAGE.center;
-  const pc = f ? f.player_center : [-330, -150], ec = f ? f.enemy_center : [275, -125];
-  // The game shows the 1280x720 design view (wider screens up to 1580) centred on the map origin (game_map
-  // field_root at the design centre, SystemNode focus_node / camera_root, EV-146) and letterboxes the rest:
-  // narrower boards get bars top and bottom, wider than 1580 bars at the sides. No offset: the map origin is
-  // the screen centre.
-  const dw = Math.min(1580, Math.max(1280, 720 * aspect)), h = Math.max(720, dw / aspect), w = h * aspect;
-  // B75 (U99 "part of floor missing"): no permanent bars on the lab board -- the map reaches past the 720-high
-  // design view -- except during full-screen cutscenes / cut-ins so 16:9 art stays cleanly framed with the panel open
-  const hasScr = v => !!(v && v.actors.some(a => a.screen && a.visible !== false && !a.removed));
-  const cutBars = $("#board").classList.contains("cutting") || (EXCL.n > 0 && (hasScr(STAGE.view) || hasScr(STAGE.over)));
-  STAGE.cam = {x:C[0] - w / 2, y:C[1] - h / 2, w, h, design:{w:dw, h:720}, bars:cutBars};
-}
-function toScreen(x, y){
-  const c = $("#stage"), cam = STAGE.cam;
-  return [(x - cam.x) / cam.w * c.clientWidth, (1 - (y - cam.y) / cam.h) * c.clientHeight];
-}
-function unitBox(uid){
-  const a = STAGE.units[uid];
-  if(a && a !== "loading"){
-    const sc = Math.abs(a.skel.scaleY), w = (a.data.width || 200) * sc, h = (a.data.height || 300) * sc;
-    const [x0, y0] = toScreen(a.skel.x - w * .32, a.skel.y + h * .92), [x1, y1] = toScreen(a.skel.x + w * .32, a.skel.y);
-    const o = {x:x0, y:y0, w:x1 - x0, h:y1 - y0, cx:(x0 + x1) / 2, top:y0, bottom:y1};
-    // B72 (EV-207): the model's own bones. TARGET = aim / touch centre (getTargetBonePosition); hpbar + the slot's
-    // offset_x / offset_y x the model scale = the HP bar (EntityEnemy.updateHudPosition)
-    const px = (c => c.clientWidth / STAGE.cam.w)($("#stage")), tb = a.skel.findBone("target"), hb = a.skel.findBone("hpbar");
-    if(tb){ [o.tx, o.ty] = toScreen(tb.worldX, tb.worldY); o.R = (a.touchR || 75) * px; }
-    if(hb){ const r = a.slotRow || {}, ho = (a.hpbarOffset && a.hpbarOffset[a.stance || "normal"]) || {}; [o.hx, o.hy] = toScreen(hb.worldX + ((r.offset_x || 0) + (ho.x || 0)) * sc, hb.worldY + ((r.offset_y || 0) + (ho.y || 0)) * sc); }
-    return o;
-  }
-  // no art: fixed anchors so the HUD still works
-  const c = $("#stage"), mons = hudMonsters(), isM = mons.some(m => m.uid === uid);
-  const list = isM ? mons : (S ? S.members : []), i = Math.max(0, list.findIndex(m => m.uid === uid)), n = list.length || 1;
-  const cx = isM ? c.clientWidth * (0.62 + 0.26 * (n > 1 ? i / (n - 1) : .5)) : c.clientWidth * (0.15 + 0.09 * i);
-  const top = c.clientHeight * .28, bottom = c.clientHeight * .68;
-  return {x:cx - 60, y:top, w:120, h:bottom - top, cx, top, bottom};
-}
-
-// ---------------- End Turn button: the game's button art + effect/turn_end_button (on / off / off_to_on / on_to_off) ----------------
-const ET = {view:null, a:null, on:null};
-async function initEndTurnArt(){
-  const b = $("#endturn"), u = n => img(`img/${n}.sct`);
-  b.innerHTML = `<img class="bt" src="${u("btn_turn_over_touch")}"><img class="btd" src="${u("btn_turn_over_touch_dis")}">`
-              + `<img class="btp" src="${u("btn_turn_over_touch_p")}"><canvas id="etfx"></canvas>`;
-  b.classList.add("art");
-  try{
-    ET.view = new SpineView($("#etfx"));
-    ET.a = await ET.view.actor("effect/turn_end_button", {anim:"off", loop:true});
-    ET.on = false;
-    b.classList.add("fx");
-  }catch(e){ console.error(e); ET.view = null; }
-}
-function endTurnReady(){ return !!S && !S.result && !busy(); }
-function drawEndTurn(dt){
-  if(!ET.view || !ET.a) return;
-  const on = endTurnReady();
-  if(on !== ET.on){
-    ET.on = on;
-    ET.a.state.setAnimation(0, on ? "off_to_on" : "on_to_off", false);
-    ET.a.state.addAnimation(0, on ? "on" : "off", true, 0);
-  }
-  // world units = pixels of the 156 px touch button the effect is laid out on; the canvas is 1.5x the button
-  const c = $("#etfx"), k = (c.clientWidth / 1.5) / 156, w = c.clientWidth / k, h = c.clientHeight / k;
-  ET.view.draw({x:-w / 2, y:-h / 2, w, h}, dt);
-}
-
-function frame(now){
-  if(document.hidden){ STAGE.last = now; requestAnimationFrame(frame); return; }
-  const stageDlgOpen = !!document.getElementById("stageDlg")?.open;
-  const handMoved = !stageDlgOpen && typeof HAND !== "undefined" && HAND.step ? HAND.step(now) : false;
-  const gap = now - (STAGE.last || 0);
-  const modalOpen = !busy() && !!document.querySelector("dialog[open]");
-  if(STAGE.last && gap < (modalOpen ? 100 : 15.2)){
-    // On high-refresh (>60 Hz) displays throttle heavy #stage redraw to ~60fps,
-    // while keeping card-attached canvases locked to hand transforms every rAF (0px lag).
-    if(ART.ok && STAGE.view && !stageDlgOpen && (handMoved || STAGE.cardActor || STAGE.faceClear || sel)){
-      if(sel && sel.needs_target && typeof drawAim === "function") drawAim(0);
-      drawCardFace(0);
-      drawCardFx(0);
-      drawGlow(0);
-      if(typeof LINKFX !== "undefined") LINKFX.draw(0);
-    } else if(!ART.ok && sel && sel.needs_target && typeof drawAim === "function"){
-      drawAim(0);
-    }
-    requestAnimationFrame(frame);
-    return;
-  }
-  const dt0 = Math.min(0.05, gap / 1000); STAGE.last = now;
-  const dt = FX.step(dt0 * (INSTANT() ? 1 : SPEED()));   // game clock: slow motion, timers, effects, camera shakes (B7 speed)
-  // The stage picker covers the battlefield; keep the game clock moving but do not redraw its GPU canvases.
-  if(document.getElementById("stageDlg").open){ requestAnimationFrame(frame); return; }
-  if(ART.ok && STAGE.view){
-    layoutCamera();
-    STAGE.view.draw(FX.camApply(STAGE.cam), dt, STAGE.cam);
-    if(typeof PFX !== "undefined") PFX.render(STAGE.view.canvas);   // B86: the game's screen filters over the board
-    drawOverlay(dt);
-    drawCardFace(dt);
-    drawEndTurn(dt0 * (INSTANT() ? 1 : SPEED()));
-    drawCardFx(dt);
-    drawGlow(dt);
-    if(typeof LINKFX !== "undefined") LINKFX.draw(dt);   // B110 Linked card lines
-  }
-  if(typeof drawAim === "function") drawAim(dt0);
-  placeHud();
-  requestAnimationFrame(frame);
-}
 
 // ---------------- HUD over the canvas ----------------
 // Provoke (TARGETABLE_ONLY, EV-076): the engine lists the enemies a hand card may target; ego skills list none = any
@@ -2202,12 +906,11 @@ function renderHud(){
           <div class="mchips">${mchips(m.statuses)}${m.held && m.held.length ? `<span class="mchip held" ${tipAttr([{title: `Holding ${m.held.length} of your card${m.held.length === 1 ? "" : "s"}`, desc: m.held.map(c => esc(c.name)).join("<br>") + `<div class="tipsep"></div><span style="opacity:.7">Taken away by this enemy (CARD_PLACE_MONSTER); they come back only when one of its effects returns them.</span>`}])}>Held ${m.held.length}</span>` : ""}</div></div></div>
       <div class="mname" id="mn-${m.uid}"><span class="nm">${esc(m.name)}</span>${(m.keywords || []).map(k => ` <span class="hid kw" title="Keyword${k.type ? ` (${esc(k.type)})` : ""}: ${esc(k.desc || "")}">✦ ${esc(k.name)}</span>`).join("")}${m.dormant ? ` <span class="hid" title="Out of reach (keep_half_death): cannot be targeted and area effects pass it by -- Colossus' face opens up once both arms are down">out of reach</span>` : m.untargetable ? ` <span class="hid" title="Cannot be targeted (Stealth / Hidden): single-target cards pick another enemy; area effects still hit it">hidden</span>` : ""}</div>`; }).join("");
   // B72: overlapping touch circles (Colossus' parts): the closest TARGET bone wins (pickAt), not the top element
+  // Pointer hover targeting is driven by the document-level pointermove handler (avoids duplicate updateAimPointer calls).
   document.querySelectorAll("#hud .hit").forEach(el => { el.onclick = ev => { ev.stopPropagation();
     if(!sel || !sel.needs_target) return;
     const u = pickTargetAt(ev.clientX, ev.clientY, AIM.uid) || (canT(el.dataset.uid) ? el.dataset.uid : null);
-    if(u && canT(u)) playSel(u); };
-    el.onmousemove = ev => { if(!sel || !sel.needs_target || DR.active) return; updateAimPointer(ev.clientX, ev.clientY); };
-    el.onmouseleave = ev => { if(!sel || !sel.needs_target || DR.active) return; updateAimPointer(ev.clientX, ev.clientY); }; });
+    if(u && canT(u)) playSel(u); }; });
   placeHud(); applyPV();
   // B39: the game's enemy bars (static/mobhud.js); the weakness icon lights while a held card's ego matches
   syncMobHpHud();
@@ -2930,7 +1633,9 @@ function glyphFloat(txt, cls, opt){
 function egoOf(uid){ const m = ART.scene && ART.scene.members && ART.scene.members[uid]; return m && m.ego && m.ego !== "basic" ? m.ego : null; }
 
 function float(uid, txt, cls, delay, opt){
+  const fGen = DIRECT_GEN;
   setTimeout(() => {
+    if(fGen !== DIRECT_GEN) return;
     let x, y;
     if(uid === "party"){ const bs = S.members.map(m => unitBox(m.uid)); x = bs.reduce((s, b) => s + b.cx, 0) / (bs.length || 1); y = Math.min(...bs.map(b => b.top)) + 30; }
     else { const b = unitBox(uid); x = b.tx != null ? b.tx : b.cx; y = b.ty != null ? b.ty - 30 : b.top + b.h * .3; }
@@ -3319,16 +2024,16 @@ async function pushCmdSet(a, name){
 function halfDeathPose(a, down, instant){
   a.down = down;
   if(!a.dir || !a.hdAct){ if(!down) idleOf(a); return; }
-  const c = a.dir.srmd.command, st = a.stance || "normal";
+  const c = a.dir.srmd.command, st = a.stance || "normal", gen = DIRECT_GEN;
   if(down){
     const cmd = [st + "_fake_death", st + "_death", "normal_fake_death", "normal_death"].find(n => c[n]);
     if(!cmd) return;
     a.busy = true;
-    FX.run(a, cmd, dctx()).then(() => { a.busy = false; });
+    FX.run(a, cmd, dctx()).then(() => { if(gen === DIRECT_GEN) a.busy = false; });
   } else {
     const cmd = [st + "_revive_death", "normal_revive_death"].find(n => c[n]);
     a.busy = true;
-    (cmd ? FX.run(a, cmd, dctx()) : Promise.resolve()).then(() => { a.busy = false; if(!a.down) idleOf(a); });
+    (cmd ? FX.run(a, cmd, dctx()) : Promise.resolve()).then(() => { if(gen !== DIRECT_GEN) return; a.busy = false; if(!a.down) idleOf(a); });
   }
 }
 function cardHasNoMotion(c){
@@ -3440,8 +2145,8 @@ function animEndsInIdle(a, name){
 // run a command, then return to idle unless something newer took over
 function runThenIdle(a, name, cond){
   if(!a || !a.dir || a.outcome) return Promise.resolve();
-  const p = FX.run(a, name, dctx()), g = a.dir.cmdGen;
-  return p.then(() => { if(a.dir.cmdGen === g && !a.dead && !a.outcome && (!cond || cond())) idleOf(a); });
+  const dg = DIRECT_GEN, p = FX.run(a, name, dctx()), g = a.dir.cmdGen;
+  return p.then(() => { if(dg === DIRECT_GEN && a.dir.cmdGen === g && !a.dead && !a.outcome && (!cond || cond())) idleOf(a); });
 }
 function sideCenter(list){
   if(!list.length) return null;
@@ -3449,15 +2154,16 @@ function sideCenter(list){
           k:Math.abs(list[0].skel.scaleY)};
 }
 function dctx(extra){
+  const ctxGen = DIRECT_GEN;
   return Object.assign({
     camView:STAGE.view,
-    idle:a => idleOf(a),
-    react:(t, anim) => hitReact(t, anim),
-    cutin:a => showCutin(a),
-    cutinUi:a => cutinUi(a),
-    webp:(a, n) => playWebp(a, n),
-    bgBlend:n => { fxlog("BG_BLEND", n.category, "op", n.opacity, "ms", n.interval); setBlend(bgActors(n.category || "ALL"), n.color, n.opacity, n.interval); },
-    colorBlend:(a, n, T) => { const l = n.slot ? slotUnits(n.slot) : blendUnits(a, T, n.our_target_type, n.for_target_type);
+    idle:a => { if(ctxGen === DIRECT_GEN) idleOf(a); },
+    react:(t, anim) => { if(ctxGen === DIRECT_GEN) hitReact(t, anim); },
+    cutin:a => ctxGen === DIRECT_GEN ? showCutin(a) : null,
+    cutinUi:a => ctxGen === DIRECT_GEN ? cutinUi(a) : false,
+    webp:(a, n) => ctxGen === DIRECT_GEN ? playWebp(a, n) : Promise.resolve(),
+    bgBlend:n => { if(ctxGen !== DIRECT_GEN) return; fxlog("BG_BLEND", n.category, "op", n.opacity, "ms", n.interval); setBlend(bgActors(n.category || "ALL"), n.color, n.opacity, n.interval); },
+    colorBlend:(a, n, T) => { if(ctxGen !== DIRECT_GEN) return; const l = n.slot ? slotUnits(n.slot) : blendUnits(a, T, n.our_target_type, n.for_target_type);
       fxlog("COLOR_BLEND", n.our_target_type, n.for_target_type, n.slot || "", "op", n.opacity, "ms", n.interval, "->", l.map(u => u.uid || u.kind).join(","));
       setBlend(l, n.color, n.opacity, n.interval); },
     enemies:a => isMonster(a) ? partyActors() : monsterActors(),
@@ -3471,11 +2177,12 @@ function dctx(extra){
       if(type === "FOR_CENTER") return avg(theirs);
       return {x:STAGE.center[0], y:STAGE.center[1]};
     },
-    standbyOn:(a, n) => standbyOn(a, n),
-    standbyOf:a => STAGE.ready && STAGE.ready.standbyHold && STAGE.ready.owner === a.uid ? STAGE.ready
-                 : (STAGE.standbyP || Promise.resolve(null)).then(r => r && r.owner === a.uid && r.standbyHold ? r : null),
-    standbyOff:(a, n) => standbyOff(a, n),
-    hud:on => { $("#board").classList.toggle("hudoff", !on); if(!on) FX.after(15000, () => $("#board").classList.remove("hudoff")); },
+    standbyOn:(a, n) => ctxGen === DIRECT_GEN ? standbyOn(a, n) : Promise.resolve(),
+    standbyOf:a => ctxGen !== DIRECT_GEN ? null
+                 : STAGE.ready && STAGE.ready.standbyHold && STAGE.ready.owner === a.uid ? STAGE.ready
+                 : (STAGE.standbyP || Promise.resolve(null)).then(r => ctxGen === DIRECT_GEN && r && r.owner === a.uid && r.standbyHold ? r : null),
+    standbyOff:(a, n) => ctxGen === DIRECT_GEN ? standbyOff(a, n) : Promise.resolve(),
+    hud:on => { if(ctxGen !== DIRECT_GEN) return; $("#board").classList.toggle("hudoff", !on); if(!on) FX.after(15000, () => { if(ctxGen === DIRECT_GEN) $("#board").classList.remove("hudoff"); }); },
     // map-canvas effect anchors (EffectComponent.playEffect, EV-146): CENTER = the map origin (ground node);
     // OUR_CENTER / FOR_CENTER = game_map our_center / enemy_center nodes on the owner's / the other side
     point:(type, a) => {
@@ -3549,41 +2256,87 @@ function preloadWebp(fileName){
   return WEBP_CACHE[path] || (WEBP_CACHE[path] = fetch(img(path))
     .then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; }).catch(() => null));
 }
+const CUTIN_ABORT = new Set();
+function cutinAbort(){
+  const fns = [...CUTIN_ABORT];
+  CUTIN_ABORT.clear();
+  for(const fn of fns){ try{ fn(); }catch(_){} }
+  const box = $("#cutin");
+  if(box){ box.style.display = "none"; box.innerHTML = ""; }
+  const board = $("#board");
+  if(board) board.classList.remove("cutting");
+  STAGE.webpHide = 0;
+}
 async function playWebp(a, n){
   if(lsGet("czn_cutin") === "0" || INSTANT()) return;
+  const myGen = DIRECT_GEN;
   const f = String(n.file_name || ""); if(!f) return;
   const path = (f.includes("collapse") ? "cutin/collapse_fhd/" : "cutin/fhd/") + f + ".webp";
   const got = await (WEBP_CACHE[path] || (WEBP_CACHE[path] = fetch(img(path))
     .then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; }).catch(() => null)));
+  if(myGen !== DIRECT_GEN) return;
   if(!got){ fxlog("WEBP missing", path); return; }
   const url = URL.createObjectURL(got.blob), box = $("#cutin"), el = new Image();
   el.src = url; try{ await el.decode(); }catch(e){}
+  if(myGen !== DIRECT_GEN){ URL.revokeObjectURL(url); return; }
   el.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";
   box.innerHTML = ""; box.appendChild(el); box.style.display = "block"; $("#board").classList.add("cutting");
   STAGE.webpHide = (STAGE.webpHide || 0) + 1;
   const ms = Math.min(got.ms, TS(got.ms));
   fxlog("WEBP", path, "ms", got.ms, "(units hidden)");
-  await new Promise(r => setTimeout(r, Math.max(0, ms)));
-  STAGE.webpHide = Math.max(0, STAGE.webpHide - 1);
-  if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
-  URL.revokeObjectURL(url);
-  if(!box.childElementCount) $("#board").classList.remove("cutting");
+  await new Promise(resolve => {
+    let done = false, tm = 0;
+    const cleanup = () => {
+      if(done) return; done = true;
+      clearTimeout(tm);
+      CUTIN_ABORT.delete(cleanup);
+      STAGE.webpHide = Math.max(0, (STAGE.webpHide || 0) - 1);
+      if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
+      URL.revokeObjectURL(url);
+      if(!box.childElementCount) $("#board").classList.remove("cutting");
+      resolve();
+    };
+    CUTIN_ABORT.add(cleanup);
+    tm = setTimeout(cleanup, Math.max(0, ms));
+  });
 }
 function showCutin(a){
   if(!cutinUi(a)) return null;
   const art = ART.scene && ART.scene.members[a.uid]; if(!art || !art.cutin || !art.cutin_ms) return null;
+  const myGen = DIRECT_GEN;
   const pending = CUTIN_BLOBS[art.cutin] || (preloadCutins(), CUTIN_BLOBS[art.cutin]);
   return (async () => {
     const blob = await Promise.race([pending, new Promise(r => setTimeout(() => r(null), 2500))]);
-    if(!blob) return;
-    const url = URL.createObjectURL(blob), box = $("#cutin"), img = new Image();   // a fresh URL restarts the animation
-    img.src = url; try{ await img.decode(); }catch(e){}
-    img.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";   // 720-high design screen inside the letterbox
-    box.innerHTML = ""; box.appendChild(img); box.style.display = "block"; $("#board").classList.add("cutting");
+    if(myGen !== DIRECT_GEN || !blob) return;
+    const url = URL.createObjectURL(blob), box = $("#cutin"), el = new Image();   // a fresh URL restarts the animation
+    el.src = url; try{ await el.decode(); }catch(e){}
+    if(myGen !== DIRECT_GEN){ URL.revokeObjectURL(url); return; }
+    el.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";   // 720-high design screen inside the letterbox
+    box.innerHTML = ""; box.appendChild(el); box.style.display = "block"; $("#board").classList.add("cutting");
     const ms = Math.min(art.cutin_ms, TS(art.cutin_ms));
-    setTimeout(() => { if(box.contains(img)){ box.style.display = "none"; box.innerHTML = ""; } URL.revokeObjectURL(url);
-      if(!box.childElementCount) $("#board").classList.remove("cutting"); }, ms);
-    await new Promise(r => setTimeout(r, Math.max(0, ms - 67)));
+    await new Promise(resolve => {
+      let hid = false, resolved = false, tmHide = 0, tmRes = 0;
+      const hide = () => {
+        if(hid) return; hid = true;
+        clearTimeout(tmHide);
+        if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
+        URL.revokeObjectURL(url);
+        if(!box.childElementCount) $("#board").classList.remove("cutting");
+      };
+      const wake = () => {
+        if(resolved) return; resolved = true;
+        clearTimeout(tmRes);
+        resolve();
+      };
+      const abort = () => {
+        CUTIN_ABORT.delete(abort);
+        hide();
+        wake();
+      };
+      CUTIN_ABORT.add(abort);
+      tmHide = setTimeout(() => { CUTIN_ABORT.delete(abort); hide(); }, ms);
+      tmRes = setTimeout(wake, Math.max(0, ms - 67));
+    });
   })();
 }
 // ---- BG_BLEND / COLOR_BLEND (EV-042, EV-147): AninodeComponentUnited.bgBlend → dimEffectForBG, colorBlend →
@@ -3990,6 +2743,7 @@ function makeBurstDmgEv(tgt, a){
   return {kind: "damage", text: `${a.count}× hits`, data: {...a.last, ...(a.firstOldHp != null ? {old_hp: a.firstOldHp} : {}), ...(a.firstOldSh != null ? {old_shield: a.firstOldSh} : {}), target: tgt, amount: a.amount, blocked: a.blocked, crit: a.crit, burst: a.count}};
 }
 async function direct(act, artOf, rest){
+  const myGen = DIRECT_GEN;
   // action_card_exhibit (EV-169): pushed before the triggered skill resolves; playActionToken hands it to the deck UI
   // (runQueuedTask) and completes the action at once, so the skill plays on while the card is shown
   // Deduplicate repeated exhibit animations in long trigger chains (e.g. 300+ Engraved Malice draws)
@@ -4034,13 +2788,15 @@ async function direct(act, artOf, rest){
     }
     const tickMs = Math.max(16, Math.min(100, Math.round(800 / Math.max(1, Math.min(ticks, 24)))));
     for(let i = 0; i < evs.length; i++){
+      if(myGen !== DIRECT_GEN) return;
       const e = evs[i];
       if(e.kind === "damage"){
         const grp = [e];
         while(i + 1 < evs.length && evs[i + 1].kind === "damage" && isExtra(evs[i + 1])) grp.push(evs[++i]);
         showVolley({targets:new Set(grp.map(x => (x.data || {}).target)), events:grp}); await FX.wait(tickMs);
+        if(myGen !== DIRECT_GEN) return;
       }
-      else if(e.kind === "kill"){ showEvents([e]); await FX.wait(300); }
+      else if(e.kind === "kill"){ showEvents([e]); await FX.wait(300); if(myGen !== DIRECT_GEN) return; }
       else if(e.kind === "wave" && !/appears|begins/.test(e.text || "")) {}   // "cleared" / "fell": the board changes when the next wave spawns
       else if(e.kind === "wave"){
         // B41 (U82): the new wave enters and is loaded BEFORE the rest of the step plays -- an effect that kills it at
@@ -4100,7 +2856,7 @@ async function direct(act, artOf, rest){
       }
       vs.forEach(showVolley); showEvents(other); return;
     }
-    motion = art.motion || (art.cat === "atk" || act.extra ? "attack" : "buff");
+    motion = (d.preset && d.preset !== "none" ? d.preset : "") || art.motion || (art.cat === "atk" || act.extra ? "attack" : "buff");
   } else if(act.kind === "trig"){
     owner = liveUnit(d.by);                     // USE_CHAIN_SKILL: owner = the caster, motion = operation_trigger_motion_type
     motion = d.motion;
@@ -4110,9 +2866,9 @@ async function direct(act, artOf, rest){
     motion = d.motion;
     if(!motion){
       TIPHERA_READY = null;
-      if(d.model_change && d.model_id) await swapMonsterModel(d.unit, d);
+      if(d.model_change && d.model_id){ await swapMonsterModel(d.unit, d); if(myGen !== DIRECT_GEN) return; }
       else if(d.phase != null && owner && !owner.dead){
-        if(d.cmdset && owner.cmdset !== d.cmdset) await pushCmdSet(owner, d.cmdset);
+        if(d.cmdset && owner.cmdset !== d.cmdset){ await pushCmdSet(owner, d.cmdset); if(myGen !== DIRECT_GEN) return; }
         if(d.stance && owner.stance !== d.stance){ setMonsterStance(owner, d.stance); if(!owner.busy && !owner.down) idleOf(owner); }
         if(d.skin && (owner.skin || "default") !== d.skin) applySkin(owner, d.skin);
       }
@@ -4145,12 +2901,15 @@ async function direct(act, artOf, rest){
   // out and holds input; nothing else is queued behind it until its play command has completed, then the UI returns
   const excl = isMonster(owner) ? (FX.hideUiSet && FX.hideUiSet(owner, motion) ? motion + ": hide_battle_ui" : null) : FX.exclusiveSet(owner, motion);
   if(excl){
-    for(let w = 0; owner.busy && w < 1000; w += 16) await FX.wait(16);
+    for(let w = 0; owner.busy && w < 1000 && myGen === DIRECT_GEN; w += 16) await FX.wait(16);
+    if(myGen !== DIRECT_GEN) return;
     $("#board").classList.add("slideout"); EXCL.n++; if(LOCK.anim === 0) LOCK.since = performance.now(); LOCK.anim++; updateLock();
     fxlog("EXCLUSIVE skill:", owner.uid, motion, "(" + excl + ") -- battle UI out, input held until its play command completes");
   }
   let exclDone = false;
-  const exclEnd = why => { if(!excl || exclDone) return; exclDone = true; EXCL.n = Math.max(0, EXCL.n - 1);
+  const exclEnd = why => { if(!excl || exclDone) return; exclDone = true;
+    if(myGen !== DIRECT_GEN) return;
+    EXCL.n = Math.max(0, EXCL.n - 1);
     if(EXCL.n === 0) $("#board").classList.remove("slideout"); LOCK.anim = Math.max(0, LOCK.anim - 1); updateLock();
     FX.camLoop();                               // onUseSkill: SLIDE_IN_UI + playLoopCamAnimation
     fxlog("EXCLUSIVE skill over (" + why + "): battle UI back", owner.uid, motion); };
@@ -4167,7 +2926,8 @@ async function direct(act, artOf, rest){
     // findCurrentActionTargets for a loop hit (close combat approaches that volley's target, EV-161)
     volleyTargets:j => { const v = vs[j]; if(!v || !v.targets || !v.targets.length) return null;
       const l = v.targets.flatMap(t => t === "party" ? partyActors() : [liveUnit(t)]).filter(Boolean); return l.length ? l : null; },
-    onHit:(n, part) => { if(!otherShown){ otherShown = true; showEvents(other, {motion}); }
+    onHit:(n, part) => { if(myGen !== DIRECT_GEN) return;
+      if(!otherShown){ otherShown = true; showEvents(other, {motion}); }
       fxlog(n ? n.etty : "hit", part ? `piece ${part.i + 1}/${part.n}` : "", "volley", i + 1, "/", vs.length);
       if(part && part.n > 1){ const v = vs[i]; if(!v) return; showVolley(v, part); if(part.i === part.n - 1) i++; return; }   // DAMAGE piece
       const v = vs[i++]; if(v) showVolley(v); }});
@@ -4187,8 +2947,10 @@ async function direct(act, artOf, rest){
   try{ full = FX.perform(owner, motion, ctx, Math.max(1, vs.length)); }catch(e){ console.error(e); full = Promise.resolve(); full.basic = full; }
   const tail = (async () => {
     try{ await full; }catch(e){ console.error(e); }
+    if(myGen !== DIRECT_GEN) return;
     exclEnd("motion over");                     // safety: never leave the UI out / input held
-    while(i < vs.length){ ctx.onHit(); await FX.wait(150); }
+    while(i < vs.length){ if(myGen !== DIRECT_GEN) return; ctx.onHit(); await FX.wait(150); }
+    if(myGen !== DIRECT_GEN) return;
     if(!otherShown){ otherShown = true; showEvents(other, {motion}); }
     STAGE.acting = Math.max(0, STAGE.acting - 1);
     if(STAGE.acting === 0){
@@ -4202,10 +2964,10 @@ async function direct(act, artOf, rest){
         fxlog("STANDBY released at action end (hideStriker)"); }
       if(STAGE.ready && !STAGE.readyFor && !STAGE.ready.firing && !STAGE.ready.fading) STAGE.ready.out = true;
     }
-    if(owner.actGen !== myAct) return;          // a newer action has this unit now
+    if(owner.actGen !== myAct || myGen !== DIRECT_GEN) return;          // a newer action has this unit now
     owner.busy = false;
     // playEndMotion skipped the end: the follow-up action takes the unit over; idle only if nothing did (safety)
-    if(skipEnd){ await FX.wait(600); if(owner.actGen !== myAct) return; fxlog("END skipped but no follow-up took", owner.uid, "over: idle (safety)"); }
+    if(skipEnd){ await FX.wait(600); if(owner.actGen !== myAct || myGen !== DIRECT_GEN) return; fxlog("END skipped but no follow-up took", owner.uid, "over: idle (safety)"); }
     if(owner.outcome){
       const ok = owner.outcome === "win_collapsed" ? "win" : owner.outcome;
       if(!/^(victory|death)(_ready)?$/.test(actorTrackAnim(owner))) playActorOutcome(owner, ok, INSTANT(), true);
@@ -4218,9 +2980,11 @@ async function direct(act, artOf, rest){
   // onUseSkill (EV-153 / EV-160): `await animationCommand(play)` -> SLIDE_IN_UI (exclusive skill) -> waitForBasicEvents ->
   // the action is over. So the UI comes back when the play command completes, the queue moves on after the action hits
   try{ await (full.play || full.basic); }catch(e){ console.error(e); }
+  if(myGen !== DIRECT_GEN) return;
   if(!otherShown && vs.length === 0){ otherShown = true; showEvents(other, {motion}); }
   exclEnd("play command complete");
   try{ await full.basic; }catch(e){ console.error(e); }
+  if(myGen !== DIRECT_GEN) return;
   if(tipGen === DIRECT_GEN && tip && plan && plan.ready && (skipEnd || !plan.end))
     TIPHERA_READY = {owner:owner.uid, ready:plan.ready, time:FX.clock.t};
   fxlog("ACTION play command complete + basic events done; queue moves on", owner.uid, motion);
@@ -4232,15 +2996,76 @@ let directing = Promise.resolve();
 let DIRECT_GEN = 0;
 function stopDirecting(){
   DIRECT_GEN++;
+  bannerTok++;
   STAGE.holder = null;
+  STAGE.playing = null;
+  STAGE.acting = 0;
+  STAGE.tails = [];
+  STAGE.standbyP = null;
   TIPHERA_READY = null;
   directing = Promise.resolve();
-  if(STAGE.view) for(const a of STAGE.view.actors || []){ a._sysFxLoops = null; a._sysFxOnce = null; a.outcome = null; }
+  if(typeof HAND !== "undefined" && HAND.closePicker) HAND.closePicker(false);
+  const pickDlg = $("#pick");
+  if(pickDlg && pickDlg.open) pickDlg.close();
+  PICK.key = null; PICK.cancelled = false;
+  cutinAbort();
+  retractReady(true);
+  EXH.cur.forEach(x => x.remove()); EXH.cur = [];
+  if(typeof SND !== "undefined" && SND.stopBattleSfx) SND.stopBattleSfx();
   if(typeof FX !== "undefined" && FX.abortAll) FX.abortAll();
+  if(STAGE.view){
+    for(const a of STAGE.view.actors || []){
+      if(!a || a.removed) continue;
+      a._sysFxLoops = null; a._sysFxOnce = null; a._auraLoops = null; a._fxMap = null;
+      a.bl = null; a.stopUntil = 0; a.tick = null;
+      if(a.dir){ a.dir.cmdGen++; a.dir.actGen = (a.dir.actGen || 0) + 1; a.dir.effects = {}; a.dir.cmdLoops = []; }
+      if(a.kind === "bg"){
+        a.visible = true;
+        const t = a.baseTint;
+        if(t) a.skel.color.set(t[0], t[1], t[2], 1); else a.skel.color.set(1, 1, 1, 1);
+        if(a.baseAnim){
+          const cur = a.state.getCurrent(0);
+          if(!cur || !cur.animation || cur.animation.name !== a.baseAnim || cur.loop !== a.baseLoop){
+            a.skel.setToSetupPose();
+            a.state.setAnimation(0, a.baseAnim, a.baseLoop);
+          }
+        }
+      } else if(a.kind === "member" || a.kind === "monster"){
+        a.busy = false; a.outcome = null; a.actGen = (a.actGen || 0) + 1;
+        a.cc = null; a.ccHidden = false; a.pathOff = null; a.shadowK = 1; a.clip = null; a.screen = false;
+        if(a.baseZ != null) a.z = a.baseZ;
+        if(a.home && a.skel){
+          a.skel.x = a.home.x; a.skel.y = a.home.y; a.skel.scaleX = a.home.sx; a.skel.scaleY = a.home.sy;
+          const rb = a.skel.getRootBone && a.skel.getRootBone();
+          if(rb) rb.rotation = a.baseRot || 0;
+        }
+        if(a.skel){
+          const t = a.baseTint;
+          if(t) a.skel.color.set(t[0], t[1], t[2], 1); else a.skel.color.set(1, 1, 1, 1);
+          const wantSkin = a.skin || "default";
+          if(a.skel.skin && a.skel.skin.name !== wantSkin) applySkin(a, wantSkin);
+        }
+        if(!a.dead){
+          a.visible = true;
+          if(a.dir){
+            if(a.state && a.state.clearTracks) a.state.clearTracks();
+            if(a.skel) a.skel.setToSetupPose();
+            if(a.down) halfDeathPose(a, true, true);
+            else idleOf(a);
+          }
+        }
+      }
+    }
+  }
+  if(STAGE.over){ STAGE.over.actors.slice().forEach(x => STAGE.over.remove(x)); STAGE.overClear = true; }
+  CFX.clear = true;
+  GLOW.clear = true;
   PENDING_KILL.clear();
   VHUD = null;
-  LOCK.anim = 0; EXCL.n = 0; $("#board").classList.remove("slideout");
-  document.querySelectorAll("#board > .float").forEach(f => f.remove());
+  LOCK.inflight = false;
+  LOCK.anim = 0; EXCL.n = 0;
+  $("#board").classList.remove("slideout", "hudoff", "cutting");
+  document.querySelectorAll("#board > .float, #board > .htrail").forEach(f => f.remove());
   dropCardActor(); drawCardFace(0);
   updateLock();
 }
@@ -4436,11 +3261,12 @@ function dropCardActor(){ clearLive(); if(STAGE.cardActor){ STAGE.face.remove(ST
 // its loop effect is deleted by the command, and the model is removed when the motion ends
 function fireReady(cat){
   const a = STAGE.ready; if(!a || a.firing) return;
+  const myGen = DIRECT_GEN;
   a.out = false; a.firing = true; a.slide = Math.max(a.slide, 1);
   const cmd = (a.dir && a.dir.srmd.command) || {};
   const name = cat === "atk" ? (cmd.card_attack || a.data.findAnimation("card_attack") ? "card_attack" : "card_casting")
                              : (cmd.card_casting || a.data.findAnimation("card_casting") ? "card_casting" : "card_attack");
-  const done = () => { if(a.standbyHold) return; a.firing = false; a.fading = true; };   // short fade, then removed (drawOverlay)
+  const done = () => { if(myGen !== DIRECT_GEN || a.standbyHold || a.removed) return; a.firing = false; a.fading = true; };   // short fade, then removed (drawOverlay)
   (cmd[name] ? FX.run(a, name, dctx()) : FX.wait(playSeq(a, [name], null) * 1000)).then(done, done);
 }
 let lastPlayedCat = "";
@@ -4466,21 +3292,25 @@ function standbyOn(a, n){
   return FX.wait(ms);
 }
 async function standbyUp(a, n){
+  const myGen = DIRECT_GEN;
   const ms = Math.max(0, +n.duration || 0), mart = ART.scene && ART.scene.members[a.uid];
   let r = STAGE.ready && STAGE.ready.owner === a.uid && !STAGE.ready.removed ? STAGE.ready : null;
   if(!r && mart && mart.ready){
     try{
       if(STAGE.ready) killReady(STAGE.ready);
       r = await STAGE.over.actor(mart.ready, {anim:"b_idle", z:0});
+      if(myGen !== DIRECT_GEN){ STAGE.over.remove(r); return null; }
       r.slide = 0; r.owner = a.uid; r.isReady = true; r.slideRate = 1 / 0.15;   // callStriker: appear(150 ms)
       const off = new spine.Vector2(), size = new spine.Vector2(); r.skel.getBounds(off, size, []);
       r.bounds = {x:off.x, y:off.y, w:size.x, h:size.y};
       const dir = await FX.attach(r, mart.id, "ready");
+      if(myGen !== DIRECT_GEN){ STAGE.over.remove(r); return null; }
       r.standby = dir.srmd.standby_x || dir.srmd.standby_y ? [dir.srmd.standby_x, dir.srmd.standby_y] : null;
       r.mscale = dir.srmd.scale || 1;
       STAGE.ready = r;
     }catch(e){ console.warn(e); r = null; }
   }
+  if(myGen !== DIRECT_GEN) return null;
   if(r){ r.standbyHold = true; r.firing = true; r.out = false; r.fading = false; r.fadeA = 1; r.fadeMs = 0; }
   fxlog("STANDBY_ON", a.uid, r ? "model up" : "no battle-ready model", "ms", ms);
   if(!r) console.info("FX: STANDBY_ON without a battle-ready model for", a.uid);
@@ -4498,7 +3328,7 @@ function drawOverlay(dt){
   if(!v) return;
   if(!a && !v.actors.length && !STAGE.overClear) return;
   STAGE.overClear = !!(a || v.actors.length);
-  const [W, H] = v.resize(), board = $("#board").getBoundingClientRect();
+  const [W, H] = v.resize();
   if(a && a.bounds){
     a.slide = Math.max(0, Math.min(1, a.slide + (a.out ? -dt * 5 : dt * (a.slideRate || 4.5))));
     const ease = 1 - Math.pow(1 - a.slide, 3);
@@ -4716,6 +3546,7 @@ function syncGlow(s){
   const v = glowView(); if(!v || !s || !s.hand) return;
   const want = new Map(s.hand.filter(h => h.outline && h.outline.length).map(h => [h.uid, h.outline]));
   for(const [uid, fx] of GLOW.fx){
+    if(!fx.alive){ GLOW.fx.delete(uid); GLOW.why.delete(uid); continue; }
     if(want.has(uid)) continue;
     // stop = its emitters stop and the particles already out fly on and fade: keep drawing it until it is gone
     // (B57: deleting it here stopped the redraws, so the last frame -- the rising sparks -- stayed on the canvas)
@@ -4835,7 +3666,8 @@ function cardHtml(c, big){
                     : `<div class="egc l" style="background:${EGO_COLOR[ego]}"></div><div class="egc r" style="background:${EGO_COLOR[ego]}"></div>`;
   const deco = ART.ok && rar !== "common" ? `<img class="deco" src="${img("card/card_deco_rarity_" + rar + ".sct")}">` : "";
   const rarImg = ART.ok ? `<img class="rar" src="${img("card/card_rarity_" + rar + ".sct")}">` : "";
-  const icon = ART.ok ? `<img src="${img("card/icon_category_card_" + (cat === "atk" ? "atk" : cat === "power" ? "power" : cat === "curse" ? "curse" : "skill") + ".sct")}">` : "";
+  const iconCat = (cat === "atk" || cat === "power" || cat === "curse" || cat === "abnorm" || cat === "cook1" || cat === "cook2" || cat === "cook3") ? cat : "skill";
+  const icon = ART.ok ? `<img src="${img("card/icon_category_card_" + iconCat + ".sct")}">` : "";
   const div = cardDivineInfo(c, false);
   const ldDiv = !div ? cardDivineInfo(c, true) : null;
   const crestTitle = div ? `${div.title || (div.god_name + "’s Epiphany")}${div.plain ? ": " + div.plain : ""}`
@@ -4855,7 +3687,7 @@ function cardHtml(c, big){
     <div class="cost ${c.cost != null && !(c.x_cost || +c.cost < 0 || +c.base_cost < 0) ? (c.cost < c.base_cost ? "mod" : (c.cost > c.base_cost ? "up" : "")) : ""}">${c.cost == null ? "" : (+c.cost === -2 || +c.base_cost === -2) ? "—" : (c.x_cost || +c.cost === -1) ? "X" : c.cost}</div>
     <div class="ttl"><b>${esc(c.name)}</b><span>${icon}${esc(CAT_LABEL[cat] || cat)}</span></div>
     <div class="who">${esc(c.owner_name)}${c.created ? " · created" : ""}</div>
-    <div class="badges">${c.recall_left ? `<span class="b-rec" title="Retrieve: returns to hand ${c.recall_left} more time(s)">RETRIEVE ×${c.recall_left}</span>` : ""}${c.recall_reserved ? `<span class="b-rec">RETURNS NEXT TURN</span>` : ""}${c.linked ? `<span class="b-link" title="Linked: using a Linked card discards every other Linked card in hand">LINKED</span>` : ""}${c.collapse ? `<span class="b-col" title="Mental Breakdown card${c.collapse.replaces ? " (replaces " + esc(c.collapse.replaces) + ")" : ""}: use ${(c.collapse.used || 0) + 1} of ${c.collapse.need}">BREAKDOWN ${(c.collapse.used || 0) + 1}/${c.collapse.need}</span>` : ""}${(c.debuffs || []).length ? `<span class="b-cdb" title="Card debuffs: ${esc(c.debuffs.join(", "))}">DEBUFF ×${c.debuffs.length}</span>` : ""}${c.bind_max ? `<span class="b-bind${bindVal >= c.bind_max ? " max" : ""}" title="Bind stacks: ${bindVal} of ${c.bind_max}">Bind ${bindVal}/${c.bind_max}</span>` : ""}${c.retained ? "<span>Retain</span>" : ""}${c.inspired ? "<span>Inspired</span>" : ""}${c.tipera ? `<span class="b-fu" title="Form Upgrade: ${c.tipera.count} of ${c.tipera.max} stacks (each +100% to a random effect until played)">Form Upgrade ${c.tipera.count}/${c.tipera.max}</span>` : ""}${c.olga ? `<span class="b-olga" title="Rapacity: ${c.olga.count} of ${c.olga.max} (+1 each time a card applies Fracture or Agony; Reckoning deals +20% base damage per stack, then resets it)">Rapacity ${c.olga.count}/${c.olga.max}</span>` : ""}${c.removed_effs ? `<span class="b-rm" title="Duplicate: ${c.removed_effs} effect(s) of this card were removed and will not activate">${c.removed_effs} EFFECT${c.removed_effs > 1 ? "S" : ""} REMOVED</span>` : ""}${c.exhaust_left ? `<span title="${c.exhaust_left > 1 ? `Exhausted after ${c.exhaust_left} more uses` : "Exhausted when used"}">${exhaustLabel(c)}</span>` : ""}</div>
+    <div class="badges">${c.recall_left ? `<span class="b-rec" title="Retrieve: returns to hand ${c.recall_left} more time(s)">RETRIEVE ×${c.recall_left}</span>` : ""}${c.recall_reserved ? `<span class="b-rec">RETURNS NEXT TURN</span>` : ""}${c.linked ? `<span class="b-link" title="Linked: using a Linked card discards every other Linked card in hand">LINKED</span>` : ""}${c.collapse ? `<span class="b-col" title="Mental Breakdown card${c.collapse.replaces ? " (replaces " + esc(c.collapse.replaces) + ")" : ""}: use ${(c.collapse.used || 0) + 1} of ${c.collapse.need}">BREAKDOWN ${(c.collapse.used || 0) + 1}/${c.collapse.need}</span>` : ""}${(c.debuffs || []).length ? `<span class="b-cdb" title="Card debuffs: ${esc(c.debuffs.join(", "))}">DEBUFF ×${c.debuffs.length}</span>` : ""}${c.bind_max ? `<span class="b-bind${bindVal >= c.bind_max ? " max" : ""}" title="Bind stacks: ${bindVal} of ${c.bind_max}">Bind ${bindVal}/${c.bind_max}</span>` : ""}${c.retained ? "<span>Retain</span>" : ""}${c.inspired ? "<span>Inspired</span>" : ""}${c.tipera ? `<span class="b-fu" title="Form Upgrade: ${c.tipera.count} of ${c.tipera.max} stacks (each +100% to a random effect until played)">Form Upgrade ${c.tipera.count}/${c.tipera.max}</span>` : ""}${c.olga ? `<span class="b-olga" title="Rapacity: ${c.olga.count} of ${c.olga.max} (+1 each time a card applies Fracture or Agony; Reckoning deals +20% base damage per stack, then resets it)">Rapacity ${c.olga.count}/${c.olga.max}</span>` : ""}${c.cook ? `<span class="b-cook" title="Dish stack: course ${c.cook.order} of ${c.cook.total}">Dish ${c.cook.order}/${c.cook.total}</span>` : ""}${c.removed_effs ? `<span class="b-rm" title="Duplicate: ${c.removed_effs} effect(s) of this card were removed and will not activate">${c.removed_effs} EFFECT${c.removed_effs > 1 ? "S" : ""} REMOVED</span>` : ""}${c.exhaust_left ? `<span title="${c.exhaust_left > 1 ? `Exhausted after ${c.exhaust_left} more uses` : "Exhausted when used"}">${exhaustLabel(c)}</span>` : ""}</div>
     <div class="desc">${descHtml}</div></div>`;
 }
 
@@ -5126,8 +3958,9 @@ function syncCardTargetDescs(){
     el.classList.toggle("aim-live", !!tUid);
     // Keep hover tooltip text in sync if this card uses TIPS
     const tid = el.dataset && el.dataset.tip;
-    if(tid && typeof TIPS !== "undefined" && Array.isArray(TIPS[tid]) && TIPS[tid][0]){
-      TIPS[tid][0].desc = html;
+    if(tid && typeof TIPS !== "undefined"){
+      const list = TIPS.get(+tid);
+      if(Array.isArray(list) && list[0]) list[0].desc = html;
     }
   };
   const handByUid = new Map((S.hand || []).map(c => [String(c.uid), c]));
@@ -5227,7 +4060,7 @@ function clickEgo(slot){
 }
 function playSel(target){ if(!sel || busy()) return;
   if(!sel.ego){ const c = S.hand.find(x => x.uid === sel.uid); if(!c || !c.playable){ if(c) $("#err").textContent = whyNot(c); sel = null; render(S, false); return; } } lastPlayedCat = (sel.art && sel.art.cat) || "";
-  const noMot = !sel.ego && cardHasNoMotion(sel);
+  const noMot = sel.ego ? Boolean(sel.choice) : cardHasNoMotion(sel);
   STAGE.playing = noMot ? null : sel.owner;
   if(sel.ego){ if(ART.ok && !sel.choice) fireReady(lastPlayedCat); const a = {type:"ego", slot:sel.slot, owner:sel.owner}; if(target) a.target = target; act(a); return; }
   if(ART.ok && !noMot) fireReady(lastPlayedCat);   // the cut-in reacts on release, before the server answers
@@ -5358,11 +4191,28 @@ function copyTrace(btn){
     btn._ct = setTimeout(() => { btn.textContent = o; }, 900);
   }).catch(() => {});
 }
+const _LOG_DMG_K = ["k-damage", "k-break", "k-kill", "k-turn"];
+const _LOG_CARD_K = ["k-card", "k-ego", "k-damage", "k-break", "k-collapse", "k-kill", "k-shield", "k-heal", "k-turn"];
+const _LOG_TURN_K = ["k-turn", "k-battle", "k-wave", "k-phase", "k-break", "k-kill"];
+const _LOG_COMBAT_HIDE = ["k-status", "k-draw", "k-discard"];
 function _updateLogCount(){
-  const el = $("#logList"), badge = $("#logCount"); if(!el || !badge) return;
+  const el = $("#logList"), badge = $("#logCount"), tab = $("#t-log"); if(!el || !badge) return;
   const tot = (S && Array.isArray(S.log)) ? S.log.length : el.children.length;
+  const tc = tab && tab.classList;
+  const mode = tc ? (tc.contains("f-damage") ? 1 : tc.contains("f-cards") ? 2 : tc.contains("f-turns") ? 3 : tc.contains("f-combat") ? 4 : 0) : 0;
   let vis = 0;
-  for(const r of el.children){ if(r.dataset && r.dataset.logMore) continue; if(getComputedStyle(r).display !== "none") vis++; }
+  for(const r of el.children){
+    if(r.dataset && r.dataset.logMore) continue;
+    if(r.style.display === "none") continue;
+    if(mode){
+      const cl = r.classList;
+      if(mode === 1 && !_LOG_DMG_K.some(c => cl.contains(c))) continue;
+      if(mode === 2 && !_LOG_CARD_K.some(c => cl.contains(c))) continue;
+      if(mode === 3 && !_LOG_TURN_K.some(c => cl.contains(c))) continue;
+      if(mode === 4 && _LOG_COMBAT_HIDE.some(c => cl.contains(c))) continue;
+    }
+    vis++;
+  }
   badge.textContent = tot ? (vis === tot ? `${tot}` : `${vis}/${tot}`) : "";
 }
 function filterLogSearch(q){
@@ -5483,10 +4333,12 @@ function openSideTab(t){
 }
 // B3 (U38): piles show the real cards (art, cost, live text, keyword tooltips) -- GET api/pile/<name>
 const PILE = {k: "draw", cards: [], seq: 0};
-const PILE_LABEL = {draw: "Draw pile", graveyard: "Graveyard", exhaust: "Exhausted", used: "Used this turn", removed: "Removed"};
+const PILE_LABEL = {draw: "Draw pile", graveyard: "Graveyard", exhaust: "Exhausted", used: "Used this turn", cook: "Dishes", removed: "Removed"};
 const PILE_NOTE = {draw: "Sorted by cost and name: the order you will draw in stays hidden, like in game.",
   graveyard: "Oldest first. Shuffled back into the draw pile when it runs out.", exhaust: "Gone for this battle.",
-  used: "Played this turn: not drawable or reshuffled; goes to the graveyard at turn end.", removed: "Taken out of the battle by an effect."};
+  used: "Played this turn: not drawable or reshuffled; goes to the graveyard at turn end.",
+  cook: "Combined Dish stack: served in ascending course order at the start of each turn.",
+  removed: "Taken out of the battle by an effect."};
 async function showPile(k){
   PILE.k = k;
   const d = $("#pileDlg"); if(!d.open){ d.appendChild($("#tip")); d.showModal(); }
@@ -5495,8 +4347,9 @@ async function showPile(k){
   PILE.cards = j.cards || []; paintPile();
 }
 function paintPileTabs(){
-  const n = {draw: S.piles.draw, graveyard: S.piles.graveyard, exhaust: S.piles.exhaust, used: S.piles.used, removed: S.piles.removed || 0};
-  $("#pileTabs").innerHTML = Object.keys(PILE_LABEL).map(k => `<button class="${k === PILE.k ? "on" : ""}" onclick="showPile('${k}')">${PILE_LABEL[k]} (${n[k] || 0})</button>`).join("");
+  const n = {draw: S.piles.draw, graveyard: S.piles.graveyard, exhaust: S.piles.exhaust, used: S.piles.used, cook: S.piles.cook || 0, removed: S.piles.removed || 0};
+  const keys = Object.keys(PILE_LABEL).filter(k => k !== "cook" || n.cook > 0 || PILE.k === "cook");
+  $("#pileTabs").innerHTML = keys.map(k => `<button class="${k === PILE.k ? "on" : ""}" onclick="showPile('${k}')">${PILE_LABEL[k]} (${n[k] || 0})</button>`).join("");
   const who = $("#pileWho"), cur = who.value;
   who.innerHTML = `<option value="">Everyone</option>` + S.members.map(m => `<option value="${m.uid}">${esc(m.name)}</option>`).join("");
   who.value = S.members.some(m => m.uid === cur) ? cur : "";
@@ -5535,6 +4388,7 @@ document.addEventListener("keydown", e => { if(e.key === "\\" && !/INPUT|TEXTARE
 function renderSlots(){
   // B36-6: the Team tab is the game's team-slot cards + the selected member's settings (static/teamui.js)
   TEAMUI.render();
+  scheduleSetupSave();
 }
 function stripMarkup(t){ return String(t || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "").replace(/\[\/?[a-z]+[^\]]*\]/gi, "").replace(/\$([^$]*?)(?:#\d+)?\$/g, "$1").replace(/[\^$]/g, ""); }
 function epiLabel(m){
@@ -5553,6 +4407,11 @@ function setupNow(){
           seed: +$("#seed").value, crit_mode: $("#crit").value, dummy: $("#dummy").checked, stress: $("#stress").checked,
           rage: $("#rage").checked, preset: $("#preset").checked, immortal: !!($("#labImmortal") && $("#labImmortal").checked), fixseed: $("#fixseed").checked};
 }
+let _setupSaveTimer = 0;
+function scheduleSetupSave(){
+  if(_setupSaveTimer) clearTimeout(_setupSaveTimer);
+  _setupSaveTimer = setTimeout(() => { _setupSaveTimer = 0; setupSave(); }, 400);
+}
 function setupSave(){
   if(!team || !META) return;
   try{
@@ -5560,7 +4419,9 @@ function setupSave(){
     if(j !== localStorage.getItem(SETUP_KEY)){ localStorage.setItem(SETUP_KEY, j); const el = $("#setupSaved"); if(el) el.textContent = "auto-saved in this browser"; }
   }catch(_){}
 }
-setInterval(setupSave, 1500);
+document.addEventListener("change", e => { if(e.target && e.target.closest && e.target.closest("#side,dialog")) scheduleSetupSave(); }, true);
+document.addEventListener("input", e => { if(e.target && e.target.closest && e.target.closest("#t-setup,#t-lab,dialog")) scheduleSetupSave(); }, true);
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "hidden") setupSave(); });
 window.addEventListener("beforeunload", setupSave);
 function _cleanSetupVal(v){
   if(typeof v === "string") return v.replace(/[<>\"]/g, "");
@@ -5780,7 +4641,7 @@ $("#pick").addEventListener("cancel", ev => {
 function pickConfirm(){
   const p = S && S.pending; if(!p) return;
   const a = Object.assign({}, p.action); a.picks = (a.picks || []).concat([PICK.sel.slice()]);
-  if(a.type === "ego" && ART.ok) fireReady(lastPlayedCat);
+  if(a.type === "ego"){ STAGE.playing = a.owner || null; if(ART.ok) fireReady(lastPlayedCat); }
   $("#pick").close(); act(a);
 }
 function pickCancel(){
@@ -6194,7 +5055,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   b.classList.add("on"); $("#t-" + b.dataset.t).classList.add("on");
   if(b.dataset.t === "stats") refreshStats();
   if(b.dataset.t === "compare" && typeof syncCompareUI === "function" && S) syncCompareUI(S);
-  if(b.dataset.t === "lab" && typeof ensureLabStatuses === "function") ensureLabStatuses();
+  if(b.dataset.t === "lab"){ if(typeof ensureLabStatuses === "function") ensureLabStatuses(); if(typeof syncLabReplay === "function" && S) syncLabReplay(S); }
 });
 function showTab(t){ const b = document.querySelector(`.tabs button[data-t="${t}"]`); if(b) b.onclick(); }
 
@@ -6435,7 +5296,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.2.9"), import("./rigby-adapter.mjs?v=0.2.9")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.0"), import("./rigby-adapter.mjs?v=0.3.0")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

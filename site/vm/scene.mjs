@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.2.9';
+import { lst, num } from './catalog.mjs?v=0.3.0';
 import {
   battleRow,
   challengeSource,
@@ -15,10 +15,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.2.9';
-import { storyStages } from './roster.mjs?v=0.2.9';
-
-export { templateId };
+} from './stages.mjs?v=0.3.0';
+import { storyStages } from './roster.mjs?v=0.3.0';
 
 const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',
@@ -29,6 +27,7 @@ const RARITY_MAP = {
 const CATEGORY_MAP = {
   CARD_ATK: 'atk', CARD_SKILL: 'skill', CARD_POWER: 'power', CARD_CURSE: 'curse',
   CARD_ABNORM: 'abnorm', CARD_POTION: 'potion', CARD_COLLAPSE: 'collapse',
+  CARD_COOK1: 'cook1', CARD_COOK2: 'cook2', CARD_COOK3: 'cook3',
 };
 const FORMATION_RANK = {
   FORMATION_FRONT: 0, FORMATION_MIDDLE: 1, FORMATION_REAR: 2, FORMATION_NONE: 3,
@@ -386,8 +385,17 @@ function cutinInfo(cat, cutinAni) {
   return { cutin: `${cutinAni}.webp`, cutin_ms: ms };
 }
 
+export function egoFrameFor(cat, ownerCharId) {
+  if (!ownerCharId) return 'basic';
+  const row = cat.row('char_base@char_combatant', String(ownerCharId));
+  return EGO_FRAME[row?.link_ego_type_id || ''] || 'basic';
+}
+
 export function memberArt(cat, charId) {
   const cid = String(charId);
+  const cache = (cat.extras._memberArt ||= new Map());
+  const hit = cache.get(cid);
+  if (hit) return hit;
   const row = cat.row('char_base@char_combatant', cid) || {};
   const res = modelId(cat, cid);
   const have = p => (cat.exists(p) ? p : null);
@@ -401,7 +409,7 @@ export function memberArt(cat, charId) {
       parts.push({ model: `model/${p.name}`, z: p.zorder || 0 });
     }
   }
-  return {
+  const out = {
     model, scale: scaleOf(cat, mid), id: mid, char_id: cid,
     ready: firstScsp(readyRow.startsWith('model/') ? readyRow : null, `model/${mid}_battle_ready`),
     face: have(`face/character/face_character_${mid}.sct`) || have(`face/character/face_character_${cid}.sct`),
@@ -413,6 +421,8 @@ export function memberArt(cat, charId) {
     parts,
     ...cutinInfo(cat, row.cutin_ani),
   };
+  cache.set(cid, out);
+  return out;
 }
 
 function findSrcsIndex(cat) {
@@ -541,7 +551,11 @@ export function deckMotionsFromView(cat, view, allCards = null) {
     addMotion(owner, row.operation_trigger_motion_type);
     for (const sid of lst(row.link_cs_id)) visitStatus(owner, sid);
     const kind = row.eff;
-    if ((kind === 'SKILL_EFF_CARD_GET' || kind === 'SKILL_EFF_CARD_GET_IGNORE_COND' || kind === 'SKILL_EFF_CARD_GET_USER') &&
+    if (kind === 'SKILL_EFF_PRESET_PLAY') {
+      for (const p of lst(row.eff_opt)) addMotion(owner, p);
+    } else if (kind === 'SKILL_EFF_CARD_OPTION_SELECT') {
+      for (const cid of lst(row.eff_opt_multiple_link)) visitCard(cid, owner);
+    } else if ((kind === 'SKILL_EFF_CARD_GET' || kind === 'SKILL_EFF_CARD_GET_IGNORE_COND' || kind === 'SKILL_EFF_CARD_GET_USER') &&
         row.target_card_set !== 'CARD_SET_REWARD_ID') {
       for (const cid of lst(row.target_card_set_opt_multiple_link)) {
         const cr = cat.row('card', cid);
@@ -591,6 +605,7 @@ export function deckMotionsFromView(cat, view, allCards = null) {
     ...(view.piles_detail?.discard || []),
     ...(view.piles_detail?.exhaust || []),
     ...(view.piles_detail?.used || []),
+    ...(view.piles_detail?.cook || []),
   ];
   for (const c of cards) {
     if (!c || typeof c !== 'object') continue;

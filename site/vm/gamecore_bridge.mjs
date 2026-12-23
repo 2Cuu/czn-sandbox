@@ -9,17 +9,18 @@
  *
  * Companion ES modules:
  *   - `./db.mjs`           — `BrowserGameResDB`, `WasmDecoder`, `loadAllDbTables`, `installServerDataStoreCaches`
- *   - `./action_types.mjs` — 170-entry `BATTLE_ACTION_CATALOG` & `consumeActionBlocks()`
+ *   - `./action_types.mjs` — 169-entry `BATTLE_ACTION_CATALOG` & `consumeActionBlocks()`
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.2.9";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.2.9";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.2.9";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.2.9";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.2.9";
-import { runReplaySummary } from "./replay.mjs?v=0.2.9";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.2.9";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.0";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.0";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.0";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.0";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.0";
+import { runReplaySummary } from "./replay.mjs?v=0.3.0";
+import { enrichLiveCardNumbersNative } from "./tooltip_bridge.mjs?v=0.3.0";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.0";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -97,7 +98,25 @@ function _foldPassiveMod(acc, signRaw, val, take, forceFinal = false, meta = nul
   if (meta && acc.entries) acc.entries.push({ ...meta, kind: "mult", mult: round4(m), value: round2(val), is_final: isFinal, bucket });
 }
 
-export const EXPECTED_GAMECORE_BUILD = 210;
+const _JBIN_EXTRA_MODS = new Set([
+  "core/property_cache.js",
+  "framework/game_ui_color.js",
+  "game/battle_seed_guard.js",
+  "game/build_preset_codec.js",
+  "game/character_define.js",
+  "game/cheat_user.js",
+  "game/game_define.js",
+  "game/ingame/battle/battle_data.js",
+  "game/ingame/game_object_provider.js",
+  "game/ingame/game_state_checker.js",
+  "game/playtest_mode.js",
+  "game/tooltip.js",
+]);
+function _keepJbinMod(name) {
+  return name.startsWith("gamecore/") || name.startsWith("data/") || _JBIN_EXTRA_MODS.has(name);
+}
+
+export const EXPECTED_GAMECORE_BUILD = 229;
 const MAX_DIAG_ENTRIES = 64;
 
 export class GamecoreBridge {
@@ -133,6 +152,8 @@ export class GamecoreBridge {
     this.redoStack = [];
     this._undoStack = [];
     this._undoMax = 80;
+    this._undoRecentFull = 3;
+    this._undoKeyframeStride = 8;
     this._fsoRawHpDmg = 0;
     this._previewCache = new Map();
     this._previewCacheKey = "";
@@ -140,7 +161,7 @@ export class GamecoreBridge {
     this.lastInterruptBlock = null;
     this.critMode = "random";
     this.immortal = false;
-    this._critState = { depth: 0, mode: "random", isPre: false, isEnemyHit: true, recordProbs: false, suppressed: 0, calcStack: [], probByActionId: new Map() };
+    this._critState = { depth: 0, mode: "random", isPre: false, isEnemyHit: true, recordProbs: false, suppressed: 0, applied: 0, calcStack: [], probByActionId: new Map() };
     this.totalActionBlocks = 0;
     this.result = null;
     this.waveIdx = 0;
@@ -169,17 +190,20 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.2.9";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.0";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
-    const [wasmBuf, roTable] = await Promise.all([
-      preloaded && preloaded.wasmBuf
-        ? Promise.resolve(preloaded.wasmBuf)
-        : fetch(new URL("czn_decoder.wasm" + qv, base)).then((r) => {
-            if (!r.ok) throw new Error(`czn_decoder.wasm HTTP ${r.status}`);
-            return r.arrayBuffer();
-          }),
+    const hasMod = Boolean(preloaded && preloaded.wasmMod instanceof WebAssembly.Module);
+    const [wasmSrc, roTable] = await Promise.all([
+      hasMod
+        ? Promise.resolve(preloaded.wasmMod)
+        : (preloaded && preloaded.wasmBuf
+          ? Promise.resolve(preloaded.wasmBuf)
+          : fetch(new URL("czn_decoder.wasm" + qv, base)).then((r) => {
+              if (!r.ok) throw new Error(`czn_decoder.wasm HTTP ${r.status}`);
+              return r.arrayBuffer();
+            })),
       preloaded && preloaded.roTable
         ? Promise.resolve(preloaded.roTable)
         : fetch(new URL("ro_table.json" + qv, base)).then((r) => {
@@ -187,38 +211,51 @@ export class GamecoreBridge {
             return r.json();
           }),
     ]);
-    const { instance } = await WebAssembly.instantiate(wasmBuf, {});
-    this.wasm = new WasmDecoder(instance);
-
-    // Locate manifest.ssra + chunks/*.ssrc from worker's [{name, data: Blob}] or File[]
-    let manifestBlob = null;
-    const chunkFiles = [];
-    for (const f of files) {
-      const blob = f.data || f;
-      const rawName = (f.name || f.webkitRelativePath || blob.name || "").replace(/\\/g, "/");
-      const baseName = rawName.split("/").pop();
-      const baseLower = baseName.toLowerCase();
-      if (baseLower === "manifest.ssra") {
-        manifestBlob = blob;
-      } else if (baseLower.endsWith(".ssrc")) {
-        // SSRAArchive expects objects with `.name` and `.slice()`
-        chunkFiles.push(blob.name === baseName ? blob : {
-          name: baseName,
-          size: blob.size,
-          slice: (s, e) => blob.slice(s, e),
-          arrayBuffer: () => blob.arrayBuffer(),
-        });
-      }
+    let wasmMod = hasMod ? preloaded.wasmMod : null;
+    let instance;
+    if (wasmMod) {
+      instance = await WebAssembly.instantiate(wasmMod, {});
+    } else {
+      wasmMod = await WebAssembly.compile(wasmSrc);
+      instance = await WebAssembly.instantiate(wasmMod, {});
     }
-    if (!manifestBlob) throw new Error("manifest.ssra not found in selected folder");
+    this.wasm = new WasmDecoder(instance, wasmMod);
 
-    emitProgress("gamecore_ssra", `Indexing local archive (${chunkFiles.length} chunks)…`);
-    const manifestBytes = new Uint8Array(await manifestBlob.arrayBuffer());
-    const archive = new SSRAArchive({
-      manifestBytes,
-      chunkFiles,
-      zstdDecompress: (b) => this.wasm.zstdDecompress(b),
-    });
+    emitProgress("gamecore_ssra", `Indexing local archive…`);
+    let archive;
+    if (preloaded && preloaded.archive) {
+      archive = preloaded.archive;
+    } else {
+      // Locate manifest.ssra + chunks/*.ssrc from worker's [{name, data: Blob}] or File[]
+      let manifestBlob = null;
+      const chunkFiles = [];
+      for (const f of files) {
+        const blob = f.data || f;
+        const rawName = (f.name || f.webkitRelativePath || blob.name || "").replace(/\\/g, "/");
+        const baseName = rawName.split("/").pop();
+        const baseLower = baseName.toLowerCase();
+        if (baseLower === "manifest.ssra") {
+          manifestBlob = blob;
+        } else if (baseLower.endsWith(".ssrc")) {
+          // SSRAArchive expects objects with `.name` and `.slice()`
+          chunkFiles.push(blob.name === baseName ? blob : {
+            name: baseName,
+            size: blob.size,
+            slice: (s, e) => blob.slice(s, e),
+            arrayBuffer: () => blob.arrayBuffer(),
+          });
+        }
+      }
+      if (!manifestBlob) throw new Error("manifest.ssra not found in selected folder");
+
+      emitProgress("gamecore_ssra", `Indexing local archive (${chunkFiles.length} chunks)…`);
+      const manifestBytes = new Uint8Array(await manifestBlob.arrayBuffer());
+      archive = new SSRAArchive({
+        manifestBytes,
+        chunkFiles,
+        zstdDecompress: (b) => this.wasm.zstdDecompress(b),
+      });
+    }
     this.archive = archive;
     this.build = Number(archive.build || 0);
     this.buildMismatch = this.build > 0 && this.build !== EXPECTED_GAMECORE_BUILD;
@@ -230,35 +267,57 @@ export class GamecoreBridge {
     }
 
     emitProgress("gamecore_jbin", "Reading local simulation package…");
-    let jbinRaw = null;
-    let jbinArch = "x86_64";
-    let lastJbinErr = null;
-    for (const [arch, jpath] of [["x86_64", "bin/x86_64/main.jbin"], ["arm64", "bin/arm64/main.jbin"]]) {
-      if (!archive.has(jpath)) continue;
-      try {
-        jbinRaw = await archive.read(jpath);
-        jbinArch = arch;
-        break;
-      } catch (e) {
-        lastJbinErr = e;
+    if (preloaded && preloaded.jbinBlobs) {
+      this.jbinArch = preloaded.jbinArch || "x86_64";
+      this._jbinPath = preloaded.jbinPath || `bin/${this.jbinArch}/main.jbin`;
+      this.jbinBlobs = preloaded.jbinBlobs;
+      this._jbinFiltered = Boolean(preloaded.jbinFiltered);
+      this._totalJbinFiles = Number(preloaded.totalJbinFiles || preloaded.jbinBlobs.size);
+    } else {
+      let jbinRaw = null;
+      let jbinArch = "x86_64";
+      let jbinPath = "bin/x86_64/main.jbin";
+      let lastJbinErr = null;
+      for (const [arch, jpath] of [["x86_64", "bin/x86_64/main.jbin"], ["arm64", "bin/arm64/main.jbin"]]) {
+        if (!archive.has(jpath)) continue;
+        try {
+          jbinRaw = await archive.read(jpath);
+          jbinArch = arch;
+          jbinPath = jpath;
+          break;
+        } catch (e) {
+          lastJbinErr = e;
+        }
       }
+      if (!jbinRaw) {
+        throw new Error(
+          `Missing main.jbin chunk (bin/x86_64 or bin/arm64) in gameres (build ${this.build || "unknown"}). ` +
+          `Make sure you selected a complete PC or Android gameres folder.` +
+          (lastJbinErr ? ` (${lastJbinErr.message})` : "")
+        );
+      }
+      this.jbinArch = jbinArch;
+      this._jbinPath = jbinPath;
+      const jbinPlain = decryptPlpck(jbinRaw, null, true);
+      let totalFiles = 0;
+      // Discard unused Cocos UI/test/platform modules (~49 MB) and copy kept .jsc slices tightly
+      // so the 54.7 MB main.jbin buffer is freed immediately; loadIR() falls back on demand if missed.
+      this.jbinBlobs = readBlobs(jbinPlain, {
+        filter: _keepJbinMod,
+        copy: true,
+        onTotal: (n) => { totalFiles = n; },
+      });
+      this._jbinFiltered = true;
+      this._totalJbinFiles = totalFiles || this.jbinBlobs.size;
     }
-    if (!jbinRaw) {
-      throw new Error(
-        `Missing main.jbin chunk (bin/x86_64 or bin/arm64) in gameres (build ${this.build || "unknown"}). ` +
-        `Make sure you selected a complete PC or Android gameres folder.` +
-        (lastJbinErr ? ` (${lastJbinErr.message})` : "")
-      );
-    }
-    this.jbinArch = jbinArch;
-    const jbinPlain = decryptPlpck(jbinRaw);
-    this.jbinBlobs = readBlobs(jbinPlain);
     this.irCache = new Map();
 
     // Load DB tables + English text from manifest.ssra (lazy synchronous via FileReaderSync in Web Worker)
-    const { tablesMap, textMap, loadTableSync, totalTableCount, masterKey } = await loadAllDbTables(archive, emitProgress);
+    const dbOpts = preloaded && preloaded.sharedDb ? preloaded.sharedDb : null;
+    const { tablesMap, textMap, loadTableSync, totalTableCount, masterKey, rawStore } = await loadAllDbTables(archive, emitProgress, dbOpts);
     this.masterKey = masterKey;
     this.text = textMap;
+    this.rawStore = rawStore;
     const gameResDB = new BrowserGameResDB(tablesMap, textMap, loadTableSync, totalTableCount);
     this.db = gameResDB;
 
@@ -297,8 +356,17 @@ export class GamecoreBridge {
     };
 
     const loadIR = (normPath) => {
-      if (this.irCache.has(normPath)) return this.irCache.get(normPath);
-      const bytes = this.jbinBlobs.get(normPath);
+      let bytes = this.jbinBlobs.get(normPath);
+      if (!bytes && this._jbinFiltered && this.archive && this._jbinPath && this.archive.canReadSync) {
+        // Transparent fallback for future game builds that import a module outside the fast filter
+        try {
+          const fullRaw = this.archive.readSync(this._jbinPath);
+          const fullPlain = decryptPlpck(fullRaw, null, true);
+          const recovered = readBlobs(fullPlain, { filter: (n) => n === normPath, copy: true });
+          bytes = recovered.get(normPath);
+          if (bytes) this.jbinBlobs.set(normPath, bytes);
+        } catch (_) {}
+      }
       if (!bytes) throw new Error(`Module not in main.jbin: ${normPath}`);
       let ir;
       try {
@@ -307,14 +375,15 @@ export class GamecoreBridge {
         const bInfo = this.build ? ` (game build ${this.build}, decoder expects Build ${EXPECTED_GAMECORE_BUILD})` : "";
         throw new Error(`Failed to decode V8 bytecode for ${normPath}${bInfo}: ${err?.message || err}`);
       }
-      this.irCache.set(normPath, ir);
+      // Record loaded module path without retaining duplicate full JSON IR payloads
+      this.irCache.set(normPath, true);
       return ir;
     };
 
     const vm = new GamecoreVM({
       loadIR,
       roTable,
-      roOffset: jbinArch === "arm64" ? 8 : 0,
+      roOffset: this.jbinArch === "arm64" ? 8 : 0,
       globals: { ContentError, ResourceError, GameResDB: gameResDB, GameConstants: null, logger, console: vmConsole, structuredClone: fastClone },
       virtualModules: {
         "data/resdb.js": { GameResDB: gameResDB, default: gameResDB },
@@ -485,6 +554,7 @@ export class GamecoreBridge {
             if (top.isEnemy && (critState.mode === "always" || critState.mode === "never")) {
               // Consume the native RNG roll so shared RANDOM_TYPE_BATTLE draws stay locked to `random` mode.
               origRandTF.apply(this, args);
+              critState.applied++;
               return critState.mode === "always";
             }
             if (top.isEnemy && critState.mode === "preview") {
@@ -743,7 +813,7 @@ export class GamecoreBridge {
       buildMismatch: this.buildMismatch,
       buildWarning: this._diag.buildWarning,
       decodedModules: this.irCache.size,
-      totalJbinFiles: this.jbinBlobs ? this.jbinBlobs.size : 0,
+      totalJbinFiles: this._totalJbinFiles || (this.jbinBlobs ? this.jbinBlobs.size : 0),
       dbTables: this.db ? (this.db.totalCount ?? this.db.tables.size) : 0,
       texts: this.text.size,
       totalActionBlocks: this.totalActionBlocks,
@@ -975,6 +1045,25 @@ export class GamecoreBridge {
     return info;
   }
 
+  _procAddCS(csp, wt, targetId, csId, val, opts = {}) {
+    const {
+      caster_id = targetId,
+      isCard = false,
+      math_sign = this.mods?.MATHSIGN?.MATHSIGN_ADD ?? "MATHSIGN_ADD",
+      forcedSet = false,
+      ignoreBlock = false,
+      char_id = caster_id,
+      skill_id = -1,
+      ...extra
+    } = opts;
+    if (csp.procAddCS.length <= 5) {
+      return csp.procAddCS(wt, targetId, csId, val, {
+        caster_id, isCard, math_sign, forcedSet, ignoreBlock, char_id, skill_id, ...extra,
+      });
+    }
+    return csp.procAddCS(wt, targetId, csId, val, caster_id, isCard, math_sign, forcedSet, ignoreBlock, char_id, skill_id, extra);
+  }
+
   _applySpecStatuses(wt, spec) {
     if (!spec || !Array.isArray(spec.root_statuses)) return;
     const b = wt.battle;
@@ -1015,9 +1104,16 @@ export class GamecoreBridge {
       if (st.force_independent) addOpts.forceIndependent = true;
       try {
         const isPieceSet = st.origin === "RELIC" && (csId.startsWith("cs07_") || /\b[246]-set\b/i.test(String(st.source || "")));
-        const addedId = csp.procAddCS(wt, targetId, csId, val, caster, false, MATHSIGN.MATHSIGN_ADD, false, !isPieceSet, caster, -1, addOpts);
+        const addedId = this._procAddCS(csp, wt, targetId, csId, val, {
+          caster_id: caster, isCard: false, math_sign: MATHSIGN.MATHSIGN_ADD,
+          forcedSet: false, ignoreBlock: !isPieceSet, char_id: caster, skill_id: -1,
+          ...addOpts,
+        });
         if (st.from_tactic_passive && addedId != null && b.csMap?.[addedId]) {
           b.csMap[addedId].from_tactic_passive = st.from_tactic_passive;
+        }
+        if (st.from_potential && addedId != null && b.csMap?.[addedId]) {
+          b.csMap[addedId].from_potential = String(st.from_potential);
         }
       } catch (e) {
         this._recordWarning("root_status", `${csId}: ${e?.message || e}`);
@@ -1271,6 +1367,7 @@ export class GamecoreBridge {
     this._critState.mode = this.critMode;
     this._critState.depth = 0;
     this._critState.suppressed = 0;
+    this._critState.applied = 0;
     this._critState.calcStack.length = 0;
     this._critState.probByActionId.clear();
     this.result = null;
@@ -1409,7 +1506,13 @@ export class GamecoreBridge {
         pss: waveMeta.map(([, ps]) => Number(ps ?? 0)),
         next_wave: false,
       };
-    } else if (waveMeta.length > 1) {
+    } else if (
+      waveMeta.length > 1
+      || (!spec.dummy && (
+        (spec.wave_mode_component && db.get("wave_mode_stage_component", String(spec.wave_mode_component)))
+        || String(spec.node || "").startsWith("cu:")
+      ))
+    ) {
       const wBids = waveMeta.map(([bid]) => String(bid || battleId));
       const wPss = waveMeta.map(([, ps]) => Number(ps ?? 0));
       const wCompId = this._resolveWaveModeComponent(spec, wBids, wPss);
@@ -1419,6 +1522,7 @@ export class GamecoreBridge {
           type: BATTLE_STEP_TYPE.BATTLE_STEP_WAVE_MODE,
         };
       }
+      const wCompRow = wCompId ? db.get("wave_mode_stage_component", wCompId) : null;
       wt.battle.battle_step_mode = {
         type: BATTLE_STEP_TYPE.BATTLE_STEP_WAVE_MODE,
         cur: 0,
@@ -1426,6 +1530,7 @@ export class GamecoreBridge {
         battle_ids: wBids,
         pss: wPss,
         next_wave: false,
+        turn_maintain: Boolean(spec.wave_turn_maintain || String(wCompRow?.wave_turn_maintain || "").toUpperCase() === "YES"),
       };
     }
 
@@ -1843,6 +1948,23 @@ export class GamecoreBridge {
 
     this._initEpDeck(wt, bcp, spec);
     this._applySpecStatuses(wt, spec);
+    if (Array.isArray(spec.monster_start_cs) && spec.monster_start_cs.length) {
+      const mscs = spec.monster_start_cs
+        .filter((s) => s && s.cs_id)
+        .map((s) => ({
+          cs_id: String(s.cs_id),
+          target: String(s.target || "enemyall"),
+          value: Number(s.value ?? 1),
+          origin: this.mods.CS_ORIGIN[s.origin] ?? this.mods.CS_ORIGIN.BATTLE_START_CS,
+        }));
+      if (mscs.length) {
+        wt.battleInitWorktable.battle_init.monster_start_cs = mscs;
+        if (typeof bp.applyMonsterStartCS === "function") {
+          try { bp.applyMonsterStartCS(wt); }
+          catch (e) { this._recordWarning("monster_start_cs", e?.message || e); }
+        }
+      }
+    }
     for (const { card, rids } of deferredEid) {
       for (const rid of rids) {
         try { bcp.applyEidolonRewardEffect(wt, card.id, rid); }
@@ -1866,6 +1988,10 @@ export class GamecoreBridge {
           }
         }
       }
+    }
+    if (!Array.isArray(wt.battle.deck_info.cook)) wt.battle.deck_info.cook = [];
+    if (typeof wt.setupCookStack === "function") {
+      try { wt.setupCookStack(); } catch (e) { this._recordWarning("setupCookStack", e?.message || e); }
     }
     if (spec.fixed_order) {
       wt.battle.fixed_order = true;
@@ -1905,8 +2031,10 @@ export class GamecoreBridge {
     this.uctx = uctx;
     this._syncMonsterUids();
 
-    this._emit("setup", `CZN Sandbox · Build ${this.build} · battle=${battleId} · ${this.irCache.size} gamecore/ modules`, {
-      vm: true, build: this.build, battle_id: battleId, decoded_modules: this.irCache.size,
+    let gcModCount = 0;
+    for (const k of this.irCache.keys()) if (k.startsWith("gamecore/") || k.startsWith("data/")) gcModCount++;
+    this._emit("setup", `CZN Sandbox · Build ${this.build} · battle=${battleId} · ${gcModCount} gamecore/ modules`, {
+      vm: true, build: this.build, battle_id: battleId, decoded_modules: gcModCount,
     });
     this._emit("turn", `Turn ${wt.battle.turn || 1} begins (AP ${wt.battle.energy ?? 3})`);
     this._consumeActionBlocks(wt.battle.action_blocks || [], { initial: true });
@@ -2428,11 +2556,7 @@ export class GamecoreBridge {
     }
     const pushPreUndoSnap = () => {
       if (!preUndoSnap) return;
-      while (this._undoStack.length && this._undoStack[this._undoStack.length - 1].histLen >= preHistLen) {
-        this._undoStack.pop();
-      }
-      this._undoStack.push({ histLen: preHistLen, snap: preUndoSnap });
-      if (this._undoStack.length > this._undoMax) this._undoStack.shift();
+      this._pushUndoSnap(preHistLen, preUndoSnap);
       preUndoSnap = null;
     };
     const recordAction = (act) => {
@@ -2486,6 +2610,10 @@ export class GamecoreBridge {
     try {
       this.lastInterruptBlock = null;
 
+      if (this.result && (type === "play" || type === "end" || type === "ego" || type === "auto_step")) {
+        throw Object.assign(new Error(`Battle already ended (${this.result})`), { _vmUntouched: true });
+      }
+
       if (type === "play") {
         const cardId = Number(action.uid);
         const cardObj = wt.battle.cardMap[cardId];
@@ -2522,9 +2650,14 @@ export class GamecoreBridge {
           fallbackCard: { uid: cardId, card_id: cardResId, owner: ownerUi, target: targetUi },
         });
         if (!emittedCard && cardResId) {
+          const pendingOpt = this._hasPendingInterrupt() && (
+            this.lastInterruptBlock?.type === "action_card_option_select"
+            || wt.battle.current_interrupt?.type === "OPTION_SELECT"
+          );
           const playedName = this._cardDisplayName(cardObj || { res_id: cardResId });
           this._emit("card", `${this._unitNameByUi(ownerUi)} plays ${playedName}`, {
             card: cardId, card_id: cardResId, owner: ownerUi, target: targetUi,
+            ...(pendingOpt ? { no_motion: true } : {}),
           });
         }
         const baseAct = { type: "play", uid: cardId, ...(cardResId ? { card_id: cardResId } : {}), ...(ownerUi ? { owner: ownerUi } : {}), ...(action.target != null ? { target: action.target } : {}) };
@@ -2635,12 +2768,17 @@ export class GamecoreBridge {
           fallbackCard: { uid: cardUid, card_id: resId, owner: ownerUi, target: targetUi },
         });
         if (!emittedCard && resId) {
+          const pendingOpt = this._hasPendingInterrupt() && (
+            this.lastInterruptBlock?.type === "action_card_option_select"
+            || wt.battle.current_interrupt?.type === "OPTION_SELECT"
+          );
           const ownerName = this._unitNameByUi(ownerUi);
           const skillKind = entryView.kind === "partner" ? "Partner Skill" : "Ego Skill";
           this.lastPlayedCardName = entryView.name || this.db.getCardNameText(resId);
           this._emit("ego", `${ownerName} uses ${skillKind} ${this.lastPlayedCardName}${targetUi ? ` on ${this._unitNameByUi(targetUi)}` : ""}`, {
             card: cardUid, card_id: resId, owner: ownerUi, target: targetUi,
             ego: true, partner: entryView.kind === "partner", ep_cost: entryView.cost,
+            ...(pendingOpt ? { no_motion: true } : {}),
           });
         }
         const baseAct = {
@@ -2898,7 +3036,11 @@ export class GamecoreBridge {
           const MATHSIGN = this.mods.MATHSIGN || { MATHSIGN_ADD: "MATHSIGN_ADD", MATHSIGN_SET: "MATHSIGN_SET" };
           const CS_ORIGIN = this.mods.CS_ORIGIN || { CHEAT: "CHEAT" };
           const sign = isSet ? (MATHSIGN.MATHSIGN_SET ?? "MATHSIGN_SET") : (MATHSIGN.MATHSIGN_ADD ?? "MATHSIGN_ADD");
-          csp.procAddCS(wt, targetId, csId, val, targetId, false, sign, false, false, targetId, -1, { origin: CS_ORIGIN.CHEAT ?? "CHEAT" });
+          this._procAddCS(csp, wt, targetId, csId, val, {
+            caster_id: targetId, isCard: false, math_sign: sign,
+            forcedSet: false, ignoreBlock: false, char_id: targetId, skill_id: -1,
+            origin: CS_ORIGIN.CHEAT ?? "CHEAT",
+          });
         }
         this._refreshCards(wt);
         recordAction({ ...action });
@@ -2935,6 +3077,27 @@ export class GamecoreBridge {
     }
   }
 
+  _pushUndoSnap(histLen, snap) {
+    const stack = this._undoStack;
+    while (stack.length && stack[stack.length - 1].histLen >= histLen) {
+      stack.pop();
+    }
+    stack.push({ histLen, snap });
+    // Hybrid keyframe compaction: keep full snapshots for the most recent `_undoRecentFull`
+    // steps (instant O(1) undo) plus periodic keyframes every `_undoKeyframeStride` actions.
+    const recentKeep = this._undoRecentFull || 3;
+    const stride = this._undoKeyframeStride || 8;
+    const minHist = Math.max(0, histLen - this._undoMax);
+    let write = 0;
+    const recentStart = Math.max(0, stack.length - recentKeep);
+    for (let i = 0; i < stack.length; i++) {
+      const e = stack[i];
+      const keep = i >= recentStart || (e.histLen >= minHist && (e.histLen % stride === 0));
+      if (keep) stack[write++] = e;
+    }
+    stack.length = write;
+  }
+
   async _restoreToHistory(targetLen, savedRedo = null) {
     const redoKeep = savedRedo !== null ? savedRedo : this.redoStack;
     while (this._undoStack.length && this._undoStack[this._undoStack.length - 1].histLen > targetLen) {
@@ -2949,6 +3112,28 @@ export class GamecoreBridge {
       this._previewCacheKey = "";
       this._previewCache.clear();
       return true;
+    }
+    if (top && top.histLen < targetLen) {
+      // Restore nearest keyframe (keeping it on the stack, so clone for reuse!) and replay only the <=7 delta actions.
+      const replaySlice = this.actionHistory.slice(top.histLen, targetLen);
+      const baseLen = top.histLen;
+      this._restorePreviewSnap(top.snap, true);
+      this.logGen += 1;
+      this._previewCacheKey = "";
+      this._previewCache.clear();
+      const recentKeep = this._undoRecentFull || 3;
+      const captureFrom = Math.max(0, replaySlice.length - recentKeep);
+      for (let i = 0; i < replaySlice.length; i++) {
+        if (i >= captureFrom && i > 0) {
+          try {
+            const snap = this._capturePreviewSnap({ includeRedo: false });
+            this._undoStack.push({ histLen: baseLen + i, snap });
+          } catch (_) {}
+        }
+        await this.performAction(replaySlice[i], { _replaying: true, _skipState: true });
+      }
+      this.redoStack = redoKeep;
+      return false;
     }
     const replay = this.actionHistory.slice(0, targetLen);
     await this._replayHistory(replay);
@@ -2985,11 +3170,7 @@ export class GamecoreBridge {
     const preLen = this.actionHistory.length;
     try {
       const preSnap = this._capturePreviewSnap({ includeRedo: false });
-      while (this._undoStack.length && this._undoStack[this._undoStack.length - 1].histLen >= preLen) {
-        this._undoStack.pop();
-      }
-      this._undoStack.push({ histLen: preLen, snap: preSnap });
-      if (this._undoStack.length > this._undoMax) this._undoStack.shift();
+      this._pushUndoSnap(preLen, preSnap);
     } catch (err) { this._recordWarning("snap_capture", err?.message || err); }
     if (isWrapped) {
       const baseLogLen = this.log.length;
@@ -3014,6 +3195,20 @@ export class GamecoreBridge {
     return `${this.logGen}:${this.actionHistory.length}:${this.log.length}:${this.waveIdx}:${this.critMode}:${this.result || ""}`;
   }
 
+  _cloneSimInst(sim) {
+    if (!sim || typeof sim !== "object") return sim;
+    const sc = sim.skill_chain;
+    const diag = sim.skill_trigger_diagnostics;
+    if (sc == null && diag == null) return fastClone(sim);
+    const copy = { ...sim };
+    if (sc != null) delete copy.skill_chain;
+    if (diag != null) delete copy.skill_trigger_diagnostics;
+    const out = fastClone(copy);
+    if (sc != null) out.skill_chain = typeof sc.clone === "function" ? sc.clone() : sc;
+    if (diag != null) out.skill_trigger_diagnostics = typeof diag.clone === "function" ? diag.clone() : diag;
+    return out;
+  }
+
   _capturePreviewSnap({ includeRedo = true } = {}) {
     const wt = this.wt;
     const uctx = this.uctx;
@@ -3027,7 +3222,7 @@ export class GamecoreBridge {
     }
     let simInst = null;
     if (typeof this._CardProc?.captureSimInstanceState === "function") {
-      try { simInst = fastClone(this._CardProc.captureSimInstanceState(wt)); }
+      try { simInst = this._cloneSimInst(this._CardProc.captureSimInstanceState(wt)); }
       catch (err) { simInst = null; this._recordWarning("snap_capture", err?.message || err); }
     }
     return {
@@ -3038,6 +3233,8 @@ export class GamecoreBridge {
       wtFlags: {
         isPreview: wt.isPreview,
         turnEndHpPreviewing: wt.turnEndHpPreviewing,
+        estimateDepth: wt.estimateDepth,
+        displayValueDepth: wt.displayValueDepth,
         monster_card_using: wt.monster_card_using,
         preSkillEvalDepth: wt.preSkillEvalDepth,
         checking_light_dark: wt.checking_light_dark,
@@ -3112,12 +3309,14 @@ export class GamecoreBridge {
     }
     if (snap.simInst && typeof this._CardProc?.restoreSimInstanceState === "function") {
       try {
-        this._CardProc.restoreSimInstanceState(wt, cloneForReuse ? fastClone(snap.simInst) : snap.simInst);
+        this._CardProc.restoreSimInstanceState(wt, cloneForReuse ? this._cloneSimInst(snap.simInst) : snap.simInst);
       } catch (err) { this._recordWarning("snap_restore", err?.message || err); }
     }
     const wf = snap.wtFlags;
     wt.isPreview = wf.isPreview;
     wt.turnEndHpPreviewing = wf.turnEndHpPreviewing;
+    wt.estimateDepth = wf.estimateDepth;
+    wt.displayValueDepth = wf.displayValueDepth;
     wt.monster_card_using = wf.monster_card_using;
     wt.preSkillEvalDepth = wf.preSkillEvalDepth;
     wt.checking_light_dark = wf.checking_light_dark;
@@ -3242,7 +3441,7 @@ export class GamecoreBridge {
     if (turn_end) {
       wt.turnEndHpPreviewing = true;
       try {
-        await this.performAction({ type: "end" }, { _replaying: true });
+        await this.performAction({ type: "end" }, { _replaying: true, _skipState: true });
       } catch (err) {
         return { error: String(err?.message || err) };
       }
@@ -3259,7 +3458,7 @@ export class GamecoreBridge {
         if (target && Array.isArray(es.valid_targets) && !es.valid_targets.includes(String(target))) return {};
         await this.performAction(
           { type: "ego", slot: sIdx, owner: es.owner, ...(target ? { target } : {}) },
-          { _replaying: true },
+          { _replaying: true, _skipState: true },
         );
       } else if (uid != null && uid !== "") {
         const cid = Number(uid);
@@ -3284,7 +3483,7 @@ export class GamecoreBridge {
         }
         await this.performAction(
           { type: "play", uid: cid, ...(target ? { target } : {}) },
-          { _replaying: true },
+          { _replaying: true, _skipState: true },
         );
       } else {
         return {};
@@ -3329,7 +3528,7 @@ export class GamecoreBridge {
     }
     const ck = `${opts.uid ?? ""}|${opts.target ?? ""}|${opts.slot ?? ""}|${opts.turn_end ? 1 : 0}|${opts.with_turn_end ? 1 : 0}`;
     if (this._previewCache.has(ck)) return this._previewCache.get(ck);
-    const snap = this._capturePreviewSnap();
+    const snap = this._capturePreviewSnap({ includeRedo: false });
     let res = {};
     try {
       res = await this._runPreviewItem(opts);
@@ -3366,7 +3565,7 @@ export class GamecoreBridge {
       }
     }
     if (!misses.length) return { results };
-    const snap = this._capturePreviewSnap();
+    const snap = this._capturePreviewSnap({ includeRedo: false });
     try {
       for (let i = 0; i < misses.length; i++) {
         const { it, key, ck } = misses[i];
@@ -3636,7 +3835,11 @@ export class GamecoreBridge {
               for (const csId of this.db.toArray(kRow.keyword_opt_multiple_link)) {
                 if (!csId || csId === "none") continue;
                 try {
-                  csp.procAddCS(wt, Number(m.id), csId, ev, Number(m.id), false, MATHSIGN.MATHSIGN_ADD, false, true, Number(m.id), -1, { origin });
+                  this._procAddCS(csp, wt, Number(m.id), csId, ev, {
+                    caster_id: Number(m.id), isCard: false, math_sign: MATHSIGN.MATHSIGN_ADD,
+                    forcedSet: false, ignoreBlock: true, char_id: Number(m.id), skill_id: -1,
+                    origin,
+                  });
                 } catch (e) {
                   this._recordWarning("monster_keyword", `${kid}/${csId}: ${e?.message || e}`);
                 }
@@ -3692,13 +3895,19 @@ export class GamecoreBridge {
     const step = b.battle_step_mode;
     if (step && Number.isFinite(Number(step.cur))) {
       const rawCur = Math.max(0, Number(step.cur));
-      if (step.type === "BATTLE_STEP_WAVE_MODE") {
+      const maxWaveIdx = Math.max(0, (
+        Array.isArray(this.spec?.wave_meta) && this.spec.wave_meta.length
+          ? this.spec.wave_meta.length
+          : (step.battle_ids?.length || Number(this.spec?.waves || 1))
+      ) - 1);
+      if (step.type === "BATTLE_STEP_BOSS_MODE") {
+        // In boss mode, step.cur tracks boss phases (exposed via state.boss.cur),
+        // not waves; keep waveIdx at 0 so HUD, monster_slots[], and wave_meta[] stay in bounds.
+        this.waveIdx = 0;
+      } else {
         // checkGameEnd sets step.cur = battle_ids.length once the final wave is cleared;
         // clamp waveIdx to the last valid wave index so display stays N/N and wave specs match.
-        const maxWaveIdx = Math.max(0, (step.battle_ids?.length || Number(this.spec?.waves || 1)) - 1);
         this.waveIdx = Math.min(rawCur, maxWaveIdx);
-      } else {
-        this.waveIdx = rawCur;
       }
     }
     const curWaveMeta = Array.isArray(this.spec?.wave_meta) ? this.spec.wave_meta[this.waveIdx] : null;
@@ -3911,14 +4120,29 @@ export class GamecoreBridge {
     return String(uiUid);
   }
 
-  _extractStatuses(u) {
+  _buildCsBuckets() {
+    const csMap = this.wt?.battle?.csMap;
+    if (!csMap) return null;
+    const buckets = new Map();
+    for (const [k, v] of Object.entries(csMap)) {
+      if (!v || v.removed || v.ignored) continue;
+      const tid = Number(v.action_target_id);
+      let arr = buckets.get(tid);
+      if (!arr) { arr = []; buckets.set(tid, arr); }
+      arr.push([k, v]);
+    }
+    return buckets;
+  }
+
+  _extractStatuses(u, csBuckets = null) {
     const out = [];
     if (!this.wt?.battle?.csMap || !u) return out;
     const uid = Number(u.id);
+    const entries = csBuckets ? (csBuckets.get(uid) || []) : Object.entries(this.wt.battle.csMap);
     const balanceByShow = new Map();
-    for (const [k, v] of Object.entries(this.wt.battle.csMap)) {
-      if (!v || v.removed || v.ignored) continue;
-      if (Number(v.action_target_id) !== uid) continue;
+    for (const [k, v] of entries) {
+      if (!csBuckets && (!v || v.removed || v.ignored)) continue;
+      if (!csBuckets && Number(v.action_target_id) !== uid) continue;
       const csId = String(v.show_cs_res_id || v.res_id || v.cs_id || k);
       const row = this.db.get("cs", csId);
       const rawVal = Number(v.term_value ?? v.stack ?? v.value ?? v.count ?? 1);
@@ -4155,7 +4379,8 @@ export class GamecoreBridge {
   _tiperaShapesView(b) {
     const tr = b?.tipera_unique_3_tracking;
     if (!tr || !Array.isArray(tr.used_card_indices) || !tr.used_card_indices.length) return null;
-    const baseName = String(this.db.getCardNameText("c_30084_bhc") || "").trim();
+    const cardId = String(tr.result_card_res_id || "c_30084_bhc");
+    const baseName = String(this.db.getCardNameText(cardId) || "").trim();
     const syms = baseName.split(/\s+/).filter(Boolean);
     const table = syms.length >= 3 ? syms : ["\u25cb", "\u25b3", "\u25a1"];
     const shapes = tr.used_card_indices.map((i) => table[Number(i)] || "?").filter(Boolean);
@@ -4202,7 +4427,10 @@ export class GamecoreBridge {
     const c = b.cardMap[cardId];
     if (!c) return null;
     const row = this.db.get("card", c.res_id) || {};
-    const ownerUi = this.charVmToUi.get(Number(c.char_id)) || this.charVmToUi.get(1) || "c0";
+    const ownerUi = this.charVmToUi.get(Number(c.char_id))
+      || this.charVmToUi.get(Number(c.cook_owner_char_id))
+      || this.charVmToUi.get(1)
+      || "c0";
     const cost = Number(c.cost_result ?? c.cost ?? row.cost ?? 0);
     const baseCost = this._cardBaseCost(c, row, cost);
     // CRITICAL: card.db uses `target_for_ui` (e.g. TARGET_SELECTED_MONSTER vs TARGET_NONE)
@@ -4359,6 +4587,9 @@ export class GamecoreBridge {
       olga: Number(c.base_olga_count ?? 0) > 0
         ? { count: Number(c.olga_count ?? 0), max: Number(c.base_olga_count) }
         : null,
+      ...(Number(b.cook_stack?.total || 0) > 0 && Number(b.cook_stack?.card_id) === Number(c.id)
+        ? { cook: { order: Math.max(1, Number(b.cook_stack.total) - (Array.isArray(b.deck_info?.cook) ? b.deck_info.cook.length : 0)), total: Number(b.cook_stack.total) } }
+        : {}),
       removed_effs: disabledIdx.length,
       ...(liveEffIds && liveEffIds.length ? { eff_ids: liveEffIds } : {}),
       ...(disabledIdx.length ? { disabled_idx: disabledIdx } : {}),
@@ -4391,6 +4622,7 @@ export class GamecoreBridge {
       graveyard: di.discard || [],
       exhaust: di.exhaust || [],
       used: di.used || [],
+      cook: di.cook || [],
       removed: this._removedCardIds(),
     };
     const cards = (map[name] || []).map((id) => this._cardView(id)).filter(Boolean);
@@ -4408,6 +4640,7 @@ export class GamecoreBridge {
     const partyShield = Math.max(0, Math.round(Number(ch[STAT_TYPE.S_CURRENT_SHIELD] ?? 0)));
     const partyDefBase = Number(ch[STAT_TYPE.S_DEF] ?? this.spec?.party?.def_base ?? this.spec?.party?.def ?? 100);
     const partyDef = this._liveStat(b.char.id, STAT_TYPE.S_DEF, partyDefBase);
+    const csBuckets = this._buildCsBuckets();
 
     const members = b.chars.map((u, idx) => {
       const sp = this.memberSpecByVm.get(Number(u.id)) || {};
@@ -4442,7 +4675,7 @@ export class GamecoreBridge {
         cri: liveCri,
         cri_dmg: liveCriDmg,
         limit: Number(sp.limit ?? u.limit_level ?? 0),
-        statuses: this._extractStatuses(u),
+        statuses: this._extractStatuses(u, csBuckets),
         partner: sp.partner || "",
         ...(() => {
           const sc = this._stageChar(u.id) || u;
@@ -4535,7 +4768,7 @@ export class GamecoreBridge {
         intent_multi: Boolean(alive && !actedDone && mcRow && mcRow.monster_noti_multi_attack_flag === "YES"),
         notice_damage: (alive && !actedDone && m.noticeDamage != null) ? m.noticeDamage : null,
         keywords: kw,
-        statuses: this._extractStatuses(m),
+        statuses: this._extractStatuses(m, csBuckets),
       };
     });
 
@@ -4653,7 +4886,7 @@ export class GamecoreBridge {
     }
 
     if (!opts?.skipLiveCards && !this.wt?.isPreview && !this.wt?.turnEndHpPreviewing) {
-      try { this._enrichLiveCardNumbers(hand, epState.slots, monsters); } catch (err) { this._recordWarning("live_card_numbers", err?.message || err); }
+      try { enrichLiveCardNumbersNative(this, hand, epState.slots, monsters); } catch (err) { this._recordWarning("live_card_numbers", err?.message || err); }
     }
 
     return {
@@ -4683,7 +4916,7 @@ export class GamecoreBridge {
         shield: partyShield,
         def: partyDef,
         def_base: partyDefBase,
-        statuses: this._extractStatuses(b.char),
+        statuses: this._extractStatuses(b.char, csBuckets),
       },
       members,
       monsters,
@@ -4693,6 +4926,7 @@ export class GamecoreBridge {
         graveyard: (b.deck_info.discard || []).length,
         exhaust: (b.deck_info.exhaust || []).length,
         used: (b.deck_info.used || []).length,
+        cook: (b.deck_info.cook || []).length,
         removed: this._removedCardIds().length,
       },
       piles_detail: {
@@ -4700,6 +4934,7 @@ export class GamecoreBridge {
         graveyard: cardNames(b.deck_info.discard),
         exhaust: cardNames(b.deck_info.exhaust),
         used: cardNames(b.deck_info.used),
+        cook: cardNames(b.deck_info.cook),
         removed: cardNames(this._removedCardIds()),
       },
       log: fullLog.slice(k).map((e) => (e && typeof e === "object" ? { ...e } : e)),
@@ -5065,652 +5300,6 @@ export class GamecoreBridge {
       return rawV * (Number.isFinite(tv) ? tv : 1);
     }
     return rawV;
-  }
-
-  _enrichLiveCardNumbers(handViews, epSlotViews, monViews) {
-    const wt = this.wt;
-    const b = wt?.battle;
-    if (!b || typeof wt.getPassiveByType !== "function") return;
-    const sep = this._getSep();
-    const gmMath = this._gmMath || (this._gmMath = (() => {
-      try {
-        const ns = this.vm?.modules?.get("gamecore/foundation/game_math.js")?.ns;
-        return {
-          ceil: typeof ns?.ceil === "function" ? ns.ceil : null,
-          floor: typeof ns?.floor === "function" ? ns.floor : null,
-          round: typeof ns?.round === "function" ? ns.round : null,
-        };
-      } catch {
-        return { ceil: null, floor: null, round: null };
-      }
-    })());
-    const gmCeil = gmMath.ceil || this._gmCeil || ((x) => Math.ceil(x - 1e-8));
-    const gmFloor = gmMath.floor || ((x) => Math.floor(x + 1e-8));
-    const gmRound = gmMath.round || ((x) => Math.round(x + 1e-8));
-    const parseArr = lst, isTake = _isTakeOpt, normEgo = _normEgoStr;
-    const DMG_EFFS = new Set(["SKILL_EFF_DMG", "SKILL_EFF_EXTRA_DMG", "SKILL_EFF_DMG_IGNORE_COND", "SKILL_EFF_NIHILUM_META_DMG"]);
-    const SKIP_DMG_CNT_SORT = new Set(["SORT_COLLAPSE_SKILL", "SORT_COLLAPSE", "SORT_SUPPORT", "SORT_BREAK_IN"]);
-    const SH_EFFS = new Set(["SKILL_EFF_SHIELD", "SKILL_EFF_EXTRA_SHIELD", "SKILL_EFF_SHIELD_IGNORE_COND"]);
-    const HL_PCT_EFFS = new Set(["SKILL_EFF_CURE", "SKILL_EFF_CURE_IGNORE_COND"]);
-    const HL_FLAT_EFFS = new Set(["SKILL_EFF_HEAL", "SKILL_EFF_HEAL_IGNORE_COND"]);
-    const partyId = b.char?.id;
-
-    // Cache unit passive lists across all hand cards & ep_slots for this state snapshot.
-    const passCache = new Map();
-    const qPass = (sourceId, effType, { isCard = false, charId = sourceId, casterId = sourceId } = {}) => {
-      if (sourceId == null) return [];
-      const ck = `${sourceId}|${effType}|${isCard ? 1 : 0}|${charId}|${casterId}`;
-      let hit = passCache.get(ck);
-      if (hit !== undefined) return hit;
-      try {
-        const arr = wt.getPassiveByType({
-          source_id: sourceId,
-          type: effType,
-          is_card: isCard,
-          is_pre: true,
-          skip_error: true,
-          char_id: charId,
-          caster_id: casterId,
-        });
-        hit = Array.isArray(arr) ? arr : [];
-      } catch {
-        hit = [];
-      }
-      passCache.set(ck, hit);
-      return hit;
-    };
-
-    const collectUnitPassives = (vmId, cardId, effType) => {
-      const seen = new Set();
-      const rows = [];
-      for (const sid of [vmId, partyId, cardId]) {
-        if (sid == null) continue;
-        const isCard = sid === cardId;
-        for (const sk of qPass(sid, effType, { isCard, charId: vmId, casterId: vmId })) {
-          if (!sk || sk.removed || seen.has(sk.skill_id)) continue;
-          const er = this.db.get("skill_eff", sk.res_id) || {};
-          if (isTake(sk, er)) continue;
-          seen.add(sk.skill_id);
-          rows.push([sk, er, false]);
-        }
-      }
-      for (const ch of b.chars || []) {
-        if (!ch || Number(ch.id) === Number(vmId)) continue;
-        for (const sk of qPass(ch.id, effType, { charId: vmId, casterId: vmId })) {
-          if (!sk || sk.removed || seen.has(sk.skill_id)) continue;
-          const cs = sk.parent?.type === "CS" ? b.csMap?.[sk.parent.id] : null;
-          const crow = cs ? this.db.get("cs", cs.res_id) : null;
-          if (String(crow?.own_type || "") !== "OWN_CHAR_EFF_TEAM") continue;
-          const er = this.db.get("skill_eff", sk.res_id) || {};
-          if (isTake(sk, er)) continue;
-          seen.add(sk.skill_id);
-          rows.push([sk, er, false]);
-        }
-      }
-      return rows;
-    };
-
-    const fold = (acc, signRaw, val, take, forceFinal) => _foldPassiveMod(acc, signRaw, val, take, forceFinal);
-    const readPassiveVal = (sk, er, cs, ctx) => this._readPassiveVal(wt, sep, sk, er, cs, ctx);
-
-    const stagePassivesMap = wt?.battle_stage_worktable?.battle_stage?.passives || null;
-    const stagePassiveMult = (effType, unitVmId) => {
-      const list = stagePassivesMap?.[effType];
-      if (!Array.isArray(list) || !list.length) return 1;
-      let sum = 0;
-      for (const p of list) {
-        if (!p) continue;
-        if (p.linked_type === "PARTNER_EGO_PASSIVE" && Number(p.linked_char_id) !== Number(unitVmId)) continue;
-        const v = Number(p.eff_value ?? 0);
-        if (Number.isFinite(v)) sum += v;
-      }
-      return Math.max(0, 1 + sum / 100);
-    };
-
-    const applyAcc = (baseVal, dAcc, fAcc, round = true, mult = 1) => {
-      if (fAcc && fAcc.fix != null) {
-        const v = fAcc.fix * mult;
-        return Math.max(0, round ? gmRound(v) : v);
-      }
-      if (dAcc.fix != null) {
-        const v = dAcc.fix * mult;
-        return Math.max(0, round ? gmRound(v) : v);
-      }
-      const finalMult = dAcc.dec * (1 + dAcc.final) * (fAcc ? (1 + fAcc.final) * fAcc.dec : 1);
-      const raw = (baseVal * (1 + dAcc.multi) + dAcc.plus) * finalMult * mult;
-      if (!round) return Math.max(0, raw);
-      if (raw <= 0) return 0;
-      // Match applyDamageValueModifiers / procHealCalculate / procShieldCalculate directional rounding.
-      if (finalMult > 1 + 1e-9) return Math.max(0, gmCeil(raw));
-      if (finalMult < 1 - 1e-9) return Math.max(0, gmFloor(raw));
-      return Math.max(0, gmRound(raw));
-    };
-
-    // Match skill_effect_proc.js::getDamageValueModifiers (@52-256), procHealCalculate (#137 @659),
-    // and procShieldCalculate (#160 @786): r_spark_multiply_pct_value initializes multi_enchant
-    // (additive with dAcc.multi), and DMG_ATTR_STRENGTH_REF_0/_1 adds stack * 20 to plus_enchant.
-    const applySkillBuiltins = (sk, attrs, dAcc, { isDmg = false } = {}) => {
-      const sparkPct = Number(sk?.r_spark_multiply_pct_value ?? 0);
-      if (Number.isFinite(sparkPct) && sparkPct !== 0) {
-        dAcc.multi += sparkPct / 100;
-      }
-      if (isDmg && b.stackMap) {
-        if (attrs.includes("DMG_ATTR_STRENGTH_REF_0")) {
-          const st0 = Number(b.stackMap[sk.stack_value0 ?? -1]?.stack ?? 0);
-          if (Number.isFinite(st0) && st0 !== 0) dAcc.plus += st0 * 20;
-        }
-        if (attrs.includes("DMG_ATTR_STRENGTH_REF_1")) {
-          const st1 = Number(b.stackMap[sk.stack_value1 ?? -1]?.stack ?? 0);
-          if (Number.isFinite(st1) && st1 !== 0) dAcc.plus += st1 * 20;
-        }
-      }
-    };
-
-    const applyFixedSparkPct = (baseVal, sk, isImmutable) => {
-      const sparkPct = Number(sk?.r_spark_multiply_pct_value ?? 0);
-      if (!isImmutable && Number.isFinite(sparkPct) && sparkPct !== 0) {
-        return Math.max(0, gmCeil(baseVal * (1 + sparkPct / 100)));
-      }
-      return Math.max(0, gmRound(baseVal));
-    };
-
-    const livingMons = [];
-    for (const mv of monViews || []) {
-      if (!mv || !mv.alive) continue;
-      const mVmId = this.monUiToVm.get(mv.uid);
-      if (mVmId == null) continue;
-      const mObj = (b.monsters || []).find((x) => x && Number(x.id) === Number(mVmId));
-      if (mObj) {
-        const csSig = (mv.statuses || [])
-          .map((x) => `${x.cs_id}=${x.value}`)
-          .sort()
-          .join(",");
-        const hpPct = mv.max_hp > 0 ? Math.round((Number(mv.hp || 0) / Number(mv.max_hp)) * 100) : 100;
-        const shFlag = Number(mv.shield || 0) > 0 ? 1 : 0;
-        const egoSig = Array.isArray(mObj.ego_field_egos) ? [...mObj.ego_field_egos].sort().join(",") : "";
-        const sig = `${mv.monster_id || ""}|${hpPct}|${shFlag}|${mv.broken ? 1 : 0}|${egoSig}|${csSig}`;
-        livingMons.push({ uid: mv.uid, vmId: Number(mVmId), obj: mObj, sig });
-      }
-    }
-
-    // Index live CARD skills once instead of scanning full skillMap per card.
-    const cardSkills = new Map();
-    for (const sk of Object.values(b.skillMap || {})) {
-      if (!sk || sk.removed || sk.parent?.type !== "CARD") continue;
-      const cid = Number(sk.parent.id);
-      let arr = cardSkills.get(cid);
-      if (!arr) { arr = []; cardSkills.set(cid, arr); }
-      arr.push(sk);
-    }
-
-    const evalMods = (vmId, ego, vmCard, sk, attrs, effTypes, targetObj, isShield, allowEgoAttack) => {
-      const dAcc = { plus: 0, multi: 0, final: 0, dec: 1, fix: null };
-      const fAcc = { plus: 0, multi: 0, final: 0, dec: 1, fix: null };
-      const egoAttack = (!isShield && allowEgoAttack)
-        ? this._computePreviewEgoAttack(wt, {
-          vmId,
-          vmCard,
-          targetObj,
-          skillId: sk.skill_id,
-          dmgAttr: attrs,
-          egoColor: ego,
-          qPass,
-          sep,
-        })
-        : false;
-      const probeArgs = {
-        skill_id: sk.skill_id,
-        card_id: vmCard.id,
-        target: targetObj,
-        egoAttack,
-        crit: false,
-        destroy: false,
-        ego_type: ego || "NONE",
-        first_hit: true,
-        dmg_attr: isShield ? [] : attrs,
-        shield_attr: isShield ? attrs : [],
-      };
-      for (const [et, forceFinal, allowTake] of effTypes) {
-        const rows = collectUnitPassives(vmId, vmCard.id, et);
-        const list = allowTake && targetObj ? rows.slice() : rows;
-        if (allowTake && targetObj) {
-          const seenTake = new Set(rows.map(([r]) => r.skill_id));
-          for (const tsk of qPass(targetObj.id, et, { charId: targetObj.id, casterId: vmId })) {
-            if (!tsk || tsk.removed || seenTake.has(tsk.skill_id)) continue;
-            const ter = this.db.get("skill_eff", tsk.res_id) || {};
-            if (!isTake(tsk, ter)) continue;
-            const tcs = tsk.parent?.type === "CS" ? b.csMap?.[tsk.parent.id] : null;
-            if (tcs && tcs.removed) continue;
-            if (tcs) {
-              const crow = this.db.get("cs", tcs.res_id);
-              if (String(crow?.own_type || "") === "OWN_CASTER" && Number(tcs.caster_id) !== Number(vmId)) continue;
-            }
-            seenTake.add(tsk.skill_id);
-            list.push([tsk, ter, true]);
-          }
-        }
-        for (const [psk, per, take] of list) {
-          const pcs = psk.parent?.type === "CS" ? b.csMap?.[psk.parent.id] : null;
-          if (pcs && pcs.removed) continue;
-          if (!sep || typeof sep.checkValueAddOpts !== "function") continue;
-          let ok = false;
-          try {
-            ok = Boolean(sep.checkValueAddOpts(wt, { ...probeArgs, passive_id: psk.skill_id, eff_opts: psk.eff_opts }));
-          } catch { ok = false; }
-          if (!ok) continue;
-          const val = readPassiveVal(psk, per, pcs, {
-            charId: take ? targetObj.id : vmId,
-            casterId: vmId,
-            targetObj,
-            cardId: vmCard.id,
-            skillId: sk.skill_id,
-          });
-          fold(forceFinal ? fAcc : dAcc, per.eff_value_math_sign, val, take, forceFinal);
-        }
-      }
-      return { dAcc, fAcc, egoAttack, probeArgs };
-    };
-
-    // Match skill_effect_proc.js #80 + closure #108 weak-hit multiplier (S_WEAK_EGO_DMG_RATE
-    // + SKILL_EFF_WEAK_EGO_DAMAGE_REVISE_VALUE_ADD).
-    const evalWeakMult = (vmId, vmCard, sk, targetObj, probeArgs, sp) => {
-      let weakRate = typeof wt.getStatus === "function"
-        ? Number(wt.getStatus(vmId, "S_WEAK_EGO_DMG_RATE")) / 100
-        : Number(sp?.weak_rate ?? 125) / 100;
-      if (!Number.isFinite(weakRate) || weakRate <= 0) weakRate = 1;
-      let wPlus = 0;
-      let wMulti = 1;
-      let wDeltaOnly = 1;
-      for (const [psk, per] of collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_WEAK_EGO_DAMAGE_REVISE_VALUE_ADD")) {
-        const pcs = psk.parent?.type === "CS" ? b.csMap?.[psk.parent.id] : null;
-        if (pcs && pcs.removed) continue;
-        if (!sep || typeof sep.checkValueAddOpts !== "function") continue;
-        let ok = false;
-        try {
-          ok = Boolean(sep.checkValueAddOpts(wt, { ...probeArgs, passive_id: psk.skill_id, eff_opts: psk.eff_opts }));
-        } catch { ok = false; }
-        if (!ok) continue;
-        const val = readPassiveVal(psk, per, pcs, {
-          charId: vmId,
-          casterId: vmId,
-          targetObj,
-          cardId: vmCard.id,
-          skillId: sk.skill_id,
-        });
-        if (!Number.isFinite(val)) continue;
-        const sg = String(per.eff_value_math_sign || "").trim().toUpperCase();
-        if (sg === "MATHSIGN_ADD") wPlus += val;
-        else if (sg === "MATHSIGN_MULTIPLY") wMulti *= val;
-        else if (sg === "MATHSIGN_MULTIPLY_PCT") wMulti *= val / 100;
-        else if (sg === "MATHSIGN_ADD_HUND_MULTIPLY_PCT") wMulti *= (100 + val) / 100;
-        else if (sg === "MATHSIGN_SUBTRACT_HUND_MULTIPLY_PCT") wMulti *= (100 - val) / 100;
-        else if (sg === "MATHSIGN_MULTIPLY_DELTA_ONLY") wDeltaOnly += (val - 1);
-      }
-      weakRate = weakRate * wMulti + wPlus;
-      weakRate = 1 + (weakRate - 1) * wDeltaOnly;
-      return Number.isFinite(weakRate) && weakRate > 0 ? weakRate : 1;
-    };
-
-    const LIVE_CALC_VALUE_TYPES = new Set([
-      "VALUE_COMMON",
-      "",
-      "NONE",
-      "VALUE_NONE",
-      "VALUE_CARD_AMOUNT_ADD",
-      "VALUE_THIS_CARD_TALENT_UNIQUE_OLGA_STACK_ADD",
-      "VALUE_X_COST_ADD",
-    ]);
-    const LIVE_PER_UNIT_VALUE_TYPES = new Set([
-      "VALUE_X_COST_MULTIPLY",
-      "VALUE_CARD_AMOUNT_MULTIPLY",
-      "VALUE_THIS_CARD_COST_APPLIED_MULTIPLY",
-      "VALUE_CARD_TARGET_GET_CSTYPE_COUNT_MULTIPLE",
-      "VALUE_HAND_CARD_AMOUNT_MULTIPLY",
-      "VALUE_THIS_CARD_TALENT_BIND_STACK_MULTIPLY",
-    ]);
-    const readBaseVal = (vmId, vmCard, sk, er, targetObj, isPct, attrs = []) => {
-      const vt = String(er.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
-      const isCalc = LIVE_CALC_VALUE_TYPES.has(vt);
-      const isPerUnit = !isCalc && LIVE_PER_UNIT_VALUE_TYPES.has(vt);
-      if (!isCalc && !isPerUnit) return null;
-      const dbBase = Number(er.eff_value ?? 0);
-      if (isCalc && sep && typeof sep.calcValue === "function") {
-        try {
-          const cv = Number(sep.calcValue(wt, sk.skill_id, {
-            is_pre: true, skip_error: true,
-            char_id: vmId, caster_id: vmId,
-            target: targetObj || null, card_id: vmCard.id, skill_id: sk.skill_id,
-          }));
-          if (Number.isFinite(cv) && (cv > 0 || dbBase === 0)) {
-            return cv;
-          }
-        } catch (_) {}
-      }
-      const evAdd = Number(this.memberSpecByVm.get(vmId)?.skill_ev_add?.[er.id] || 0);
-      const raw = sk.eff_value != null
-        ? Number(sk.eff_value)
-        : Number(er.eff_value ?? 0) + evAdd;
-      if (!Number.isFinite(raw)) return null;
-      if (!isPerUnit) return raw;
-
-      // Per-unit multiplier types intentionally skip procValueType multiplication so
-      // "X% for each ..." text shows per-unit %, while still applying calcValue's dynamic
-      // reinforce, changed_value / VALUE_CHANGE_PASSIVE, and r_spark_value layers.
-      let v = raw;
-      const isImmutable = attrs.some((a) => /IMMUTABLE/i.test(a));
-      if (!isImmutable) {
-        if (isPct) {
-          const chUnit = (b.chars || []).find((c) => c && Number(c.id) === Number(vmId));
-          const stInfo = chUnit?.status?.info;
-          const ST = this.mods?.STAT_TYPE;
-          const hAddKey = ST?.S_CHAR_CARD_DMG_SHIELD_CURE_VALUE_HUND_ADD_PCT ?? "S_CHAR_CARD_DMG_SHIELD_CURE_VALUE_HUND_ADD_PCT";
-          const hAdd = Number(stInfo?.[hAddKey] ?? 0);
-          if (Number.isFinite(hAdd) && hAdd !== 0) v *= (100 + hAdd) / 100;
-          const crRow = this.db.get("card", String(vmCard.res_id || "")) || {};
-          const sort = String(crRow.sort || "");
-          const rfKey = sort === "SORT_START" ? (ST?.S_NODE_REINFORCE_CARD_START ?? "S_NODE_REINFORCE_CARD_START")
-            : sort === "SORT_UNIQUE" ? (ST?.S_NODE_REINFORCE_CARD_UNIQUE ?? "S_NODE_REINFORCE_CARD_UNIQUE")
-            : (sort === "SORT_NEUTRAL" || sort === "SORT_MONSTER_UNIQUE") ? (ST?.S_NODE_REINFORCE_CARD_NEUTRAL ?? "S_NODE_REINFORCE_CARD_NEUTRAL")
-            : null;
-          const rfPct = rfKey
-            ? Number(stInfo?.[rfKey] ?? this.memberSpecByVm.get(vmId)?.reinforce?.[sort] ?? 0)
-            : 0;
-          if (Number.isFinite(rfPct) && rfPct !== 0) v *= (100 + rfPct) / 100;
-        }
-        let chPlus = 0;
-        let chMulti = 0;
-        if (Array.isArray(sk.changed_value)) {
-          for (const cv of sk.changed_value) {
-            const n = Number(cv);
-            if (Number.isFinite(n)) chPlus += n;
-          }
-        } else if (typeof sk.changed_value === "number" && Number.isFinite(sk.changed_value)) {
-          chPlus += sk.changed_value;
-        }
-        const vcpSeen = new Set();
-        for (const [sid, isCard] of [[vmId, false], [vmCard.id, true]]) {
-          for (const psk of qPass(sid, "SKILL_EFF_VALUE_CHANGE_PASSIVE", { isCard, charId: vmId, casterId: vmId })) {
-            if (!psk || psk.removed || vcpSeen.has(psk.skill_id)) continue;
-            vcpSeen.add(psk.skill_id);
-            if (!Array.isArray(psk.eff_opts) || !psk.eff_opts.includes(er.eff)) continue;
-            const per = this.db.get("skill_eff", psk.res_id) || {};
-            const links = parseArr(per.eff_opt_multiple_link);
-            if (links.length && !links.includes(sk.res_id)) continue;
-            const pcs = psk.parent?.type === "CS" ? b.csMap?.[psk.parent.id] : null;
-            if (pcs && pcs.removed) continue;
-            const pv = readPassiveVal(psk, per, pcs, {
-              charId: vmId, casterId: vmId, targetObj, cardId: vmCard.id, skillId: sk.skill_id,
-            });
-            if (!Number.isFinite(pv)) continue;
-            const sg = String(per.eff_value_math_sign || "MATHSIGN_ADD").trim().toUpperCase();
-            if (sg === "MATHSIGN_ADD" || sg === "MATHSIGN_NONE") chPlus += pv;
-            else if (sg === "MATHSIGN_SUBTRACT") chPlus -= pv;
-            else if (sg === "MATHSIGN_ADD_HUND_MULTIPLY_PCT") chMulti += pv / 100;
-            else if (sg === "MATHSIGN_SUBTRACT_HUND_MULTIPLY_PCT") chMulti -= pv / 100;
-            else if (sg === "MATHSIGN_MULTIPLY") chMulti += pv - 1;
-            else if (sg === "MATHSIGN_MULTIPLY_PCT") chMulti += pv / 100 - 1;
-          }
-        }
-        if (chMulti !== 0 || chPlus !== 0) v = v * (1 + chMulti) + chPlus;
-      }
-      const vt2 = String(er.eff_value_type_2 || "").toUpperCase();
-      if (vt2 !== "VALUE_IGNORE_ROUND") v = gmRound(v);
-      if (sk.r_spark_value != null) {
-        const sv = Number(sk.r_spark_value);
-        if (Number.isFinite(sv)) v += sv;
-      }
-      return v;
-    };
-
-    // Temporarily bind sk.cost_used so procValueType (VALUE_X_COST_MULTIPLY / _ADD)
-    // evaluates against current AP (+ read-only SKILL_EFF_X_COST_RUN_ADD) without mutating state.
-    const withXCostPreview = (vmId, vmCard, skills, isEgo, fn) => {
-      if (isEgo || Number(vmCard.cost_result ?? vmCard.cost ?? 0) >= 0) return fn();
-      let xCost = Math.max(0, Number(b.energy ?? 0));
-      if (b.char?.id != null || vmCard.id != null) {
-        const xRunPass = [
-          ...(b.char?.id != null ? qPass(b.char.id, "SKILL_EFF_X_COST_RUN_ADD", { charId: vmId, casterId: vmId }) : []),
-          ...qPass(vmCard.id, "SKILL_EFF_X_COST_RUN_ADD", { isCard: true, charId: vmId, casterId: vmId }),
-        ];
-        for (const xpk of xRunPass) {
-          if (!xpk || xpk.removed) continue;
-          const xer = this.db.get("skill_eff", xpk.res_id) || {};
-          const xcs = xpk.parent?.type === "CS" ? b.csMap?.[xpk.parent.id] : null;
-          if (xcs && xcs.removed) continue;
-          const addV = readPassiveVal(xpk, xer, xcs, { charId: vmId, casterId: vmId, cardId: vmCard.id, skillId: xpk.skill_id });
-          if (Number.isFinite(addV)) xCost += addV;
-        }
-      }
-      xCost = Math.max(0, xCost);
-      const savedCostUsed = skills.map((sk) => [
-        sk,
-        Object.prototype.hasOwnProperty.call(sk, "cost_used"),
-        sk.cost_used,
-      ]);
-      for (const sk of skills) {
-        if (xCost > 0) sk.cost_used = xCost;
-        else delete sk.cost_used;
-      }
-      try {
-        return fn();
-      } finally {
-        for (const [sk, hadOwn, prevVal] of savedCostUsed) {
-          if (hadOwn) sk.cost_used = prevVal;
-          else delete sk.cost_used;
-        }
-      }
-    };
-
-    const enrichOne = (viewObj, vmCard, isEgo) => {
-      if (!viewObj || !vmCard) return;
-      const vmId = Number(vmCard.char_id ?? this.charUiToVm.get(viewObj.owner) ?? 0);
-      if (!vmId) return;
-      const skills = cardSkills.get(Number(vmCard.id));
-      if (!skills || !skills.length) return;
-      const sp = this.memberSpecByVm.get(vmId) || {};
-      const chRow = this.db.get("char_combatant", String(sp.char_id || "")) || null;
-      const cr = this.db.get("card", String(vmCard.res_id || viewObj.card_id || "")) || {};
-      const cardEgoRaw = (cr.link_ego_type_id && cr.link_ego_type_id !== "none") ? cr.link_ego_type_id : (sp.ego || chRow?.link_ego_type_id || chRow?.ego_type || chRow?.attribute);
-      const ego = normEgo(cardEgoRaw);
-
-      let liveEffs = null;
-      let liveVals = null;
-      let byTarget = null;
-      const dmgSkills = [];
-
-      withXCostPreview(vmId, vmCard, skills, isEgo, () => {
-        for (const sk of skills) {
-          const er = this.db.get("skill_eff", sk.res_id);
-          if (!er || !er.eff) continue;
-          const eff = String(er.eff);
-          const isDmg = DMG_EFFS.has(eff);
-          const isSh = SH_EFFS.has(eff);
-          const isHlPct = HL_PCT_EFFS.has(eff);
-          const isHlFlat = HL_FLAT_EFFS.has(eff);
-          const attrs = parseArr(er.eff_attr);
-          const isFixed = attrs.some((a) => /(?:^|_)FIX(?:ED)?$|IMMUTABLE|IGNORE_BUFF|NOT_BUFF/i.test(a));
-          const isImmutable = attrs.some((a) => /IMMUTABLE/i.test(a));
-
-          if (isDmg || isSh || isHlPct) {
-            const base0 = readBaseVal(vmId, vmCard, sk, er, null, true, attrs);
-            if (base0 == null) continue;
-            let val0 = gmRound(base0);
-            if (isDmg && !isFixed) {
-              const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, false],
-              ], null, false, true);
-              const baseEff = (bAcc.fix != null || bAcc.plus !== 0 || bAcc.multi !== 0 || bAcc.dec !== 1 || bAcc.final !== 0)
-                ? applyAcc(base0, bAcc, null, false)
-                : base0;
-              const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                ["SKILL_EFF_DAMAGE_VALUE_ADD", false, false],
-                ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, false],
-              ], null, false, true);
-              applySkillBuiltins(sk, attrs, dAcc, { isDmg: true });
-              const dmgMult = stagePassiveMult("EFF_DMG_UP_RATE_PCT_MULTIPLY", vmId);
-              val0 = applyAcc(baseEff, dAcc, fAcc, true, dmgMult);
-              dmgSkills.push({ sk, er, attrs, base0, val0, dmgMult });
-            } else if (isDmg && isFixed) {
-              val0 = applyFixedSparkPct(base0, sk, isImmutable);
-              dmgSkills.push({ sk, er, attrs, base0, val0, isFixed: true, isImmutable, dmgMult: 1 });
-            } else if (isSh && !isFixed) {
-              const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                ["SKILL_EFF_SHIELD_VALUE_ADD", false, false],
-              ], b.char, true, false);
-              applySkillBuiltins(sk, attrs, dAcc);
-              val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
-            } else if (isSh && isFixed) {
-              val0 = applyFixedSparkPct(base0, sk, isImmutable);
-            } else if (isHlPct && !isFixed) {
-              const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                ["SKILL_EFF_CURE_VALUE_ADD", false, false],
-                ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
-              ], b.char, false, false);
-              applySkillBuiltins(sk, attrs, dAcc);
-              val0 = applyAcc(base0, dAcc, fAcc, true, stagePassiveMult("EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY", vmId));
-            }
-            const dbBase = Math.round(Number(er.eff_value ?? 0) + Number(sp.skill_ev_add?.[er.id] || 0));
-            if (val0 !== dbBase || (viewObj.sparks && viewObj.sparks.length)) {
-              if (!liveEffs) liveEffs = {};
-              liveEffs[er.id] = val0;
-            }
-          } else if (isHlFlat) {
-            const base0 = readBaseVal(vmId, vmCard, sk, er, null, false, attrs);
-            if (base0 != null) {
-              let val0 = gmRound(base0);
-              if (!isFixed) {
-                const { dAcc, fAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                  ["SKILL_EFF_HEAL_VALUE_ADD", false, false],
-                  ["SKILL_EFF_CURE_VALUE_ADD", false, false],
-                ], b.char, false, false);
-                applySkillBuiltins(sk, attrs, dAcc);
-                val0 = applyAcc(base0, dAcc, fAcc);
-              }
-              if (val0 !== Number(er.eff_value ?? 0)) {
-                if (!liveVals) liveVals = {};
-                liveVals[er.id] = val0;
-              }
-            }
-          } else if (typeof wt.checkValueChangePassive === "function") {
-            // Reflect active VALUE_CHANGE_PASSIVE / COUNT_VALUE_CHANGE_PASSIVE on non-coeff effects
-            const vt = String(er.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
-            const v0 = Number(er.eff_value ?? 0);
-            if ((vt === "VALUE_COMMON" || vt === "" || vt === "NONE") && Number.isFinite(v0) && v0 !== 0) {
-              const hasVcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_VALUE_CHANGE_PASSIVE").length > 0;
-              if (hasVcp) {
-                const cv = readBaseVal(vmId, vmCard, sk, er, null, false, attrs);
-                if (cv != null && Math.abs(cv - v0) > 1e-6) {
-                  if (!liveVals) liveVals = {};
-                  liveVals[er.id] = Math.round(cv * 100) / 100;
-                }
-              }
-            }
-          }
-          // Check COUNT_VALUE_CHANGE_PASSIVE for live hit counts
-          if (sep && typeof sep.calcCountValue === "function") {
-            const cvt = String(er.eff_count_value_type || "VALUE_COMMON").toUpperCase();
-            if (cvt === "VALUE_COMMON" || cvt === "" || cvt === "NONE") {
-              const hasCcp = collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_COUNT_VALUE_CHANGE_PASSIVE").length > 0;
-              if (hasCcp) {
-                try {
-                  const baseCnt = Number(sk.eff_count_value ?? er.eff_count_value ?? 1);
-                  const liveCnt = Number(sep.calcCountValue(wt, sk.skill_id, {
-                    is_pre: true, skip_error: true, char_id: vmId, caster_id: vmId, card_id: vmCard.id, skill_id: sk.skill_id,
-                  }));
-                  if (Number.isFinite(liveCnt) && liveCnt > 0 && Math.round(liveCnt) !== Math.round(baseCnt)) {
-                    const delta = Math.round(liveCnt) - Math.round(Number(er.eff_count_value ?? 1));
-                    if (delta !== 0) {
-                      viewObj.count_adds = { ...(viewObj.count_adds || {}), [er.id]: delta };
-                    }
-                  }
-                } catch (_) {}
-              }
-            }
-          }
-          // Check SKILL_EFF_DMG_COUNT_VALUE_ADD for live extra-hit passives on attack cards
-          if (isDmg && !SKIP_DMG_CNT_SORT.has(String(cr.card_sort || ""))) {
-            if (collectUnitPassives(vmId, vmCard.id, "SKILL_EFF_DMG_COUNT_VALUE_ADD").length > 0) {
-              const baseDbCnt = Math.round(Number(er.eff_count_value ?? 1));
-              const curCnt = baseDbCnt + Number(viewObj.count_adds?.[er.id] || 0);
-              const { dAcc: cAcc } = evalMods(vmId, ego, vmCard, sk, attrs, [
-                ["SKILL_EFF_DMG_COUNT_VALUE_ADD", false, false],
-              ], null, false, false);
-              const nextCnt = applyAcc(curCnt, cAcc, null, true);
-              const delta = nextCnt - baseDbCnt;
-              if (delta !== 0) {
-                viewObj.count_adds = { ...(viewObj.count_adds || {}), [er.id]: delta };
-              }
-            }
-          }
-        }
-
-        // Per-living-enemy numbers (target debuffs like Vulnerable, Swarm Enhancement, target-conditional buffs).
-        // Identical enemies (same res_id, hp/shield/broken state, and CS stack map) share evaluation.
-        if (dmgSkills.length && livingMons.length) {
-          const sigRes = new Map();
-          for (const mon of livingMons) {
-            let tMap = sigRes.get(mon.sig);
-            if (tMap === undefined) {
-              tMap = null;
-              for (const ds of dmgSkills) {
-                const baseT = readBaseVal(vmId, vmCard, ds.sk, ds.er, mon.obj, true, ds.attrs);
-                let bUse = baseT != null ? baseT : ds.base0;
-                let valT = ds.isFixed ? applyFixedSparkPct(bUse, ds.sk, ds.isImmutable) : gmRound(bUse);
-                if (!ds.isFixed) {
-                  const { dAcc: bAcc } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
-                    ["SKILL_EFF_CARD_BASE_DAMAGE_VALUE_ADD", false, true],
-                  ], mon.obj, false, true);
-                  if (bAcc.fix != null || bAcc.plus !== 0 || bAcc.multi !== 0 || bAcc.dec !== 1 || bAcc.final !== 0) {
-                    bUse = applyAcc(bUse, bAcc, null, false);
-                  }
-                  const { dAcc, fAcc, egoAttack, probeArgs } = evalMods(vmId, ego, vmCard, ds.sk, ds.attrs, [
-                    ["SKILL_EFF_DAMAGE_VALUE_ADD", false, true],
-                    ["SKILL_EFF_FINAL_DAMAGE_VALUE_ADD", true, true],
-                  ], mon.obj, false, true);
-                  applySkillBuiltins(ds.sk, ds.attrs, dAcc, { isDmg: true });
-                  const weakMult = (egoAttack && dAcc.fix == null && fAcc.fix == null)
-                    ? evalWeakMult(vmId, vmCard, ds.sk, mon.obj, probeArgs, sp)
-                    : 1;
-                  if (Math.abs(weakMult - 1) > 1e-6) {
-                    const scaled = applyAcc(bUse, dAcc, fAcc, false, ds.dmgMult ?? 1) * weakMult;
-                    valT = Math.max(0, gmCeil(scaled));
-                  } else {
-                    valT = applyAcc(bUse, dAcc, fAcc, true, ds.dmgMult ?? 1);
-                  }
-                }
-                if (valT !== ds.val0) {
-                  if (!tMap) tMap = {};
-                  tMap[ds.er.id] = valT;
-                }
-              }
-              sigRes.set(mon.sig, tMap);
-            }
-            if (tMap) {
-              if (!byTarget) byTarget = {};
-              byTarget[mon.uid] = { ...tMap };
-            }
-          }
-        }
-      });
-
-      if (liveEffs) viewObj.live_effs = liveEffs;
-      if (liveVals) viewObj.live_vals = liveVals;
-      if (byTarget) viewObj.live_effs_by_target = byTarget;
-    };
-
-    for (const hv of handViews || []) {
-      if (!hv || hv.uid == null) continue;
-      const vmCard = b.cardMap?.[Number(hv.uid)];
-      if (vmCard) enrichOne(hv, vmCard, false);
-    }
-    const epDeck = Array.isArray(b.ep_skill_deck) ? b.ep_skill_deck : [];
-    for (const es of epSlotViews || []) {
-      if (!es || es.empty) continue;
-      const entry = es.slot === 3 ? b.temp_ep_skill_slot : epDeck[es.slot];
-      const vmCard = entry?.skill || entry?.card || b.cardMap?.[entry?.card_id] || b.cardMap?.[entry?.id]
-        || Object.values(b.cardMap || {}).find((c) => c && c.ep_skill && String(c.res_id) === String(es.card_id));
-      if (vmCard) enrichOne(es, vmCard, true);
-    }
   }
 
   _gatherLiveStatMods(snap) {
@@ -6106,8 +5695,8 @@ export class GamecoreBridge {
       const v = this._liveStat(unitId, stKey, fb);
       return Number.isFinite(v) ? v : (Number(fb) || 0);
     };
-    // Reuse getState()'s exact party/member/monster HP, shield, status & limitless views (no log payload)
-    const snap = this.getState(this.log.length, this.logGen);
+    // Reuse getState()'s exact party/member/monster HP, shield, status & limitless views (no log/live-card overhead)
+    const snap = this.getState(this.log.length, this.logGen, { skipLiveCards: true });
     const passiveMods = this._gatherLiveStatMods(snap);
 
     const members = (snap.members || []).map((mv) => {
@@ -6226,9 +5815,9 @@ export class GamecoreBridge {
   _snapshotBridgeFields() {
     const snap = {};
     const skip = new Set([
-      "vm", "mods", "db", "archive", "irCache", "ready", "build", "roTable", "wasm", "_critState",
+      "vm", "mods", "db", "archive", "rawStore", "masterKey", "text", "irCache", "ready", "build", "roTable", "wasm", "_critState",
       "_csNameCache", "_waveCompByKey", "_synthBattleIds", "_statusListCache",
-      "_sepInst", "_gmCeil", "_gmMath", "_cpInst", "_cspInst",
+      "_sepInst", "_cpInst", "_cspInst", "_tooltipCtx", "_tooltipAccessLog",
     ]);
     for (const k of Object.keys(this)) {
       if (skip.has(k)) continue;

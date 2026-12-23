@@ -222,7 +222,7 @@ const updateReady=(async()=>{
         setHidden($('updateNotice'), false);
         return false;
       }
-      const stale=['','index.html','main.js','style.css','app.html','app.html?setup=1','worker.js','asset_worker.js','independent-webgl.mjs','rigby-adapter.mjs','sw.js','browser-setup.js','relay.js','vm/gamecore_bridge.mjs','vm/db.mjs','vm/action_types.mjs','vm/replay.mjs','vm/vm.mjs','vm/ssra.mjs','vm/plpck.mjs','vm/scsp.mjs','vm/plist.mjs','vm/csb.mjs','vm/catalog.mjs','vm/domain_core.mjs','vm/stages.mjs','vm/roster.mjs','vm/scene.mjs','vm/describe.mjs','vm/setup_spec.mjs','vm/deckcode.mjs','vm/api.mjs','vm/audio.mjs','vm/ro_table.json','vm/vorbis_setup.bin','vm/czn_decoder.wasm'];
+      const stale=['','index.html','main.js','style.css','app.html','app.html?setup=1','worker.js','asset_worker.js','independent-webgl.mjs','rigby-adapter.mjs','sw.js','browser-setup.js','relay.js','static/stage_gl.js','static/stage_scene.js','vm/gamecore_bridge.mjs','vm/tooltip_bridge.mjs','vm/db.mjs','vm/action_types.mjs','vm/replay.mjs','vm/vm.mjs','vm/ssra.mjs','vm/plpck.mjs','vm/scsp.mjs','vm/plist.mjs','vm/csb.mjs','vm/catalog.mjs','vm/domain_core.mjs','vm/stages.mjs','vm/roster.mjs','vm/scene.mjs','vm/describe.mjs','vm/setup_spec.mjs','vm/deckcode.mjs','vm/api.mjs','vm/audio.mjs','vm/ro_table.json','vm/vorbis_setup.bin','vm/czn_decoder.wasm'];
       await Promise.allSettled(stale.map(u=>fetch(u,{cache:'reload'})));
       if(pickerOpen || started) {
         setHidden($('updateNotice'), false);
@@ -270,7 +270,29 @@ function call(type,extra={}) {
   });
 }
 const assetPool=[];
-let assetSeq=1, assetPoolGen=0;
+let assetSeq=1, assetPoolGen=0, wasmModPromise=null;
+function getWasmModule(){
+  if(!wasmModPromise){
+    const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
+    const cacheMode=metaBuild ? 'default' : 'no-store';
+    wasmModPromise=(async()=>{
+      const resp=await fetch('vm/czn_decoder.wasm'+qs,{cache:cacheMode});
+      if(!resp.ok) throw Error(`Could not load vm/czn_decoder.wasm: ${resp.status}`);
+      if(typeof WebAssembly.compileStreaming==='function'){
+        const fallback=resp.clone();
+        try{
+          const mod=await WebAssembly.compileStreaming(resp);
+          try{ fallback.body?.cancel?.(); }catch(_){}
+          return mod;
+        }catch(_){
+          return WebAssembly.compile(await fallback.arrayBuffer());
+        }
+      }
+      return WebAssembly.compile(await resp.arrayBuffer());
+    })().catch(e=>{ wasmModPromise=null; throw e; });
+  }
+  return wasmModPromise;
+}
 function canUseAssetPool(method, url){
   const m=(method||'GET').toUpperCase();
   if(m==='GET') return url.startsWith('/api/art/img?') || url.startsWith('/api/art/spine?') || url.startsWith('/api/art/data?') || url.startsWith('/api/art/shader?') || url.startsWith('/api/art/font?');
@@ -312,28 +334,26 @@ function resetWorkerSession(reason='Worker reset'){
   stopAssetPool();
   for(let i=0;i<4;i++) setStep(i,'pending','pending');
 }
-async function startAssetPool(selected){
+async function startAssetPool(selected, wasmP=null){
   stopAssetPool();
   const gen=assetPoolGen;
   try{
     const mf=selected.find(f=>String(f.name||'').toLowerCase()==='manifest.ssra');
     if(!mf) return;
     const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
-    const [manifestBuf, wasmBuf]=await Promise.all([
+    const [manifestBuf, wasmMod]=await Promise.all([
       mf.data.arrayBuffer(),
-      fetch('vm/czn_decoder.wasm'+qs,{cache:metaBuild?'default':'no-store'}).then(r=>r.ok?r.arrayBuffer():Promise.reject(r.status)),
+      wasmP || getWasmModule(),
     ]);
-    if(gen!==assetPoolGen) return;
+    if(gen!==assetPoolGen || !wasmMod) return;
     const manifestBytes=new Uint8Array(manifestBuf);
-    const wasmMod=await WebAssembly.compile(wasmBuf);
-    if(gen!==assetPoolGen) return;
     const chunkFiles=[];
     for(const f of selected){
       if(f.name.startsWith('chunks/') && /\.ssrc$/i.test(f.name)){
         chunkFiles.push([f.name.slice(7), f.data]);
       }
     }
-    const count=Math.min(4, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+    const count=2;
     await Promise.all(Array.from({length:count}, async ()=>{
       if(gen!==assetPoolGen) return;
       const w=new Worker('asset_worker.js'+qs,{type:'module'});
@@ -392,10 +412,14 @@ function startWorkerPrewarm(){
   if(location.protocol==='file:' || typeof Worker==='undefined' || typeof fetch!=='function' || worker || warmEngine) return;
   setEngineBadge(false, false);
   connectWorker();
-  warmEngine=call('warmup').then(()=>{ warmDone=true; setEngineBadge(true); }).catch(err=>{
-    resetWorkerSession(err?.message || 'Runtime warmup failed');
-    setEngineBadge(false, true);
-  });
+  warmEngine=getWasmModule()
+    .then(wasmMod=>call('warmup',{wasmMod}))
+    .catch(()=>call('warmup'))
+    .then(()=>{ warmDone=true; setEngineBadge(true); })
+    .catch(err=>{
+      resetWorkerSession(err?.message || 'Runtime warmup failed');
+      setEngineBadge(false, true);
+    });
 }
 function startPrewarm(){
   // Avoid downloading the WASM/runtime bundle for passive landing bounces on GitHub Pages.
@@ -445,14 +469,26 @@ window.addEventListener('message',async e=>{
   let reqUrl=e.data.path;
   try{
     let r=null;
-    if(assetPool.length && canUseAssetPool(e.data.method, reqUrl)){
-      r=await callAssetPool(e.data.method, reqUrl, e.data.body);
-      if(r && r.fallback){ if(window.__cznAssetPoolStats) window.__cznAssetPoolStats.fallbacks++; r=null; } else if(r && window.__cznAssetPoolStats){ window.__cznAssetPoolStats.hits++; }
-    }
-    if(!r){
-      if(reqUrl.includes('f=gpu')){
-        reqUrl=reqUrl.replace(/([?&])f=gpu(&|$)/,'$1f=rgba$2').replace(/([?&])ext=[^&]*(&?)/,(m,p,t)=>t?p:'');
+    const isAssetReq=canUseAssetPool(e.data.method, reqUrl);
+    if(isAssetReq){
+      if(!assetPool.length && lastSelectedFiles){
+        await startAssetPool(lastSelectedFiles, wasmModPromise);
       }
+      if(assetPool.length){
+        r=await callAssetPool(e.data.method, reqUrl, e.data.body);
+        if(r && r.fallback){
+          if(window.__cznAssetPoolStats) window.__cznAssetPoolStats.fallbacks++;
+          // Retry once on another surviving asset worker instead of bouncing to worker.js (which does not serve binary art routes)
+          r=assetPool.length ? await callAssetPool(e.data.method, reqUrl, e.data.body) : null;
+          if(r && r.fallback) r=null;
+        } else if(r && window.__cznAssetPoolStats){
+          window.__cznAssetPoolStats.hits++;
+        }
+      }
+      if(!r){
+        r={status:503,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'},body:new TextEncoder().encode('{"detail":"asset worker unavailable"}')};
+      }
+    } else {
       r=await call('request',{url:reqUrl,method:e.data.method,body:e.data.body});
     }
     const rb=r && r.body;
@@ -499,8 +535,9 @@ $('folder').onchange=async()=>{
     // relay.js routes <img>, CSS background/mask images, and @font-face directly over MessageChannel blob URLs
     // without blocking or reloading the page.
     connectWorker();
-    const assetPoolP=startAssetPool(selected);
-    const initP=call('init',{files:selected});
+    const wasmP=getWasmModule().catch(()=>null);
+    const assetPoolP=startAssetPool(selected, wasmP);
+    const initP=wasmP.then(wasmMod=>call('init', wasmMod ? {files:selected, wasmMod} : {files:selected}));
     let useSw=false;
     if('serviceWorker' in navigator && typeof navigator.serviceWorker.register==='function'){
       try{

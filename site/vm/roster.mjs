@@ -1,9 +1,9 @@
 // Playable roster and stage menu builders (playable combatants, story stages,
 // simulation menu, challenge menu: Tower, Hyperspace, Arena, Trials, FSO, ND, Great Rift).
 
-import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.2.9';
-import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.2.9';
-import * as S from './stages.mjs?v=0.2.9';
+import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.3.0';
+import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.3.0';
+import * as S from './stages.mjs?v=0.3.0';
 
 const T_BASE = 'char_base@char_base';
 const T_COMBATANT = 'char_base@char_combatant';
@@ -665,6 +665,7 @@ export function challengeMenu(cat) {
     }
     const seasons = cat.hasTable(S.T_ND_SEASON) ? cat.rows(S.T_ND_SEASON).slice().sort((a, b) => cmpStr(b.id, a.id)) : [];
     const defs = cat.rows(S.T_ND_DEF);
+    const singLv = S.ndSingularityLevel(cat);
     const gs = [];
     for (let si = 0; si < seasons.length; si++) {
       const se = seasons[si];
@@ -673,25 +674,37 @@ export function challengeMenu(cat) {
       const sec = `Season ${n} · ${cat.text(se.title || '') || se.id}` + (si === 0 ? ' · current' : '');
       const ds = defs.filter(d => d.id.startsWith(k + '_')).sort((a, b) => intNum(a.sort) - intNum(b.sort));
       for (const d of ds) {
+        if (ok(d.link_disaster_boss_penalty_list_key) && d.link_disaster_boss_penalty_list_key !== d.id) continue;
         const tiers = (tiersByDef.get(d.id) || []).slice().sort((a, b) => intNum(a.level) - intNum(b.level));
         if (!tiers.length) continue;
-        const comp = cat.row(S.T_BOSS, d.stage_multiple_link || '') || {};
-        const tm = cat.row('monster', comp.target_link_monster_id || '') || {};
+        const isWave = d.stage_type === 'STAGE_TYPE_WAVE';
+        const comp = cat.row(isWave ? S.T_WAVE : S.T_BOSS, d.stage_multiple_link || '') || {};
+        const bossMonId = isWave ? (comp.link_monster_id || '') : (comp.target_link_monster_id || '');
+        const tm = cat.row('monster', bossMonId) || {};
         const title = cat.text(tm.name || '') || cat.text(comp.name || '') || d.id;
         const gim = plain(cat.text(d.penalty_title_1 || '') || '');
         const tip = plain((cat.text(d.penalty_tip_1 || '') || '').replaceAll('<br>', ' '));
+        const hasSingStage = ok(d.singularity_stage_multiple_link) && Number(d.singularity_stage_multiple_link) > 0;
         const g = grp(
           'nd_' + d.id, title, sec, d.stage_type, d.stage_multiple_link,
-          tiers.map(r => lvl(S.ND_PREFIX + r.id, `Tier ${r.level}`, r.link_tier_monster_stat_id, intNum(r.level))),
+          tiers.map(r => {
+            const lv = intNum(r.level);
+            const lbl = (lv === singLv && hasSingStage) ? `T${lv} · Singularity` : `Tier ${r.level}`;
+            return lvl(S.ND_PREFIX + r.id, lbl, r.link_tier_monster_stat_id, lv);
+          }),
           { sub: gim, desc: tip }
         );
         g.nd_mods = S.ndMods(cat, d).map(m => ({ i: m.i, desc: m.desc, score: m.score, target: m.target }));
+        if (ok(d.singularity_link_penalty_eff_key) && d.singularity_link_penalty_eff_key !== d.link_penalty_eff_key) {
+          g.nd_mods_sing = S.ndMods(cat, d, d.singularity_link_penalty_eff_key).map(m => ({ i: m.i, desc: m.desc, score: m.score, target: m.target }));
+          g.nd_sing_level = singLv;
+        }
         gs.push(g);
       }
     }
     if (gs.length) {
       const at = out.length && out[0].id === 'ch_fso' ? 1 : 0;
-      out.splice(at, 0, content('ch_nd', 'Nebula Distortion', 'Season bosses, 4 tiers and difficulty modifiers', 'Tier', gs));
+      out.splice(at, 0, content('ch_nd', 'Nebula Distortion', 'Season bosses, tiers and difficulty modifiers', 'Tier', gs));
     }
   }
 
@@ -790,7 +803,22 @@ export function challengeMenu(cat) {
         let a = ghByDef.get(k); if (!a) { a = []; ghByDef.set(k, a); }
         a.push(r);
       }
-      for (const d of cat.rows(S.T_GH_DEF).slice().sort((a, b) => cmpStr(a.id, b.id))) {
+      const ghSeen = new Set(), ghPlaceholder = new Set();
+      const ghDefs = cat.rows(S.T_GH_DEF).slice().sort((a, b) => cmpStr(a.id, b.id));
+      const ghBySeason = new Map();
+      for (const d of ghDefs) {
+        const sid = String(d.id || '').replace(/_hunt_\d+$/, '');
+        let a = ghBySeason.get(sid); if (!a) { a = []; ghBySeason.set(sid, a); }
+        a.push(d);
+      }
+      for (const [sid, sdefs] of Array.from(ghBySeason.entries()).sort((a, b) => cmpStr(a[0], b[0]))) {
+        const sts = sdefs.map(d => `${d.stage_multiple_link}|${d.stage_2_multiple_link}`);
+        if (sts.length && sts.every(x => ghSeen.has(x))) ghPlaceholder.add(sid);
+        for (const x of sts) ghSeen.add(x);
+      }
+      for (const d of ghDefs) {
+        const sid = String(d.id || '').replace(/_hunt_\d+$/, '');
+        if (ghPlaceholder.has(sid)) continue;
         const rows = ghByDef.get(d.id) || [];
         if (!rows.length) continue;
         let info;

@@ -1,7 +1,7 @@
 // Game rounding math, monster HP scaling, and stage metadata resolver
 // (1,541+ story, simulation, challenge, and custom stages).
 
-import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.2.9';
+import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.0';
 import {
   applyKeyword,
   encounterFights,
@@ -9,7 +9,7 @@ import {
   MonsterGroupPicker,
   T_KW,
   fmtG, rawList,
-} from './domain_core.mjs?v=0.2.9';
+} from './domain_core.mjs?v=0.3.0';
 
 const EPS = 1e-8;
 export function gFloor(x) { return Math.floor(x + EPS); }
@@ -320,7 +320,7 @@ function bossSteps(comp) {
 }
 
 function componentStage(cat, nodeId, tierId, stageType, compId, {
-  stepMode = true, kind = 'story', ps = null, seed = 1,
+  stepMode = true, kind = 'story', ps = null, seed = 1, battleOverrides = null,
 } = {}) {
   const tier = need(cat, T_TIER, tierId);
   const stat = need(cat, T_MON_STAT, tier.stage_enter_link_mon_stat_id);
@@ -330,9 +330,10 @@ function componentStage(cat, nodeId, tierId, stageType, compId, {
   if (stageType === 'STAGE_TYPE_BOSS') {
     const comp = need(cat, T_BOSS, compId);
     const steps = bossSteps(comp);
-    const b = comp.link_battle_id;
+    const b = (battleOverrides && battleOverrides.get(0)) || comp.link_battle_id;
+    const psVal = Array.isArray(ps) ? (ps[0] ?? comp.link_powerstep_define_id) : (ps !== null && ps !== undefined ? ps : comp.link_powerstep_define_id);
     const waves = [monstersInBattle(cat, b, {
-      ps: intNum(ps !== null && ps !== undefined ? ps : comp.link_powerstep_define_id),
+      ps: intNum(psVal),
       stat, stepMode, revise: calcRevise(cat, comp, 0, b, null), seed,
     })];
     return {
@@ -347,18 +348,21 @@ function componentStage(cat, nodeId, tierId, stageType, compId, {
     };
   }
   const comp = need(cat, T_WAVE, compId);
-  const battles = rawList(comp.link_battle_id);
-  const pss = rawList(comp.link_powerstep_define_id || '');
-  if (!pss.length) throw new StageError(`${T_WAVE} ${comp.id}: no powersteps`);
-  while (pss.length < battles.length) pss.push(pss[0]);
+  const battles = rawList(comp.link_battle_id).map((b, i) => (battleOverrides && battleOverrides.get(i)) || b);
+  const psArrOverride = Array.isArray(ps) && ps.length ? ps : null;
+  const hasPsOverride = psArrOverride !== null || (ps !== null && ps !== undefined && !Array.isArray(ps));
+  const pss = psArrOverride ? [...psArrOverride] : (hasPsOverride ? [] : rawList(comp.link_powerstep_define_id || ''));
+  if (!hasPsOverride && !pss.length) throw new StageError(`${T_WAVE} ${comp.id}: no powersteps`);
+  while ((psArrOverride || !hasPsOverride) && pss.length < battles.length) pss.push(pss[0]);
   const waves = battles.map((b, i) => monstersInBattle(cat, b, {
-    ps: intNum(pss[i]), stat, stepMode,
+    ps: intNum((hasPsOverride && !psArrOverride) ? ps : pss[i]), stat, stepMode,
     revise: calcRevise(cat, comp, i, b, null),
     keywords: forcedKeywordsForWave(comp, i), seed,
   }));
   return {
     node: nodeId, simulation: null, mon_stat: stat.id, stat, tier: tier.id,
     stage_component: comp.id, waves, kind, boss: null, bg: comp.link_battle_bg_id,
+    wave_turn_maintain: String(comp.wave_turn_maintain || '').toUpperCase() === 'YES',
   };
 }
 
@@ -643,9 +647,9 @@ function ndEffByKey(cat) {
   return byKey;
 }
 
-export function ndMods(cat, d) {
-  const key = d.link_penalty_eff_key || '';
-  if (!key) return [];
+export function ndMods(cat, d, effKeyOverride = null) {
+  const key = effKeyOverride || d.link_penalty_eff_key || '';
+  if (!key || key === 'none' || key === 'NONE') return [];
   const byKey = ndEffByKey(cat);
   let rows = byKey.get(key);
   if (!rows) {
@@ -665,27 +669,58 @@ export function ndMods(cat, d) {
       return (v !== null && v !== undefined && v !== '') ? fmtG(num(v)) : '?';
     });
     const t = t0.replaceAll('$', '').replace(TAG_RE, '').replace(WS_RE, ' ').trim();
+    const changeWave = rawList(x.change_wave_index || '').map(v => intNum(v)).filter(v => v > 0);
+    const changeBattle = rawList(x.change_link_battle_id || '');
     out.push({
       i: intNum(x.sort) || (out.length + 1),
       id: x.id, desc: t || x.id, cs,
       score: intNum(x.score), target: x.effect_target || 'user',
+      ...(changeWave.length && changeWave.length === changeBattle.length ? { change_wave: changeWave, change_battle: changeBattle } : {}),
     });
   }
   return out;
 }
 
+export function ndSingularityLevel(cat) {
+  return intNum(disasterMeta(cat, 'boss_penalty_singularity_level', 5), 5);
+}
+
+function ndEffKeyFor(cat, d, level) {
+  const singLv = ndSingularityLevel(cat);
+  const sk = d.singularity_link_penalty_eff_key || '';
+  if (intNum(level) === singLv && sk && sk !== 'none' && sk !== 'NONE') return sk;
+  return d.link_penalty_eff_key || '';
+}
+
+function ndStageCompFor(cat, d, level) {
+  const singLv = ndSingularityLevel(cat);
+  const sc = String(d.singularity_stage_multiple_link || '');
+  if (intNum(level) === singLv && sc && sc !== 'none' && sc !== 'NONE' && Number(sc) > 0) return sc;
+  return d.stage_multiple_link || '';
+}
+
 function ndInfo(cat, r, picked = []) {
   const d = cat.row(T_ND_DEF, r.link_disaster_boss_penalty_define_id || '') || {};
-  const mods = ndMods(cat, d);
+  const level = intNum(r.level);
+  const singLv = ndSingularityLevel(cat);
+  const effKey = ndEffKeyFor(cat, d, level);
+  const mods = ndMods(cat, d, effKey);
   const have = new Set(mods.map(m => m.i));
   const sel = Array.from(new Set(picked.map(x => intNum(x)).filter(x => have.has(x)))).sort((a, b) => a - b);
   const selSet = new Set(sel);
   const s = ndSeason(cat, d.id || '');
+  const penaltyCs = rawList(d.penalty_link_cs_id || '').filter(x => x && x !== 'none' && x !== 'NONE');
   return {
     list_id: r.id, define_id: d.id || null, season: s.id || null,
     season_name: cat.text(s.title || '') || '',
-    level: intNum(r.level), mods, picked: sel,
+    level, singularity: level === singLv && String(d.singularity_stage_multiple_link || '') !== 'none' && Number(d.singularity_stage_multiple_link || 0) > 0,
+    mods, picked: sel,
     score: mods.reduce((acc, m) => acc + (selSet.has(m.i) ? m.score : 0), 0),
+    effect_target: d.effect_target || 'none',
+    penalty_cs: penaltyCs,
+    penalty_hp_pt: num(d.penalty_hp_pt, 0),
+    penalty_dmg_reduce_pt: num(d.penalty_dmg_reduce_pt, 0),
+    penalty_dmg_pt: num(d.penalty_dmg_pt, 0),
   };
 }
 
@@ -711,7 +746,7 @@ export function fsoInfo(cat, r) {
   const rb = cat.row(T_RANK_BUFF, r.link_rank_buff_eff_id || '') || {};
   const cs = rawList(rb.link_cs_id || '');
   const rules = [], labels = {};
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; `cs_desc_${i}` in rb; i++) {
     const key = rb[`cs_desc_${i}`];
     if (!key || key === 'none') continue;
     let t = cat.text(key) || '';
@@ -869,8 +904,15 @@ export function challengeSource(cat, key) {
     const [rid, mods] = splitNd(rest);
     const r = need(cat, T_ND_LIST, rid);
     const d = need(cat, T_ND_DEF, r.link_disaster_boss_penalty_define_id || '');
-    const pss = String(r.link_powerstep_define_id || '');
-    return { tier: r.link_tier_monster_stat_id, stage_type: d.stage_type, comp: d.stage_multiple_link, bg: null, row: r, nd_mods: mods, ps: /^\d+$/.test(pss) ? Number(pss) : null };
+    const pssRaw = String(r.link_powerstep_define_id || '').trim();
+    let ps = null;
+    if (/^\d+$/.test(pssRaw)) ps = Number(pssRaw);
+    else if (pssRaw.startsWith('[')) {
+      const arr = rawList(pssRaw).map(v => intNum(v)).filter(v => v > 0);
+      if (arr.length) ps = arr;
+    }
+    const comp = ndStageCompFor(cat, d, r.level);
+    return { tier: r.link_tier_monster_stat_id, stage_type: d.stage_type, comp, bg: null, row: r, ego: stageEgoOf(r.stage_ego), nd_mods: mods, ps };
   }
   if (pre === GH_PREFIX) {
     const [lid, phase, bonus] = splitGr(rest);
@@ -898,14 +940,28 @@ export function challengeSource(cat, key) {
 function challengeStage(cat, key, { stepMode = true, seed = 1 } = {}) {
   const src = challengeSource(cat, key);
   if (!src.comp || src.comp === 'none') throw new StageError(`${key}: no stage`);
-  const st = componentStage(cat, key, src.tier, src.stage_type, src.comp, { stepMode, kind: 'challenge', ps: src.ps ?? null, seed });
+  let nd = null, battleOverrides = null;
+  if (key.startsWith(ND_PREFIX)) {
+    nd = ndInfo(cat, src.row, src.nd_mods || []);
+    const selSet = new Set(nd.picked || []);
+    for (const m of nd.mods || []) {
+      if (!selSet.has(m.i) || !m.change_wave?.length) continue;
+      if (!battleOverrides) battleOverrides = new Map();
+      for (let j = 0; j < m.change_wave.length; j++) {
+        const wi = m.change_wave[j] - 1;
+        const bid = m.change_battle?.[j];
+        if (wi >= 0 && bid && bid !== 'none') battleOverrides.set(wi, bid);
+      }
+    }
+  }
+  const st = componentStage(cat, key, src.tier, src.stage_type, src.comp, { stepMode, kind: 'challenge', ps: src.ps ?? null, seed, battleOverrides });
   if (src.bg && src.bg !== 'none') st.bg = src.bg;
   st.stage_ego = src.ego ?? null;
   if (key.startsWith(FSO_PREFIX)) st.fso = fsoInfo(cat, src.row);
   if (key.startsWith(HS_PREFIX)) st.singularity = singularityInfo(cat, src.row, src.sing || 0);
   if (key.startsWith(EA_PREFIX)) st.arena = arenaInfo(cat, src.row.id, src.arena_slots || []);
   if (key.startsWith(TW_PREFIX)) st.tower = towerInfo(cat, src.row);
-  if (key.startsWith(ND_PREFIX)) st.nd = ndInfo(cat, src.row, src.nd_mods || []);
+  if (nd) st.nd = nd;
   if (key.startsWith(GR_PREFIX)) st.gr = grInfo(cat, src.row, ...src.gr);
   if (key.startsWith(GH_PREFIX)) st.gr = huntInfo(cat, src.row, ...src.gh);
   return st;

@@ -1461,7 +1461,22 @@ export class AudioEngine {
       if (!prev || GROUP_RANK[g] < GROUP_RANK[prev]) uses.set(p, g);
     };
 
-    if (typeof cat.tableNames === 'function') {
+    if (typeof cat.scanTablesForColumns === 'function') {
+      cat.scanTablesForColumns(/bgm|sound|fmod/i, (tn, colsOrIdx, rows, isObjRows) => {
+        if (!rows || !rows.length) return;
+        const grp = stageRe.test(tn.split('@').pop() || '') ? 'stage' : 'event';
+        for (const r of rows) {
+          for (const c of colsOrIdx) {
+            const v = r[c];
+            if (typeof v === 'string' && v.includes('bgm/')) {
+              bgmRe.lastIndex = 0;
+              let m;
+              while ((m = bgmRe.exec(v)) !== null) addUse(m[0], grp);
+            }
+          }
+        }
+      });
+    } else if (typeof cat.tableNames === 'function') {
       for (const tn of cat.tableNames()) {
         let rows;
         try { rows = cat.rows(tn); } catch (_) { continue; }

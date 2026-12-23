@@ -2,8 +2,8 @@
 // Evaluated skeleton state: local and world transforms of every bone, slot state, mesh
 // deformation, draw order and constraints (IK, transform and path).
 
-import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.2.9';
-import { ease } from './curve.js?v=0.2.9';
+import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.3.0';
+import { ease } from './curve.js?v=0.3.0';
 import {
   applyConstraintTimelines,
   compileConstraints,
@@ -14,10 +14,10 @@ import {
   solvePhysics,
   solveSlider,
   solveTransform,
-} from './constraints.js?v=0.2.9';
-import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.2.9';
-import { sequenceFrameName, sequenceIndexAt, sequenceSetupIndex } from './sequence.js?v=0.2.9';
-import { vertexCount } from './model.js?v=0.2.9';
+} from './constraints.js?v=0.3.0';
+import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.3.0';
+import { sequenceFrameName, sequenceIndexAt, sequenceSetupIndex } from './sequence.js?v=0.3.0';
+import { vertexCount } from './model.js?v=0.3.0';
 
 // U180 experimental compatibility patch: interpolate shortest rotation path.
 function sampleAngle(keys, time) {
@@ -185,12 +185,8 @@ export class Pose {
       const sampleKey = keys => keys?.length && time >= Math.fround(keys[0].time) ? sample(keys, time) : undefined;
       let s;
       if (hold && (s = sampleKey(t.attachment)) !== undefined) this.attachment[i] = s;
-      // Attachment-only timelines leave color targets unchanged; retain the same lerp semantics.
+      // Attachment-only timelines leave color targets unchanged.
       if (!t.color?.length && !t.rgb?.length && !t.alpha?.length && !t.rgba2?.length && !t.rgb2?.length) {
-        const current = this.color[i];
-        for (let k = 0; k < 4; k++) current[k] = lerp(current[k], current[k], alpha);
-        const oldDark = this.dark[i];
-        if (oldDark) this.dark[i] = oldDark.map(c => lerp(c, c, alpha));
         continue;
       }
       const color = this.color[i].slice();
@@ -274,8 +270,14 @@ export class Pose {
     const list = this.ensureConstraints(sk);
     const delta = this.physicsDelta;
     this.physicsDelta = 0;
-    const steps = [...sk.ik.map((c, i) => ({ order: c.order, ik: i })), ...list.map((c, i) => ({ order: c.order, other: i }))];
-    steps.sort((x, y) => x.order - y.order);
+    let steps = this._sortedSteps;
+    if (!steps || this._sortedStepsSk !== sk || this._sortedStepsLen !== (sk.ik.length + list.length)) {
+      steps = [...sk.ik.map((c, i) => ({ order: c.order, ik: i })), ...list.map((c, i) => ({ order: c.order, other: i }))];
+      steps.sort((x, y) => x.order - y.order);
+      this._sortedSteps = steps;
+      this._sortedStepsSk = sk;
+      this._sortedStepsLen = sk.ik.length + list.length;
+    }
     for (const step of steps) {
       if (step.ik !== undefined) {
         const c = sk.ik[step.ik];

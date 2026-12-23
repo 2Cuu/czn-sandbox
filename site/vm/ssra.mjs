@@ -1,16 +1,53 @@
 // Pure-JS SSRA v4 archive reader (`manifest.ssra` + `chunks/*.ssrc`) for browsers & Node.
 // Reads only the exact byte ranges needed via File.slice() — never loads multi-GB chunks into RAM.
+// Uses bulk UTF-8 string block decode + a compact flat Uint32Array metadata table (~2.3 MB for 95k entries).
 
 const HEADER_SIZE = 64;
 const CHUNK_SIZE = 32;
 const FILE_SIZE = 40;
 const DELETED = 1;
+const META_STRIDE = 6; // [offLo, offHi, stored, length, group, flags(bit0=compressed, bit1=encrypted)]
 const td = new TextDecoder("utf-8");
 
 function readCStr(u8, off) {
   let end = off;
   while (end < u8.length && u8[end] !== 0) end++;
   return td.decode(u8.subarray(off, end));
+}
+
+function makeEntriesView(pathIndex, meta) {
+  const materialize = (path, idx) => {
+    const b = idx * META_STRIDE;
+    const offset = meta[b + 1] * 0x100000000 + meta[b];
+    const flags = meta[b + 5];
+    return {
+      path,
+      group: meta[b + 4],
+      offset,
+      stored: meta[b + 2],
+      length: meta[b + 3],
+      compressed: (flags & 1) !== 0,
+      encrypted: (flags & 2) !== 0,
+    };
+  };
+  return {
+    get size() { return pathIndex.size; },
+    has(path) { return pathIndex.has(path); },
+    get(path) {
+      const idx = pathIndex.get(path);
+      return idx === undefined ? undefined : materialize(path, idx);
+    },
+    keys() { return pathIndex.keys(); },
+    *values() {
+      for (const [path, idx] of pathIndex) yield materialize(path, idx);
+    },
+    *[Symbol.iterator]() {
+      for (const [path, idx] of pathIndex) yield [path, materialize(path, idx)];
+    },
+    forEach(cb, thisArg) {
+      for (const [path, idx] of pathIndex) cb.call(thisArg, materialize(path, idx), path, this);
+    },
+  };
 }
 
 export class SSRAArchive {
@@ -34,24 +71,53 @@ export class SSRAArchive {
     this.groups = this._parseGroups(manifestBytes, dv, strOff + strSize);
     this.streams = this._parseStreams(dv, chunkOff, chunkCount, chunkFiles);
 
-    this.entries = new Map();
+    // Bulk-decode the entire string table in 1 call (~0.33 ms).
+    // In UTF-8, decoded UTF-16 length === byte length if and only if every byte is 7-bit ASCII,
+    // making byte offsets exact JS string indices; non-ASCII manifests safely fall back to readCStr.
+    const strBlock = td.decode(strings);
+    const isAscii = strBlock.length === strings.length;
+
+    const pathIndex = new Map();
+    const meta = new Uint32Array(fileCount * META_STRIDE);
+    let count = 0;
+
     for (let i = 0; i < fileCount; i++) {
       const p = fileOff + i * FILE_SIZE;
       const flags = dv.getUint32(p + 36, true);
       if (flags & DELETED) continue;
-      const offset = Number(dv.getBigUint64(p + 8, true));
+      const offLo = dv.getUint32(p + 8, true);
+      const offHi = dv.getUint32(p + 12, true);
       const stored = dv.getUint32(p + 16, true);
       const length = dv.getUint32(p + 20, true);
       const nameOff = dv.getUint32(p + 28, true);
-      const compressed = dv.getUint8(p + 32) !== 0;
-      const encrypted = dv.getUint8(p + 33) !== 0;
+      const compressed = dv.getUint8(p + 32) !== 0 ? 1 : 0;
+      const encrypted = dv.getUint8(p + 33) !== 0 ? 2 : 0;
       const group = dv.getUint16(p + 34, true);
-      let path = readCStr(strings, nameOff);
-      if (path.includes("\\") || path.startsWith("/") || path.endsWith("/")) {
+      let path;
+      if (isAscii) {
+        const end = strBlock.indexOf("\0", nameOff);
+        path = end >= 0 ? strBlock.slice(nameOff, end) : strBlock.slice(nameOff);
+      } else {
+        path = readCStr(strings, nameOff);
+      }
+      if (path.includes("\\") || path.charCodeAt(0) === 47 || path.charCodeAt(path.length - 1) === 47) {
         path = path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
       }
-      this.entries.set(path, { path, group, offset, stored, length, compressed, encrypted });
+      const existing = pathIndex.get(path);
+      const idx = existing !== undefined ? existing : count++;
+      if (existing === undefined) pathIndex.set(path, idx);
+      const b = idx * META_STRIDE;
+      meta[b] = offLo;
+      meta[b + 1] = offHi;
+      meta[b + 2] = stored;
+      meta[b + 3] = length;
+      meta[b + 4] = group;
+      meta[b + 5] = compressed | encrypted;
     }
+
+    this._pathIndex = pathIndex;
+    this._meta = count === fileCount ? meta : meta.slice(0, count * META_STRIDE);
+    this.entries = makeEntriesView(this._pathIndex, this._meta);
   }
 
   _parseGroups(u8, dv, at) {
@@ -115,7 +181,7 @@ export class SSRAArchive {
   }
 
   has(path) {
-    return this.entries.has(path);
+    return this._pathIndex.has(path);
   }
 
   get canReadSync() {
@@ -128,18 +194,19 @@ export class SSRAArchive {
     return false;
   }
 
-  _entry(path) {
-    const e = this.entries.get(path);
-    if (!e) throw new Error(`Missing in manifest.ssra: ${path}`);
-    if (e.encrypted) throw new Error(`Encrypted SSRA entry unsupported: ${path}`);
-    return e;
+  _entryBase(path) {
+    const idx = this._pathIndex.get(path);
+    if (idx === undefined) throw new Error(`Missing in manifest.ssra: ${path}`);
+    const b = idx * META_STRIDE;
+    if ((this._meta[b + 5] & 2) !== 0) throw new Error(`Encrypted SSRA entry unsupported: ${path}`);
+    return b;
   }
 
-  _spanSlices(e, absStart, absEnd, path) {
+  _spanSlices(group, absStart, absEnd, path) {
     const slices = [];
-    for (const s of (this.streams.get(e.group) || [])) {
+    for (const s of (this.streams.get(group) || [])) {
       if (s.start + s.size <= absStart || absEnd <= s.start) continue;
-      if (!s.file) throw new Error(`Missing chunk file for group '${this.groups.get(e.group)}' (${path})`);
+      if (!s.file) throw new Error(`Missing chunk file for group '${this.groups.get(group)}' (${path})`);
       slices.push([s.file, Math.max(absStart, s.start) - s.start, Math.min(absEnd, s.start + s.size) - s.start]);
     }
     return slices;
@@ -154,17 +221,17 @@ export class SSRAArchive {
     return out;
   }
 
-  _inflate(e, raw, path) {
-    if (!e.compressed) return raw;
+  _inflate(compressed, expectedLen, raw, path) {
+    if (!compressed) return raw;
     const out = this.zstdDecompress(raw);
-    if (out.length !== e.length) throw new Error(`${path}: decompressed ${out.length}, expected ${e.length}`);
+    if (out.length !== expectedLen) throw new Error(`${path}: decompressed ${out.length}, expected ${expectedLen}`);
     return out;
   }
 
-  async _readSpansAsync(e, absStart, absEnd, want, path, label) {
+  async _readSpansAsync(group, absStart, absEnd, want, path, label) {
     const parts = [];
     let total = 0;
-    for (const [file, lo, hi] of this._spanSlices(e, absStart, absEnd, path)) {
+    for (const [file, lo, hi] of this._spanSlices(group, absStart, absEnd, path)) {
       const buf = new Uint8Array(await file.slice(lo, hi).arrayBuffer());
       parts.push(buf);
       total += buf.length;
@@ -173,13 +240,20 @@ export class SSRAArchive {
   }
 
   readSync(path) {
-    const e = this._entry(path);
+    const b = this._entryBase(path);
+    const meta = this._meta;
+    const offset = meta[b + 1] * 0x100000000 + meta[b];
+    const stored = meta[b + 2];
+    const length = meta[b + 3];
+    const group = meta[b + 4];
+    const compressed = (meta[b + 5] & 1) !== 0;
+
     const hasFrs = typeof FileReaderSync !== "undefined";
     if (hasFrs && !this._frs) this._frs = new FileReaderSync();
-    const want = e.compressed ? e.stored : e.length;
+    const want = compressed ? stored : length;
     const parts = [];
     let total = 0;
-    for (const [file, lo, hi] of this._spanSlices(e, e.offset, e.offset + want, path)) {
+    for (const [file, lo, hi] of this._spanSlices(group, offset, offset + want, path)) {
       let buf;
       if (typeof file.readSliceSync === "function") {
         buf = file.readSliceSync(lo, hi);
@@ -191,28 +265,40 @@ export class SSRAArchive {
       parts.push(buf);
       total += buf.length;
     }
-    return this._inflate(e, this._concatParts(parts, total, want, path), path);
+    return this._inflate(compressed, length, this._concatParts(parts, total, want, path), path);
   }
 
   async readRange(path, start = 0, length = null) {
-    const e = this._entry(path);
+    const b = this._entryBase(path);
+    const meta = this._meta;
+    const offset = meta[b + 1] * 0x100000000 + meta[b];
+    const entryLen = meta[b + 3];
+    const group = meta[b + 4];
+    const compressed = (meta[b + 5] & 1) !== 0;
+
     const sRaw = Math.trunc(Number(start) || 0);
-    const s0 = Math.max(0, Math.min(e.length, sRaw));
-    const lRaw = length == null ? (e.length - s0) : Math.trunc(Number(length) || 0);
-    const want = Math.max(0, Math.min(e.length - s0, lRaw));
+    const s0 = Math.max(0, Math.min(entryLen, sRaw));
+    const lRaw = length == null ? (entryLen - s0) : Math.trunc(Number(length) || 0);
+    const want = Math.max(0, Math.min(entryLen - s0, lRaw));
     if (want === 0) return new Uint8Array(0);
-    if (e.compressed) {
+    if (compressed) {
       const full = await this.read(path);
       return full.subarray(s0, s0 + want);
     }
-    const absStart = e.offset + s0;
-    return this._readSpansAsync(e, absStart, absStart + want, want, path, `${path}[${s0}..${s0 + want}]`);
+    const absStart = offset + s0;
+    return this._readSpansAsync(group, absStart, absStart + want, want, path, `${path}[${s0}..${s0 + want}]`);
   }
 
   async read(path) {
-    const e = this._entry(path);
-    const want = e.compressed ? e.stored : e.length;
-    const raw = await this._readSpansAsync(e, e.offset, e.offset + want, want, path, path);
-    return this._inflate(e, raw, path);
+    const b = this._entryBase(path);
+    const meta = this._meta;
+    const offset = meta[b + 1] * 0x100000000 + meta[b];
+    const stored = meta[b + 2];
+    const length = meta[b + 3];
+    const group = meta[b + 4];
+    const compressed = (meta[b + 5] & 1) !== 0;
+    const want = compressed ? stored : length;
+    const raw = await this._readSpansAsync(group, offset, offset + want, want, path, path);
+    return this._inflate(compressed, length, raw, path);
   }
 }

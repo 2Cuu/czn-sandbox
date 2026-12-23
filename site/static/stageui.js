@@ -24,12 +24,20 @@ const STAGEUI = (() => {
   // B144: the Monster Arena card loadout (2 per member) per arena season, appended as ":ac=NN.NN.-.-.-.-" on Enter
   const AC_KEY = "czn.ea_cards", arRe = /^(ea:[^:]+):ac=([0-9.\-]+)$/;
   let AC = {}; try { AC = JSON.parse(localStorage.getItem(AC_KEY) || "{}") || {}; } catch(e) { AC = {}; }
-  // B221: the Nebula Distortion difficulty modifiers picked per boss (all 4 tiers), appended as ":m=1.3.9" on Enter
+  // B221: the Nebula Distortion difficulty modifiers picked per boss (and separate Singularity pool when present), appended as ":m=1.3.9" on Enter
   const NDM_KEY = "czn.nd_mods", ndRe = /^(nd:[^:]+):m=([0-9.]*)$/;
   let NDM = {}; try { NDM = JSON.parse(localStorage.getItem(NDM_KEY) || "{}") || {}; } catch(e) { NDM = {}; }
   const ndDef = k => (/^nd:(.+)_\d+$/.exec(k || "") || [])[1] || "";
-  const ndOf = k => (NDM[ndDef(k)] || []).filter(x => x >= 1 && x <= 9);
-  const setNd = (k, a) => { NDM[ndDef(k)] = [...new Set(a)].sort((x, y) => x - y); try { localStorage.setItem(NDM_KEY, JSON.stringify(NDM)); } catch(e) {} };
+  const ndIsSing = k => {
+    if(!/^nd:/.test(k || "") || !M) return false;
+    const [, g] = simGroupOf(k);
+    if(!g || !g.nd_mods_sing || !g.nd_mods_sing.length) return false;
+    const l = g.levels && g.levels.find(x => x.id === k);
+    return !!(l && l.difficulty === g.nd_sing_level);
+  };
+  const ndSlot = k => ndDef(k) + (ndIsSing(k) ? ":sing" : "");
+  const ndOf = k => (NDM[ndSlot(k)] || []).filter(x => Number.isInteger(x) && x >= 1);
+  const setNd = (k, a) => { NDM[ndSlot(k)] = [...new Set(a)].sort((x, y) => x - y); try { localStorage.setItem(NDM_KEY, JSON.stringify(NDM)); } catch(e) {} };
   const ndFrom = k => { const m = ndRe.exec(k || ""); if(!m) return k; setNd(m[1], m[2].split(".").filter(Boolean).map(Number)); return m[1]; };
   // B261: the Great Rift Rearguard's bonus turns (left over from the Vanguard, 0-3), appended as ":b=N" on Enter
   const GRB_KEY = "czn.gr_bonus", grRe = /^((?:gr|gh):[^:]+:2):b=([0-9])$/;
@@ -820,7 +828,7 @@ const STAGEUI = (() => {
     const foot = add(D, "div", "sx-foot");
     const go = add(foot, "button", "sx-go primary", `Enter battle <kbd>Enter</kbd>`); go.onclick = enter; go.title = "Start a battle on this stage";
     add(foot, "span", "sx-key", esc(fullKey(key)));
-    const p = await preview(key); if(key !== sel.key || !D.contains(body)) return;
+    const p = await preview(/^nd:/.test(key) ? fullKey(key) : key); if(key !== sel.key || !D.contains(body)) return;
     if(p.error){ body.innerHTML = `<div class="sx-err">${esc(p.error)}<br>Select this stage again to retry.</div>`; return; }
     if(p.preset) presetSwitch(pre, p.preset);
     const b = stats.querySelectorAll("b");
@@ -867,15 +875,18 @@ const STAGEUI = (() => {
       b.onclick = () => { setGrb(i); renderDetail(); };
     }
   }
-  // B221: Nebula Distortion difficulty modifiers -- any of the 9, shared by the boss's 4 tiers
+  // B221: Nebula Distortion difficulty modifiers (normal pool for Tiers 1-4, Singularity pool for Tier 5 when present)
   function ndPicker(D, SG, key){
-    const on = new Set(ndOf(key)), all = SG.nd_mods.length;
-    const score = SG.nd_mods.filter(o => on.has(o.i)).reduce((a, o) => a + (o.score || 0), 0);
+    const isSing = ndIsSing(key);
+    const mods = isSing ? SG.nd_mods_sing : SG.nd_mods;
+    const valid = new Set(mods.map(o => o.i));
+    const on = new Set(ndOf(key).filter(i => valid.has(i))), all = mods.length;
+    const score = mods.filter(o => on.has(o.i)).reduce((a, o) => a + (o.score || 0), 0);
     const sv = add(D, "div", "sx-sing sx-ndm");
-    add(sv, "span", "sx-k", `Difficulty modifiers <small>${on.size}/${all} picked · score +${score.toLocaleString("en-US")} · applied in battle (B221); the same picks for all 4 tiers</small>`);
+    add(sv, "span", "sx-k", `Difficulty modifiers${isSing ? " (Singularity)" : ""} <small>${on.size}/${all} picked · score +${score.toLocaleString("en-US")} · applied in battle (B221)</small>`);
     const tg = add(sv, "button", "sx-schip", on.size === all ? `<b>–</b><span>Clear all</span>` : `<b>+</b><span>Pick all</span>`);
-    tg.onclick = () => { setNd(key, on.size === all ? [] : SG.nd_mods.map(o => o.i)); renderDetail(); };
-    for(const o of SG.nd_mods){
+    tg.onclick = () => { setNd(key, on.size === all ? [] : mods.map(o => o.i)); renderDetail(); };
+    for(const o of mods){
       const b = add(sv, "button", "sx-schip" + (on.has(o.i) ? " on" : ""), `<b>${o.i}</b><span>${esc(o.desc)}</span>`);
       b.title = `${o.desc}\nScore +${(o.score || 0).toLocaleString("en-US")}` + (o.target === "boss" ? "\n(the status sits on the boss)" : "");
       b.onclick = () => { on.has(o.i) ? on.delete(o.i) : on.add(o.i); setNd(key, [...on]); renderDetail(); };

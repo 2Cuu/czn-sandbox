@@ -2,10 +2,12 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.2.9';
-import { ownCardBases } from './setup_spec.mjs?v=0.2.9';
+import { lst } from './catalog.mjs?v=0.3.0';
+import { desireCard, desireDefault } from './describe.mjs?v=0.3.0';
+import { ownCardBases } from './setup_spec.mjs?v=0.3.0';
 
 const ENC = new TextEncoder();
+const DEC_STRICT = new TextDecoder('utf-8', { fatal: true });
 const KEY = 'ssr.bp.codec.v2';
 const NONCE = 'clip.copy';
 const MAGIC0 = 66, MAGIC1 = 80; // "BP"
@@ -419,9 +421,10 @@ class Writer {
   }
   sint(v) { v = Math.trunc(v); this.uint(v < 0 ? (-v * 2 - 1) : (v * 2)); }
   string(s) {
-    if (s.length > MAX_STRING) throw new DeckCodeError(`too_long_build_preset_string:${s.length}`);
-    this.uint(s.length);
-    for (let i = 0; i < s.length; i++) this.byte(s.charCodeAt(i) & 255);
+    const bytes = ENC.encode(String(s));
+    if (bytes.length > MAX_STRING) throw new DeckCodeError(`too_long_build_preset_string:${bytes.length}`);
+    this.uint(bytes.length);
+    for (let i = 0; i < bytes.length; i++) this.byte(bytes[i]);
   }
 }
 class Reader {
@@ -436,8 +439,10 @@ class Reader {
   string() {
     const n = this.uint();
     if (n > MAX_STRING || this.i + n > this.b.length) throw new DeckCodeError('bad string');
-    let s = ''; for (let k = 0; k < n; k++) s += String.fromCharCode(this.b[this.i++]);
-    return s;
+    const slice = this.b.subarray(this.i, this.i + n);
+    this.i += n;
+    try { return DEC_STRICT.decode(slice); }
+    catch (_) { throw new DeckCodeError('bad string'); }
   }
 }
 
@@ -518,11 +523,17 @@ function versions(cat, base) {
   return m;
 }
 function desireTalents(cat, cid, desire) {
+  let counts = desire;
+  if (!counts || !Object.keys(counts).length) {
+    const di = desireCard(cat, cid);
+    if (di) counts = desireDefault(di);
+  }
+  if (!counts) return [];
   const out = [], ownT = lst((cat.row('card', cid) || {}).talent);
-  for (const [t, n] of Object.entries(desire || {})) {
-    if (!DESIRE_TALENTS.includes(t)) continue;
+  for (const t of DESIRE_TALENTS) {
+    if (!(t in counts)) continue;
     const have = ownT.filter(x => x === t).length;
-    const add = Math.max(0, Math.trunc(Number(n)) - have);
+    const add = Math.max(0, Math.trunc(Number(counts[t])) - have);
     for (let k = 0; k < add; k++) out.push(t);
   }
   return out;
@@ -614,7 +625,6 @@ const META_MAX_BUILDS = 12;
 const META_MAX_EQUIP = 16;
 const META_FAINT_BASE = 140;
 const META_FAINT_CAP = 180;
-const DEC_STRICT = new TextDecoder('utf-8', { fatal: true });
 const META_CODE_RE = /^(\d+)\.([A-Za-z0-9+/_-]+=*)$/;
 
 export function isMetaDecksCode(text) {

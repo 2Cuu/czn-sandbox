@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.2.9';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.0';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
-  partnerEgoPassives, partnerList, partnerPassives, partnerStatRates, partnerStats,
+  partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.2.9';
+} from './domain_core.mjs?v=0.3.0';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.2.9';
-import { cardArt, memberArt, modelId, startModel } from './scene.mjs?v=0.2.9';
+} from './stages.mjs?v=0.3.0';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.0';
 import {
   activeSynergies, allSparks, applySparks, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   luxUmbra, markup, memoryGrades, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.2.9';
+} from './describe.mjs?v=0.3.0';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -61,6 +61,7 @@ const RULE_SPEC = {
   dmg_dec_curve: [SF, 'dmg_decrease_rate_curv_value', 300],
   shield_base_def: [SF, 'shield_cal_rate_for_base_def', 1],
   shield_add_def: [SF, 'shield_cal_rate_for_add_def', 0.5],
+  stress_max: ['constant_meta', 'default_stress_max', 50],
 };
 
 function loadRules(cat) {
@@ -71,6 +72,8 @@ function loadRules(cat) {
     const v = row ? Number(String(row.value ?? '').trim()) : NaN;
     r[k] = Number.isFinite(v) ? v : fb;
   }
+  const criMaxRaw = Number(String(cat.row('stat_list', 'S_CRI')?.max ?? '').trim());
+  r.cri_max = Number.isFinite(criMaxRaw) && criMaxRaw > 0 ? criMaxRaw : 100;
   return (cat.extras._battleRules = r);
 }
 
@@ -81,6 +84,11 @@ const ICC_BY_PREFIX = [
   ['gr:', 'content_disaster_boss_rank'], ['gh:', 'content_disaster_boss_hunt'],
   ['sc:', 'content_story'], ['se:', 'content_story'], ['ssim:', 'content_story_simulation'],
 ];
+
+const NODE_TYPE_ICC = {
+  STORY_NODE_TYPE_SIMULATION_ABYSS: 'content_story_simulation_abyss',
+  STORY_NODE_TYPE_ACCOUNT_TITLE: 'content_story_account_title',
+};
 
 export function contentConfigId(cat, stageKey, stageContent, dummy = false, stage = null) {
   const key = String(stageKey || '');
@@ -94,6 +102,8 @@ export function contentConfigId(cat, stageKey, stageContent, dummy = false, stag
   }
   if (key.startsWith('ea:') && stage?.arena && !stage.arena.main) return 'content_arena_sub_battle';
   for (const [p, cid] of ICC_BY_PREFIX) if (key.startsWith(p)) return cid;
+  const nodeRow = cat?.row?.('story_map(battle)@story_map_node', key);
+  if (nodeRow?.node_type && NODE_TYPE_ICC[nodeRow.node_type]) return NODE_TYPE_ICC[nodeRow.node_type];
   return 'content_story_simulation';
 }
 
@@ -106,10 +116,16 @@ export function charName(cat, charId) {
   return `char ${cid}`;
 }
 
-export function ownCardBases(cat, charId) {
+function ownStarterBases(cat, charId) {
   const r = cat.row(T_COMBATANT, String(charId)) || {};
   const out = [];
   for (let i = 1; i <= 4; i++) { const c = r[`start_${i}_link_card_id`]; if (c && c !== 'none') out.push(c); }
+  return out;
+}
+
+export function ownCardBases(cat, charId) {
+  const r = cat.row(T_COMBATANT, String(charId)) || {};
+  const out = ownStarterBases(cat, charId);
   for (let i = 1; i <= 4; i++) { const c = r[`spark_card_${i}_link_card_id`]; if (c && c !== 'none') out.push(c); }
   return out;
 }
@@ -150,7 +166,15 @@ function upgradedCard(cat, chosen, base, upgrades) {
 function buildPool(cat) {
   if (cat.extras._buildPool) return cat.extras._buildPool;
   const s = new Set();
-  for (const r of cat.rows('archive_card')) if (r.visible_on_build_preset === 'YES' && r.link_card_id) s.add(r.link_card_id);
+  for (const r of cat.rows('archive_card')) {
+    if (!r.link_card_id) continue;
+    if (r.visible_on_build_preset === 'YES') {
+      s.add(r.link_card_id);
+    } else if (r.link_archive_card_sort_type_id === 'season_power') {
+      const cr = cat.row('card', r.link_card_id);
+      if (cr && /^SORT_FOOD[123]$/.test(String(cr.sort || ''))) s.add(r.link_card_id);
+    }
+  }
   return (cat.extras._buildPool = s);
 }
 
@@ -394,6 +418,7 @@ function baseDefOf(line) {
 
 export function applyStatUps(m, ups, notes, rules = null) {
   const shieldAdd = rules?.shield_add_def ?? 0.5;
+  const criMax = rules?.cri_max ?? 100;
   for (const [stat, v, lbl] of ups) {
     if (!v) continue;
     const mt = LAYER_STAT_RE.exec(stat);
@@ -401,7 +426,7 @@ export function applyStatUps(m, ups, notes, rules = null) {
     if (stat === 'S_HP_MAX_UP_PCT') { s_ = 'hp'; layer = 'rate_in'; }
     else if (mt) { s_ = mt[1].toLowerCase(); layer = mt[2].toLowerCase(); }
     else if (stat === 'S_CRI' || stat === 'S_CRI_INC_ADD' || stat === 'S_CRI_INC_ADD_IN') {
-      m.cri = Math.min(100, m.cri + v); notes.push(`${m.name}: ${lbl} crit ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
+      m.cri = Math.min(criMax, m.cri + v); notes.push(`${m.name}: ${lbl} crit ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
     } else if (stat === 'S_CRI_DMG_RATE') {
       m.cri_dmg += v; notes.push(`${m.name}: ${lbl} crit damage ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
     } else {
@@ -500,7 +525,7 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
     hp_part: st.hp.value,
     cri: base.crit.s_cri, cri_dmg: base.crit.s_cri_dmg_rate, weak_rate: base.crit.s_weak_ego_dmg_rate,
     limit_level: limit, reinforce: { ...peff.reinforce },
-    stat_extra: {}, charging: 0, stress: 0, stress_max: 50, stress_dec_pct: 0, skill_ev_add: {}, layers,
+    stat_extra: {}, charging: 0, stress: 0, stress_max: Math.trunc(rules.stress_max ?? 50), stress_dec_pct: 0, skill_ev_add: {}, layers,
   };
 
   const crow = cat.row(T_COMBATANT, cid) || {}, sheet = { ...frag.sheet };
@@ -907,7 +932,7 @@ function needsTarget(cat, card) {
 }
 
 export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
-  const data = gameDataFor(cat), rules = loadRules(cat), tips = new Tips(data);
+  const data = gameDataFor(cat), rules = loadRules(cat), tips = (data._tips ||= new Tips(data));
   const node = config.node || B1_NODE, seed = config.seed ?? 1, critMode = config.crit_mode || 'random';
   const dummy = Boolean(config.dummy), usePreset = Boolean(config.preset);
   let team = normalizeTeamSpec(config.team && config.team.length ? config.team : B1_TEAM);
@@ -1069,12 +1094,31 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
       csLabelOverrides[csId] ||= `Spiral Tower: ${e.desc}`; addRoot('party', csId, 1, 'party', 'Spiral Tower rule');
     }
   }
+  const monsterStartCs = [];
   if (stage.nd) {
     const MARKER = 'cs02_0528', bt = firstWave.filter(m => m.monster_id === bossRaw?.target), bossList = bt.length ? bt : firstWave.slice(0, 1);
     const done = new Set(), pickedSet = new Set(stage.nd.picked || []);
+    const isWaveNd = allWavesRaw.length > 1;
+    if (pickedSet.size > 0 && Array.isArray(stage.nd.penalty_cs) && stage.nd.penalty_cs.length) {
+      const cTarget = stage.nd.effect_target === 'enemyall' ? 'enemyall' : 'boss';
+      for (const csId of stage.nd.penalty_cs) {
+        if (!_ok((cat.row('cs', csId) || {}).link_skill_eff_id)) continue;
+        monsterStartCs.push({ cs_id: csId, target: cTarget, value: pickedSet.size, origin: 'STAGE_CS' });
+        csLabelOverrides[csId] ||= 'Nebula Distortion';
+      }
+    }
     for (const md of (stage.nd.mods || []).filter(m => pickedSet.has(m.i))) {
       for (let n = 0; n < (md.cs || []).length; n++) {
         const csId = md.cs[n]; if (!_ok((cat.row('cs', csId) || {}).link_skill_eff_id)) continue;
+        const onMonster = (md.target === 'boss' || md.target === 'enemyall') && n === 0 && csId !== MARKER;
+        if (onMonster && isWaveNd) {
+          const dk = `mscs|${csId}|${md.target}`;
+          if (done.has(dk)) continue;
+          done.add(dk);
+          csLabelOverrides[csId] ||= `Nebula Distortion: ${md.desc}`;
+          monsterStartCs.push({ cs_id: csId, target: md.target, value: 1, origin: 'STAGE_CS' });
+          continue;
+        }
         const onBoss = md.target === 'boss' && n === 0 && csId !== MARKER;
         for (const u of (onBoss ? bossList : [party])) {
           const dk = `${csId}|${u.uid}`; if (done.has(dk)) continue; done.add(dk);
@@ -1102,6 +1146,27 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
   if (Object.keys(dCounts).length) {
     const given = new Set();
     for (const r of activeSynergies(cat, dCounts)) for (const cs of lst(r.link_cs_id)) if (!given.has(cs)) { given.add(cs); addRoot('party', cs, 1, 'party', `synergy ${r.id}`); }
+  }
+  // Season 6 Dish Full Course (ds06_cook_fullcourse): active when team deck contains >= 1 each of
+  // CARD_COOK1 (Seeded), CARD_COOK2 (Spiritbeast), and CARD_COOK3 (Swarm); stacks = unique Dish count (max 6).
+  {
+    const cookCats = new Set();
+    const cookCourses = new Set();
+    let cookCount = 0;
+    for (const c of deck) {
+      if (!/^CARD_COOK[123]$/.test(String(c.category || ''))) continue;
+      cookCats.add(c.category);
+      const course = (c.talents || []).find(t => /^TALENT_COURSE_\d+$/.test(t));
+      if (course) {
+        if (!cookCourses.has(course)) { cookCourses.add(course); cookCount++; }
+      } else {
+        cookCount++;
+      }
+    }
+    if (cookCats.has('CARD_COOK1') && cookCats.has('CARD_COOK2') && cookCats.has('CARD_COOK3') && cat.row('cs', 'ds06_cook_fullcourse')) {
+      const fcMax = Math.max(1, intNum(cat.row('cs', 'ds06_cook_fullcourse')?.overlay_value_max, 6));
+      addRoot('party', 'ds06_cook_fullcourse', Math.min(fcMax, cookCount), 'party', 'Season 6 Full Course');
+    }
   }
   for (let i = 0; i < members.length; i++) {
     const m = members[i];
@@ -1233,7 +1298,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     const m = membersByUid.get(e.owner);
     if (!m || !e.card_id) return e;
     const card = makeCardObj(data, 0, e.card_id, m.uid);
-    const ownerEgo = memberArt(cat, m.char_id).ego;
+    const ownerEgo = egoFrameFor(cat, m.char_id);
     const costRaw = intNum((cat.row('card', e.card_id) || {}).cost, 0);
     return {
       ...e, name: data.cardName(e.card_id), cost: costRaw > 20 ? costRaw / 100 : costRaw, blocked: false,
@@ -1255,23 +1320,16 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     potential_node_ids: [...(m._pot_node_ids || [])],
     partner: m.partner_name || '', partner_id: m.partner_id || '', partner_limit: Number(m.partner_limit || 0),
     corruption: m.corruption || '',
-    stress: 0, stress_max: 50, stress_dec_pct: Number(m.stress_dec_pct || 0), statuses: [],
+    stress: 0, stress_max: Math.trunc(m.stress_max ?? rules.stress_max ?? 50), stress_dec_pct: Number(m.stress_dec_pct || 0), statuses: [],
   }));
-  const reqCfg = config.content_config_id ? String(config.content_config_id) : '';
-  const ccid = (reqCfg && cat.row('ingame_content_config@ingame_content_config', reqCfg))
-    ? reqCfg
-    : contentConfigId(cat, node, stage.content, dummy, stage);
+  const ccid = contentConfigId(cat, node, stage.content, dummy, stage);
   const iccRow = cat.row('ingame_content_config@ingame_content_config', ccid || 'content_story_simulation')
     || cat.row('ingame_content_config@ingame_content_config', 'content_none');
-  const pepActive = String(iccRow?.partner_ego_passive_active || 'NO').toUpperCase() === 'YES';
   const breakRsparkCards = {};
   const stagePassives = [];
   for (const m of members) {
     Object.assign(breakRsparkCards, m._break_r_spark_cards || {});
     for (const gp of m._gear_passives || []) stagePassives.push(gp);
-  }
-  if (pepActive) {
-    for (const ep of partnerEgoPassives(cat, members)) stagePassives.push(ep);
   }
   const sceneSig = JSON.stringify([node, members.map(m => m.char_id), allWaves.map(w => w.map(x => x.monster_id))]);
   const spec = {
@@ -1281,6 +1339,8 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     passives: stagePassives,
     stage_ego: stage.stage_ego ?? null, stage: node, stage_stat: stageStat,
     wave_meta: waveMeta, wave_revise: waveRevise, waves: allWaves.length || 1,
+    wave_mode_component: (!bossRaw && !dummy && stage.stage_component) ? String(stage.stage_component) : null,
+    ...(stage.wave_turn_maintain ? { wave_turn_maintain: true } : {}),
     boss_mode: bossRaw ? { component: String(bossRaw.component || ''), type: String(bossRaw.boss_type || bossRaw.type || ''), cur: intNum(bossRaw.cur, 0), max: intNum(bossRaw.max, 1) } : null,
     fso: fsoViewFromInfo(fsoInfoObj),
     start_picks: (config.start_picks || []).map(p => (Array.isArray(p) ? [...p] : [p])),
@@ -1290,7 +1350,9 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     party: { uid: 'party', hp: Number(party.max_hp), max_hp: Number(party.max_hp), shield: 0, def: Number(party.defense), def_base: Number(party.defense), statuses: [] },
     members: memberSpecs, monsters: monSpecs, all_waves: allWaves,
     deck: deck.map(c => ({ card_id: c.card_id, owner: c.owner, owner_char_id: membersByUid.get(c.owner)?.char_id || '', cost: c.cost, sparks: [...c.sparks], ld_origin_sparks: [] })),
-    root_statuses: rootStatuses, ...(singularityCsInfos.length ? { singularity_cs_infos: singularityCsInfos } : {}), scene_sig: sceneSig, fixed_order: fixedOrder, dummy,
+    root_statuses: rootStatuses,
+    ...(monsterStartCs.length ? { monster_start_cs: monsterStartCs } : {}),
+    ...(singularityCsInfos.length ? { singularity_cs_infos: singularityCsInfos } : {}), scene_sig: sceneSig, fixed_order: fixedOrder, dummy,
     stress_on: Boolean((config.stress ?? true) && !presetNoStress),
     rage_on: Boolean(config.rage !== undefined && config.rage !== null ? config.rage : (!dummy && String(iccRow?.enable_rage || 'NO').toUpperCase() === 'YES')),
     immortal: Boolean(config.immortal),
@@ -1300,7 +1362,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
 
 const T_POINTS = 'savedata_point_define', POINT_SHOW = 10, CAP_SHOWN = 180, MAX_COPIES = 3, MAX_REMOVALS = 5;
 const ONE_PER_DECK = { SORT_EIDOLON: 'Persona', SORT_DESIRE: 'Desire', SORT_MEMORY: 'Memory' };
-const NO_COPY_TALENTS = ['TALENT_MEMORY', 'TALENT_MEMORY_SHARD'];
+const NO_COPY_TALENTS = ['TALENT_MEMORY', 'TALENT_MEMORY_SHARD', 'TALENT_COOKING'];
 function pointVal(data, key, def = 0) {
   const r = data.row(T_POINTS, key); if (!r) return def;
   const v = r.value; return (typeof v === 'string' && v.startsWith('[')) ? lst(v).map(x => num(x)) : num(v, 0);
@@ -1349,24 +1411,45 @@ function weighDeck(data, ownBases, starters, entries, gear = null) {
       }
     }
   }
+  const capVal = Math.trunc(data.constVal('savedata_edit_max_point', CAP_SHOWN));
+  const cap = capVal > 0 ? capVal : CAP_SHOWN;
+  const maxCopiesVal = Math.trunc(data.constVal('savedata_copy_max_count', MAX_COPIES));
+  const maxCopies = maxCopiesVal > 0 ? maxCopiesVal : MAX_COPIES;
+  const maxRemovalsVal = Math.trunc(data.constVal('savedata_remove_max_count', MAX_REMOVALS));
+  const maxRemovals = maxRemovalsVal > 0 ? maxRemovalsVal : MAX_REMOVALS;
   const total = lines.reduce((s, x) => s + x.points, 0);
-  if (total > CAP_SHOWN) warns.push(`${total} Faint Memory points: over the ${CAP_SHOWN}-point threshold (the game would not save this deck)`);
-  if (copies > MAX_COPIES) warns.push(`${copies} duplicates: the game allows at most ${MAX_COPIES}`);
-  if (removed.length > MAX_REMOVALS) warns.push(`${removed.length} of the character's cards removed: the game allows at most ${MAX_REMOVALS}`);
+  if (total > cap) warns.push(`${total} Faint Memory points: over the ${cap}-point threshold (the game would not save this deck)`);
+  if (copies > maxCopies) warns.push(`${copies} duplicates: the game allows at most ${maxCopies}`);
+  if (removed.length > maxRemovals) warns.push(`${removed.length} of the character's cards removed: the game allows at most ${maxRemovals}`);
   const sorts = {};
+  let dishCount = 0;
+  const dishCourses = new Map();
   for (const [base, n] of seen) {
     const r = data.row('card', base) || {}, tal = lst(r.talent);
     if (tal.includes('TALENT_ORIGIN') && n > 1) warns.push(`${data.cardName(base)} is Unique: only 1 allowed`);
     if (n > 1 && NO_COPY_TALENTS.some(t => tal.includes(t))) warns.push(`${data.cardName(base)} cannot be duplicated`);
     if (r.sort in ONE_PER_DECK) sorts[r.sort] = (sorts[r.sort] || 0) + n;
+    if (/^SORT_FOOD[123]$/.test(String(r.sort || '')) || tal.includes('TALENT_COOKING')) {
+      dishCount += n;
+      const ct = tal.find(t => /^TALENT_COURSE_\d+$/.test(t));
+      if (ct) dishCourses.set(ct, (dishCourses.get(ct) || 0) + n);
+    }
   }
   for (const [s, n] of Object.entries(sorts)) if (n > 1) warns.push(`${n} ${ONE_PER_DECK[s]} cards: only 1 per deck`);
-  return { points: total, cap: CAP_SHOWN, lines, warnings: warns, copies, removals: removed.length, max_copies: MAX_COPIES, max_removals: MAX_REMOVALS };
+  const foodLimit = Math.max(1, intNum(data.row('cooking_constant_meta', 's6_food_card_save_limit')?.value, 2));
+  if (dishCount > foodLimit) warns.push(`${dishCount} Dish cards: the game allows at most ${foodLimit} per combatant`);
+  for (const [ct, n] of dishCourses) if (n > 1) warns.push(`${n} Dish cards of Course ${ct.slice('TALENT_COURSE_'.length)}: only 1 per course on the same combatant`);
+  return { points: total, cap, lines, warnings: warns, copies, removals: removed.length, max_copies: maxCopies, max_removals: maxRemovals };
 }
 
 const KIND_LABEL = { pot: 'Potential', rsp1: 'Epiphany 1', rsp2: 'Epiphany 2', rsp3: 'Epiphany 3', rsp4: 'Epiphany 4', rsp5: 'Epiphany 5' };
-const SORT_LABEL = { SORT_NEUTRAL: 'Neutral', SORT_ETC: 'Event Neutral', SORT_MONSTER_UNIQUE: 'Monster', SORT_TABOO: 'Forbidden', SORT_EIDOLON: 'Persona', SORT_DESIRE: 'Desire', SORT_MEMORY: 'Memory' };
-const SORT_ORDER = Object.keys(SORT_LABEL);
+const SORT_LABEL = { SORT_NEUTRAL: 'Neutral', SORT_ETC: 'Event Neutral', SORT_MONSTER_UNIQUE: 'Monster', SORT_TABOO: 'Forbidden', SORT_EIDOLON: 'Persona', SORT_DESIRE: 'Desire', SORT_MEMORY: 'Memory', SORT_FOOD: 'Dish', SORT_FOOD1: 'Dish · Seeded', SORT_FOOD2: 'Dish · Spiritbeast', SORT_FOOD3: 'Dish · Swarm' };
+const SORT_ORDER = ['SORT_NEUTRAL', 'SORT_ETC', 'SORT_MONSTER_UNIQUE', 'SORT_TABOO', 'SORT_EIDOLON', 'SORT_DESIRE', 'SORT_MEMORY', 'SORT_FOOD'];
+const DISH_RARITY_ORDER = { RARITY_COMMON: 0, RARITY_UNCOMMON: 1, RARITY_RARE: 2, RARITY_LEGEND: 3, RARITY_UNIQUE: 4 };
+const dishCourseNum = (c) => {
+  const t = (c.talent_ids || []).find(x => /^TALENT_COURSE_\d+$/.test(x));
+  return t ? Number(t.slice('TALENT_COURSE_'.length)) : 999;
+};
 const SORT_NOTE = { SORT_MEMORY: 'Memory grades / variants are as the card id says' };
 
 function builderCardView(data, member, cid, sparks = []) {
@@ -1389,9 +1472,10 @@ export function builderInfo(cat, cid, level = 60, limit = 0, friendship = 1) {
   if (cache.has(key)) return cache.get(key);
   const data = gameDataFor(cat), lim = Math.max(0, Math.min(6, intNum(limit, 0)));
   const [m] = buildMember(cat, { char_id: String(cid), level: intNum(level, 60), limit: lim, friendship: intNum(friendship, 1) }, 0, []);
-  const bases = ownCardBases(cat, cid);
+  const bases = ownCardBases(cat, cid), starters = ownStarterBases(cat, cid);
+  const starterSet = new Set(starters.length ? starters : bases.slice(0, 4));
   const slots = bases.map((base, i) => ({
-    slot: i, base, starter: i < 4,
+    slot: i, base, starter: starterSet.has(base),
     options: [{ id: base, kind: 'base' }, ...epiphanyVariants(cat, base).filter(v => v.kind in KIND_LABEL)].map(o => {
       m._deck_spec = Array(i).fill('').concat([o.id]);
       const shown = memberDeck(cat, m)[i];
@@ -1464,15 +1548,22 @@ export function poolCards(cat, cid, other = false) {
   const pick = other ? remaining : Array.from(offered).sort(), groups = new Map();
   for (const cardId of pick) {
     const r = cat.row('card', cardId); if (!r) continue;
-    const sort = other ? 'OTHER' : (r.sort || '');
+    const rawSort = other ? 'OTHER' : (r.sort || '');
+    const groupSort = /^SORT_FOOD[123]$/.test(rawSort) ? 'SORT_FOOD' : rawSort;
     let v; try { v = builderCardView(data, m, cardId); } catch (ex) { v = { id: cardId, name: cardId, desc: `(error: ${ex?.message || ex})` }; }
     const key = addCostRow(r), pts = key ? pointVal(data, key, 0) : 0;
-    Object.assign(v, { sort, kind: other ? 'Other' : (SORT_LABEL[sort] || sort), points: Math.trunc((pts || 0) * POINT_SHOW), epiphany: r.battle_r_spark_enable_flag === 'YES', classes: lst(r.ownable_link_base_class_define_id), note: SORT_NOTE[sort] || '' });
-    let arr = groups.get(sort); if (!arr) { arr = []; groups.set(sort, arr); } arr.push(v);
+    Object.assign(v, { sort: rawSort, kind: other ? 'Other' : (SORT_LABEL[rawSort] || rawSort), points: Math.trunc((pts || 0) * POINT_SHOW), epiphany: r.battle_r_spark_enable_flag === 'YES', classes: lst(r.ownable_link_base_class_define_id), note: SORT_NOTE[rawSort] || '' });
+    let arr = groups.get(groupSort); if (!arr) { arr = []; groups.set(groupSort, arr); } arr.push(v);
   }
   const out = Array.from(groups.keys())
     .sort((a, b) => (SORT_ORDER.includes(a) ? SORT_ORDER.indexOf(a) : 99) - (SORT_ORDER.includes(b) ? SORT_ORDER.indexOf(b) : 99))
-    .map(sort => ({ sort, label: sort === 'OTHER' ? 'Other' : (SORT_LABEL[sort] || sort), cards: groups.get(sort).slice().sort((a, b) => cmpStr(a.rarity || '', b.rarity || '') || (a.cost || 0) - (b.cost || 0) || cmpStr(a.name || '', b.name || '')) }));
+    .map(sort => ({
+      sort,
+      label: sort === 'OTHER' ? 'Other' : (SORT_LABEL[sort] || sort),
+      cards: groups.get(sort).slice().sort(sort === 'SORT_FOOD'
+        ? (a, b) => cmpStr(a.sort || '', b.sort || '') || dishCourseNum(a) - dishCourseNum(b) || (DISH_RARITY_ORDER[a.rarity] ?? 9) - (DISH_RARITY_ORDER[b.rarity] ?? 9) || cmpStr(a.name || '', b.name || '')
+        : (a, b) => cmpStr(a.rarity || '', b.rarity || '') || (a.cost || 0) - (b.cost || 0) || cmpStr(a.name || '', b.name || '')),
+    }));
   if (!other && remaining.length) out.push({ sort: 'OTHER', label: 'Other', count: remaining.length, lazy: true, cards: [] });
   return { char_id: String(cid), class: klass, groups: out };
 }
@@ -1484,12 +1575,13 @@ export function epiphanyOptions(cat, cid, cardId, neutral = '') {
   if (!base && cat.row('card', cardId)) base = cardId;
   if (!base) return { card: cardId, base: '', takes: false, neutral: [], divine: [], why: "not this combatant's card" };
   const takes = (cat.row('card', base) || {}).battle_r_spark_enable_flag === 'YES', klass = m._class_id || '';
+  const isSig = isSignatureVersion(data, base, cardId);
   const listFor = divine => allSparks(data, { divine }).map(r => {
     let why = eligible(data, base, r.id, { versionId: divine ? cardId : null, klass, main: (divine && neutral) ? neutral : null });
-    if (!divine && isSignatureVersion(data, base, cardId)) why = ['the card already has a Signature Epiphany', ...why];
+    if (!divine && isSig) why = ['the card already has a Signature Epiphany', ...why];
     return { id: r.id, god: (r.god_type && r.god_type !== 'none') ? r.god_type : '', text: markup(resolveSparkText(data, r.id), data), weight: intNum(r.r_spark_ratio, 0), cost: [r.add_cost_mathsign, intNum(r.add_cost_value, 0)], why };
   }).sort((a, b) => (a.why.length ? 1 : 0) - (b.why.length ? 1 : 0));
-  const need = takes && !neutral && !isSignatureVersion(data, base, cardId);
+  const need = takes && !neutral && !isSig;
   return {
     card: cardId, base, takes, neutral: listFor(false), divine: listFor(true),
     why: takes ? '' : 'this card takes no Neutral / Divine Epiphany',
@@ -1516,7 +1608,8 @@ export function deckCheck(cat, cid, cards, memberExtra = null) {
   }));
   const season = (memberExtra?.season === undefined || memberExtra?.season === null || memberExtra?.season === '') ? null : intNum(memberExtra.season);
   const gear = Array.isArray(memberExtra?.gear) ? memberExtra.gear : [];
-  const w = weighDeck(data, bases, bases.slice(0, 4), entries, gear);
+  const starters = ownStarterBases(cat, cid);
+  const w = weighDeck(data, bases, starters.length ? starters : bases.slice(0, 4), entries, gear);
   w.warnings = [...rules, ...w.warnings, ...seasonWarnings(cat, cards, gear, season)];
   const gone = [];
   cards.forEach((ent, idx) => {
@@ -1634,15 +1727,15 @@ export function analyzeDeckProfile(cat, mem) {
     } else if (OPT_CS_EFFS.has(eff)) {
       for (const csid of lst(se.link_cs_id)) {
         if (!csid || csid === 'none') continue;
-        if (csid === 'cs00_0004') hasAgony = true;
         const csk = `cs:${csid}`;
-        if (seen.has(csk)) continue;
         const cr = cat.row('cs', csid);
         if (!cr) continue;
-        seen.add(csk);
         const csEffs = lst(cr.link_skill_eff_id);
         const isDotCs = cr.cs_buff_type === 'CS_DEBUFF_DOT'
           || csEffs.some(id => lst(cat.row('skill_eff', id)?.eff_attr).includes('DMG_ATTR_DOT_ATTACK'));
+        if (isDotCs) hasAgony = true;
+        if (seen.has(csk)) continue;
+        seen.add(csk);
         const mult = isDotCs ? Math.max(1, Math.min(5, Math.abs(val) || 1)) * 1.5 : 1.0;
         for (const sub of csEffs) walkEff(sub, weight * cnt * mult, elemKey, cost, isBasic, depth + 1, seen);
       }

@@ -11,13 +11,14 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { decryptPlpck, deriveKey, isAlias, parseAlias, parseKV, parseTable } from "./plpck.mjs?v=0.2.9";
+import { deriveKey, isAlias, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.3.0";
 
 const dec = new TextDecoder();
 
 /**
- * Default column values merged when promoting `monster_card` rows into the unified `card`
- * table so `gamecore/` card helpers never hit missing-column undefined lookups.
+ * Legacy/base column defaults from `data/resdb.js` (verified by `tests/audit_bytecode.mjs`),
+ * merged with dynamically derived `card` schema columns so monster cards promoted into `card`
+ * retain 100% parity with `data/resdb.js` AND automatically pick up new columns like `sort` / `dice_grade`.
  */
 const MONSTER_CARD_AS_CARD_DEFAULTS = Object.freeze({
   id: "", name: "", desc: "", desc_outgame: "", card_skin_set: "", type: "",
@@ -35,6 +36,31 @@ const MONSTER_CARD_AS_CARD_DEFAULTS = Object.freeze({
   ownable_link_base_class_define_id: "", motion_type_opt: "",
   assault_tag: "", assault_tag_match_drop: "",
 });
+
+const _SYNTH_CARD_KEYS = new Set([
+  "origin_card_res_id",
+  "use_origin_card_desc",
+  "use_origin_card_desc_outgame",
+]);
+
+function _deriveCardDefaults(card) {
+  const colTypes = new Map();
+  for (const row of Object.values(card)) {
+    if (!row || typeof row !== "object") continue;
+    for (const [k, v] of Object.entries(row)) {
+      if (_SYNTH_CARD_KEYS.has(k)) continue;
+      const prev = colTypes.get(k);
+      if (prev === "str") continue;
+      if (k === "id") colTypes.set(k, "str");
+      else if (typeof v === "number") { if (!prev) colTypes.set(k, "num"); }
+      else if (v !== "" && v != null) colTypes.set(k, "str");
+      else if (!prev) colTypes.set(k, "empty");
+    }
+  }
+  const out = {};
+  for (const [k, t] of colTypes) out[k] = t === "num" ? 0 : "";
+  return out;
+}
 
 const NUM_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
@@ -58,9 +84,46 @@ export class BrowserGameResDB {
     this._totalTableCount = totalTableCount || tablesMap.size;
     this._missing = new Set();
     this._mergedMonsterCards = false;
+    this._appliedOriginCards = false;
     this.gFloor = (x) => Math.floor(x + 1e-8);
-    if (this.tables.has("card") && this.tables.has("monster_card")) {
-      this._mergeMonsterCards(this.tables.get("card"));
+    if (this.tables.has("card")) {
+      this._applyOriginCards(this.tables.get("card"));
+      if (this.tables.has("monster_card")) this._mergeMonsterCards(this.tables.get("card"));
+    }
+  }
+
+  /**
+   * Mirror `data/resdb.js::checkOriginCard` (`_lbk`, `_pot`, `_rsp`):
+   * populate `origin_card_res_id`, `use_origin_card_desc`, and
+   * `use_origin_card_desc_outgame` and inherit `"none"` name/desc fields from
+   * the base card row so `savedata_proc_gamecore` and `game/tooltip.js` see
+   * identical card rows to the real client.
+   */
+  _applyOriginCards(card) {
+    if (this._appliedOriginCards || !card) return;
+    this._appliedOriginCards = true;
+    const fixes = ["_lbk", "_pot", "_rsp"];
+    for (const row of Object.values(card)) {
+      if (!row || row.id == null) continue;
+      const id = String(row.id);
+      let fix = null;
+      for (const f of fixes) {
+        if (id.includes(f)) { fix = f; break; }
+      }
+      if (!fix) continue;
+      const origId = id.split(fix)[0];
+      row.origin_card_res_id = origId;
+      const orig = card[origId];
+      if (!orig) continue;
+      if (row.name === "none") row.name = orig.name;
+      if (row.desc === "none") {
+        row.desc = orig.desc;
+        row.use_origin_card_desc = true;
+      }
+      if (row.desc_outgame === "none") {
+        row.desc_outgame = orig.desc_outgame;
+        row.use_origin_card_desc_outgame = true;
+      }
     }
   }
 
@@ -69,8 +132,9 @@ export class BrowserGameResDB {
     this._mergedMonsterCards = true;
     const mc = this._ensure("monster_card");
     if (mc) {
+      const defaults = { ..._deriveCardDefaults(card), ...MONSTER_CARD_AS_CARD_DEFAULTS };
       for (const [id, row] of Object.entries(mc)) {
-        if (!(id in card)) card[id] = { ...MONSTER_CARD_AS_CARD_DEFAULTS, ...row };
+        if (!(id in card)) card[id] = { ...defaults, ...row };
       }
     }
   }
@@ -90,7 +154,10 @@ export class BrowserGameResDB {
       return undefined;
     }
     this.tables.set(table, t);
-    if (table === "card") this._mergeMonsterCards(t);
+    if (table === "card") {
+      this._applyOriginCards(t);
+      this._mergeMonsterCards(t);
+    }
     return t;
   }
 
@@ -211,37 +278,73 @@ export class BrowserGameResDB {
     return sid;
   }
 
+  getKrText(key) {
+    if (key == null) return "";
+    const s = String(key);
+    return this.text.get(s) ?? this.text.get(s.toLowerCase()) ?? s;
+  }
+
   getInfoCheat() { return undefined; }
 }
 
+const WASM_ONESHOT_THRESHOLD = 2 * 1024 * 1024;
+const WASM_MAX_RETAINED_MEM = 32 * 1024 * 1024;
+
 export class WasmDecoder {
-  constructor(instance) {
+  constructor(instance, wasmMod = null) {
+    this._wasmMod = wasmMod instanceof WebAssembly.Module ? wasmMod : null;
     this.exp = instance.exports;
     this.mem = instance.exports.memory;
   }
 
-  _write(bytes) {
-    const ptr = this.exp.alloc(bytes.length) >>> 0;
-    new Uint8Array(this.mem.buffer, ptr, bytes.length).set(bytes);
+  _resetIfBloated() {
+    if (this._wasmMod && this.mem.buffer.byteLength > WASM_MAX_RETAINED_MEM) {
+      const fresh = new WebAssembly.Instance(this._wasmMod, {});
+      this.exp = fresh.exports;
+      this.mem = fresh.exports.memory;
+    }
+  }
+
+  _write(bytes, exp = this.exp, mem = this.mem) {
+    const ptr = exp.alloc(bytes.length) >>> 0;
+    new Uint8Array(mem.buffer, ptr, bytes.length).set(bytes);
     return ptr;
   }
 
-  _readOut() {
-    const ptr = this.exp.out_ptr() >>> 0;
-    const len = this.exp.out_len() >>> 0;
+  _readOut(exp = this.exp, mem = this.mem) {
+    const ptr = exp.out_ptr() >>> 0;
+    const len = exp.out_len() >>> 0;
     const out = new Uint8Array(len);
-    out.set(new Uint8Array(this.mem.buffer, ptr, len));
-    if (this.exp.clear_out) this.exp.clear_out();
+    out.set(new Uint8Array(mem.buffer, ptr, len));
+    if (exp.clear_out) exp.clear_out();
     return out;
   }
 
   zstdDecompress(bytes) {
+    if (this._wasmMod && bytes.byteLength >= WASM_ONESHOT_THRESHOLD) {
+      // Disposable one-shot instance avoids retaining ~178 MB WASM linear memory after decompressing main.jbin / text.db
+      const inst = new WebAssembly.Instance(this._wasmMod, {});
+      const exp = inst.exports;
+      const mem = exp.memory;
+      const ptr = this._write(bytes, exp, mem);
+      let rc;
+      try { rc = exp.zstd_decompress(ptr, bytes.length); }
+      finally { exp.dealloc(ptr, bytes.length); }
+      if (rc < 0) throw new Error("zstd_decompress failed: " + dec.decode(this._readOut(exp, mem)));
+      return this._readOut(exp, mem);
+    }
     const ptr = this._write(bytes);
     let rc;
     try { rc = this.exp.zstd_decompress(ptr, bytes.length); }
     finally { this.exp.dealloc(ptr, bytes.length); }
-    if (rc < 0) throw new Error("zstd_decompress failed: " + dec.decode(this._readOut()));
-    return this._readOut();
+    if (rc < 0) {
+      const errMsg = dec.decode(this._readOut());
+      this._resetIfBloated();
+      throw new Error("zstd_decompress failed: " + errMsg);
+    }
+    const out = this._readOut();
+    this._resetIfBloated();
+    return out;
   }
 
   decodeJscIR(bytes) {
@@ -249,8 +352,14 @@ export class WasmDecoder {
     let rc;
     try { rc = this.exp.decode_jsc_ir(ptr, bytes.length); }
     finally { this.exp.dealloc(ptr, bytes.length); }
-    if (rc < 0) throw new Error("decode_jsc_ir failed: " + dec.decode(this._readOut()));
-    return JSON.parse(dec.decode(this._readOut()));
+    if (rc < 0) {
+      const errMsg = dec.decode(this._readOut());
+      this._resetIfBloated();
+      throw new Error("decode_jsc_ir failed: " + errMsg);
+    }
+    const str = dec.decode(this._readOut());
+    this._resetIfBloated();
+    return JSON.parse(str);
   }
 }
 
@@ -259,34 +368,51 @@ export class WasmDecoder {
  *   - Lazy synchronous loading via `FileReaderSync` (Web Worker path, zero startup penalty), or
  *   - Eager async loading (Node.js / non-FileReaderSync environments).
  */
-export async function loadAllDbTables(archive, emitProgress = () => {}) {
-  let masterKey = null;
-  const dbCandidates = [];
-  for (const [p, e] of archive.entries) {
-    if ((p.startsWith("db/") || p === "text/en/text.db") && p.endsWith(".db") && e.length > 32768) {
-      dbCandidates.push([p, e.length]);
-    }
-  }
-  dbCandidates.sort((a, b) => b[1] - a[1]);
-  for (const [p] of dbCandidates.slice(0, 12)) {
-    const raw = await archive.read(p);
-    if (isAlias(raw)) continue;
-    try {
-      const k = deriveKey(raw);
-      decryptPlpck(raw, k);
-      masterKey = k;
-      break;
-    } catch {
-      // Expected while probing candidate DB files for a valid PLPcK header
-    }
-  }
+export async function loadAllDbTables(archive, emitProgress = () => {}, shared = null) {
+  let masterKey = shared?.masterKey || null;
+  let probedEntry = null;
   if (!masterKey) {
-    throw new Error("Could not read local DB tables — verify this is an unmodified CZN gameres folder.");
+    // Prefer the smallest db/*.db >= 128 KB (matching deriveKey's 128 KB sample) to avoid
+    // reading 23.8 MB text.db twice on boot; validate with full parseTable() so a partial key never passes.
+    const bigCandidates = [];
+    const smallCandidates = [];
+    for (const p of archive.entries.keys()) {
+      if (!p.startsWith("db/") || !p.endsWith(".db")) continue;
+      const e = archive.entries.get(p);
+      if (e.length >= 131072) bigCandidates.push([p, e.length]);
+      else if (e.length > 32768) smallCandidates.push([p, e.length]);
+    }
+    bigCandidates.sort((a, b) => a[1] - b[1]);
+    smallCandidates.sort((a, b) => b[1] - a[1]);
+    const dbCandidates = [...bigCandidates.slice(0, 12), ...smallCandidates.slice(0, 8)];
+    if (archive.has("text/en/text.db")) dbCandidates.push(["text/en/text.db", 0]);
+    for (const [p] of dbCandidates) {
+      const raw = await archive.read(p);
+      if (isAlias(raw)) continue;
+      try {
+        const k = deriveKey(raw);
+        const parsed = parseTable(raw, k);
+        if (!parsed.columns.length) continue;
+        masterKey = k;
+        if (p.startsWith("db/") && p.endsWith(".db")) {
+          probedEntry = [p.slice(3, -3), parsed];
+        }
+        break;
+      } catch {
+        // Expected while probing candidate DB files for a valid PLPcK table
+      }
+    }
+    if (!masterKey) {
+      throw new Error("Could not read local DB tables — verify this is an unmodified CZN gameres folder.");
+    }
   }
 
+  const rawStore = shared?.rawStore || new RawPlpckStore(archive, masterKey);
+  if (probedEntry && !rawStore.has(probedEntry[0])) {
+    rawStore._entries.set(probedEntry[0], { kind: "table", columns: probedEntry[1].columns, rows: probedEntry[1].rows });
+  }
   const parsedTableCache = new Map();
-  const parseRawTable = (raw) => {
-    const { columns, rows } = parseTable(raw, masterKey);
+  const coerceTable = ({ columns, rows }) => {
     const idIdx = columns.indexOf("id");
     const noUseIdx = columns.indexOf("no_use");
     const obj = {};
@@ -313,20 +439,21 @@ export async function loadAllDbTables(archive, emitProgress = () => {}) {
   if (archive.canReadSync) {
     loadTableSync = (name) => {
       if (parsedTableCache.has(name)) return parsedTableCache.get(name);
-      const p = `db/${name}.db`;
-      if (!archive.has(p)) { parsedTableCache.set(name, null); return null; }
-      const raw = archive.readSync(p);
-      if (isAlias(raw)) {
-        const { members } = parseAlias(raw);
+      const rec = rawStore.getSync(name);
+      if (!rec || rec.kind === "error") {
+        parsedTableCache.set(name, null);
+        return null;
+      }
+      if (rec.kind === "alias") {
         const merged = {};
-        for (const [mName] of members) {
+        for (const [mName] of rec.members) {
           const sub = loadTableSync(mName);
           if (sub) Object.assign(merged, sub);
         }
         parsedTableCache.set(name, merged);
         return merged;
       }
-      const obj = parseRawTable(raw);
+      const obj = coerceTable(rec);
       parsedTableCache.set(name, obj);
       return obj;
     };
@@ -334,20 +461,21 @@ export async function loadAllDbTables(archive, emitProgress = () => {}) {
   } else {
     async function loadSingle(name) {
       if (parsedTableCache.has(name)) return parsedTableCache.get(name);
-      const p = `db/${name}.db`;
-      if (!archive.has(p)) { parsedTableCache.set(name, null); return null; }
-      const raw = await archive.read(p);
-      if (isAlias(raw)) {
-        const { members } = parseAlias(raw);
+      const rec = await rawStore.getAsync(name);
+      if (!rec || rec.kind === "error") {
+        parsedTableCache.set(name, null);
+        return null;
+      }
+      if (rec.kind === "alias") {
         const merged = {};
-        for (const [mName] of members) {
+        for (const [mName] of rec.members) {
           const sub = await loadSingle(mName);
           if (sub) Object.assign(merged, sub);
         }
         parsedTableCache.set(name, merged);
         return merged;
       }
-      const obj = parseRawTable(raw);
+      const obj = coerceTable(rec);
       parsedTableCache.set(name, obj);
       return obj;
     }
@@ -363,21 +491,21 @@ export async function loadAllDbTables(archive, emitProgress = () => {}) {
     }
   }
 
-  let textMap = new Map();
-  if (archive.has("text/en/text.db")) {
+  let textMap = shared?.textMap instanceof Map ? shared.textMap : new Map();
+  if (textMap.size === 0 && archive.has("text/en/text.db")) {
     try {
       const raw = archive.canReadSync ? archive.readSync("text/en/text.db") : await archive.read("text/en/text.db");
-      textMap = parseKV(raw, masterKey, "id", "text");
+      textMap = parseKV(raw, masterKey, "id", "text", true);
     } catch {
       try {
         const raw = archive.canReadSync ? archive.readSync("text/en/text.db") : await archive.read("text/en/text.db");
-        textMap = parseKV(raw, null, "id", "text");
+        textMap = parseKV(raw, null, "id", "text", true);
       } catch {
         // Leave textMap empty if text.db cannot be parsed; callers fall back to raw IDs
       }
     }
   }
-  return { tablesMap, textMap, loadTableSync, totalTableCount: topNames.length, masterKey };
+  return { tablesMap, textMap, loadTableSync, totalTableCount: topNames.length, masterKey, rawStore };
 }
 
 /**

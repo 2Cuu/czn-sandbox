@@ -20,8 +20,10 @@ const SND = (() => {
     Object.assign(cfg, saved, {v:3});
     if(Object.keys(saved).length && saved.v !== 3) localStorage.setItem(KEY, JSON.stringify(cfg));
   }catch(_){}
-  let ctx = null, scene = null, lastSceneKey = "", bgm = null, bgmStopping = null, bgmPath = null, bgmPhase = 0, bgmActivePhase = 0, bgmPhases = 1, bgmParams = null, bgmParamKey = "", bgmActiveParamKey = "", bgmTurn = 0, bgmLogLen = 0, bgmGen = 0, voiceGen = 0, juke = null, loading = null, bgmState = "", bgmHeld = false;
-  const bus = {}, evs = new Map(), bufs = new Map(), keepBuf = new Set(), voiceUrl = new Map(), order = {}, voices = new Set(), activeEv = new Map();
+  let ctx = null, scene = null, lastSceneKey = "", bgm = null, bgmStopping = null, bgmPath = null, bgmPhase = 0, bgmActivePhase = 0, bgmPhases = 1, bgmParams = null, bgmParamKey = "", bgmActiveParamKey = "", bgmTurn = 0, bgmLogLen = 0, bgmGen = 0, voiceGen = 0, sfxGen = 0, juke = null, loading = null, bgmState = "", bgmHeld = false;
+  const bus = {}, evs = new Map(), bufs = new Map(), bufBytes = new Map(), keepBuf = new Set(), voiceUrl = new Map(), order = {}, voices = new Set(), activeEv = new Map();
+  const MAX_PCM_BYTES = 48 * 1024 * 1024, TARGET_PCM_BYTES = 36 * 1024 * 1024;
+  let totalBufBytes = 0;
   const instant = () => typeof INSTANT === "function" && INSTANT();
   const speedRate = () => {
     if(typeof SPEED !== "function") return 1;
@@ -64,10 +66,28 @@ const SND = (() => {
   // let browsers keep it for a day, so songs tried before B216 kept their old one-clip recipe; the server now has the
   // browser re-check it on every use.
   const retry = (map, key) => v => { if(v == null){ map.delete(key); console.warn("[sound] couldn't load", key); } return v; };
+  const deleteBuf = url => {
+    bufs.delete(url);
+    keepBuf.delete(url);
+    const sz = bufBytes.get(url);
+    if(sz){ totalBufBytes = Math.max(0, totalBufBytes - sz); bufBytes.delete(url); }
+  };
   const trimBufs = pinned => {
-    if(bufs.size <= 384) return;
-    for(const bk of bufs.keys()){
-      if(!keepBuf.has(bk) && bk !== pinned){ bufs.delete(bk); if(bufs.size <= 320) break; }
+    if(totalBufBytes <= MAX_PCM_BYTES && bufs.size <= 384) return;
+    for(const bk of [...bufs.keys()]){
+      if(!keepBuf.has(bk) && bk !== pinned){
+        deleteBuf(bk);
+        if(totalBufBytes <= TARGET_PCM_BYTES && bufs.size <= 320) return;
+      }
+    }
+    // If still over byte budget (e.g. many long SFX/voices), evict oldest keepBuf entries too
+    if(totalBufBytes > MAX_PCM_BYTES){
+      for(const bk of [...keepBuf]){
+        if(bk !== pinned){
+          deleteBuf(bk);
+          if(totalBufBytes <= TARGET_PCM_BYTES) break;
+        }
+      }
     }
   };
   const buffer = url => {
@@ -80,7 +100,18 @@ const SND = (() => {
     }
     trimBufs(url);
     const p = fetch(url).then(r => r.ok ? r.arrayBuffer() : null)
-      .then(ab => ab && ensure() ? ctx.decodeAudioData(ab) : null).catch(() => null).then(retry(bufs, url));
+      .then(ab => ab && ensure() ? ctx.decodeAudioData(ab) : null)
+      .then(dec => {
+        if(dec && bufs.has(url)){
+          const sz = Math.max(0, (dec.length || 0) * Math.max(1, dec.numberOfChannels || 1) * 4);
+          const prev = bufBytes.get(url) || 0;
+          totalBufBytes = Math.max(0, totalBufBytes - prev) + sz;
+          bufBytes.set(url, sz);
+          trimBufs(url);
+        }
+        return dec;
+      })
+      .catch(() => null).then(retry(bufs, url));
     bufs.set(url, p);
     return p;
   };
@@ -93,8 +124,11 @@ const SND = (() => {
     const p = phase > 0 ? (phase | 0) : 0;
     const pk = normParams(params);
     const key = `${path}${p > 0 ? "#p" + p : ""}${pk ? "#" + pk : ""}`;
-    if(!evs.has(key)) evs.set(key, fetch("api/audio/event?path=" + encodeURIComponent(path) + (p > 0 ? "&phase=" + p : "") + (pk ? "&params=" + encodeURIComponent(pk) : "") + "&f=3")
-      .then(r => r.ok ? r.json() : r.status === 404 ? {clips:[]} : null).catch(() => null).then(retry(evs, key)));
+    if(!evs.has(key)){
+      if(evs.size >= 512) evs.delete(evs.keys().next().value);
+      evs.set(key, fetch("api/audio/event?path=" + encodeURIComponent(path) + (p > 0 ? "&phase=" + p : "") + (pk ? "&params=" + encodeURIComponent(pk) : "") + "&f=3")
+        .then(r => r.ok ? r.json() : r.status === 404 ? {clips:[]} : null).catch(() => null).then(retry(evs, key)));
+    }
     return evs.get(key);
   };
   // B216 (U155, EV-370): play one event the way FMOD runs it -- a timeline cursor from 0: ordinary clips sound for the part
@@ -103,13 +137,13 @@ const SND = (() => {
   // jukebox form's body .. repeat point, whose passes keep their tails) forever, scheduled sample-accurately ahead.
   // One sample is picked per clip from a multi-instrument's playlist. Returns a handle with stop().
   async function play(path, busName = "sfx", opt = {}){
-    const music = !!opt.loop;
+    const music = !!opt.loop, mySfx = sfxGen;
     if(!ready() || (!music && instant())) return null;
-    const ev = await event(path, opt.phase || 0, opt.params || null); if(!ev || !ev.clips.length || !ready() || (!music && instant())) return null;
+    const ev = await event(path, opt.phase || 0, opt.params || null); if(!ev || !ev.clips.length || !ready() || (!music && (instant() || mySfx !== sfxGen))) return null;
     const pick = ev.clips.map(c => (c.urls && c.urls.length) ? c.urls[Math.floor(Math.random() * c.urls.length)] : null);
-    if(busName !== "music") pick.forEach(u => { if(!u) return; keepBuf.add(u); if(keepBuf.size > 256){ const first = keepBuf.values().next().value; keepBuf.delete(first); bufs.delete(first); } });
+    if(busName !== "music") pick.forEach(u => { if(!u) return; keepBuf.delete(u); keepBuf.add(u); if(keepBuf.size > 256){ const first = keepBuf.values().next().value; deleteBuf(first); } });
     const got = await Promise.all(pick.map(buffer));
-    if(!ready() || !got.some(Boolean) || (!music && instant())) return null;
+    if(!ready() || !got.some(Boolean) || (!music && (instant() || mySfx !== sfxGen))) return null;
     const evGain = ev.gain != null && Number.isFinite(ev.gain) ? Math.max(0, Math.min(4, ev.gain)) : 1;
     const maxInst = !music && ev.max_instances > 0 ? ev.max_instances : 0;
     const ownGain = evGain !== 1 && ctx.createGain ? (() => { const g = ctx.createGain(); g.gain.value = evGain; g.connect(bus[busName]); return g; })() : null;
@@ -218,9 +252,12 @@ const SND = (() => {
   async function sayLine(model, line){
     const gen = ++voiceGen;
     const k = model + "/" + line + "/" + cfg.lang;
-    if(!voiceUrl.has(k)) voiceUrl.set(k, fetch(`api/audio/voice?model=${encodeURIComponent(model)}&line=${encodeURIComponent(line)}${cfg.lang ? "&lang=" + encodeURIComponent(cfg.lang) : ""}`)
-      .then(r => r.ok ? r.json().then(j => j && j.url) : r.status === 404 ? null : Promise.reject())
-      .catch(() => { voiceUrl.delete(k); return null; }));
+    if(!voiceUrl.has(k)){
+      if(voiceUrl.size >= 256) voiceUrl.delete(voiceUrl.keys().next().value);
+      voiceUrl.set(k, fetch(`api/audio/voice?model=${encodeURIComponent(model)}&line=${encodeURIComponent(line)}${cfg.lang ? "&lang=" + encodeURIComponent(cfg.lang) : ""}`)
+        .then(r => r.ok ? r.json().then(j => j && j.url) : r.status === 404 ? null : Promise.reject())
+        .catch(() => { voiceUrl.delete(k); return null; }));
+    }
     const url = await voiceUrl.get(k); if(gen !== voiceGen || !url || !ready()) return;
     const buf = await buffer(url); if(gen !== voiceGen || !buf || !ready()) return;
     voices.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} }); voices.clear();      // stop_other_voice
@@ -297,7 +334,7 @@ const SND = (() => {
   // B217 (U156): only the music now playing stays decoded (a 75 s track is ~29 MB decoded; trying every jukebox song
   // used to keep them all until the browser ran short). The browser's file cache keeps the files, so going back to a
   // song costs only a short decode. The panel says what the music is doing (loading / playing / couldn't load).
-  const drop = (h, keep) => { if(h && h.urls) h.urls.forEach(u => { if(!keepBuf.has(u) && !(keep && keep.urls && keep.urls.includes(u))) bufs.delete(u); }); };
+  const drop = (h, keep) => { if(h && h.urls) h.urls.forEach(u => { if(!keepBuf.has(u) && !(keep && keep.urls && keep.urls.includes(u))) deleteBuf(u); }); };
   async function music(){
     const g = ++bgmGen, prevPath = bgmPath, prevPhase = bgmActivePhase, prevPKey = bgmActiveParamKey, nextPath = wantBgm();
     if(nextPath !== prevPath){ bgmPhase = 0; bgmPhases = 1; bgmActiveParamKey = ""; syncBgmPhase(); }
@@ -368,7 +405,7 @@ const SND = (() => {
     });
     const sameKey = Boolean(k && k === lastSceneKey);
     scene = j; lastSceneKey = k || "";
-    if(!sameKey){ bgmPhase = 0; bgmParams = null; bgmParamKey = ""; bgmTurn = 0; bgmLogLen = 0; }
+    if(!sameKey){ bgmPhase = 0; bgmParams = null; bgmParamKey = ""; bgmTurn = 0; bgmLogLen = 0; for(const ok of Object.keys(order)) delete order[ok]; }
     if(cfg.lang && !(j.langs || []).includes(cfg.lang)) cfg.lang = "";
     syncBgmPhase();
     if(wantBgm() !== bgmPath || bgmNeedsSwap() || (!bgm && bgmState !== "loading")) music();
@@ -470,6 +507,18 @@ const SND = (() => {
       music();
     }
   }
+  function stopBattleSfx(){
+    sfxGen++;
+    voiceGen++;
+    voices.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} });
+    voices.clear();
+    liveSrc.forEach(n => { try{ n.stop(); }catch(_){} });
+    liveSrc.clear();
+    for(const q of activeEv.values()){
+      for(const h of q) if(h && h.stop) h.stop();
+    }
+    activeEv.clear();
+  }
   function syncPhase(){ if(!cfg.on || bgmHeld || cfg.bgm || !scene || bgmPhases <= 1) return; syncBgmPhase(); if(bgmNeedsSwap() && bgmPath === wantBgm()) music(); }
-  return {load, setBgmHold, syncPhase, command, action, effect, play, syncSpeed};
+  return {load, setBgmHold, syncPhase, command, action, effect, play, syncSpeed, stopBattleSfx};
 })();

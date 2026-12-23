@@ -1,5 +1,5 @@
 /**
- * action_types.mjs — Exhaustive native `BATTLE_ACTION_TYPE` catalog (all 170 entries)
+ * action_types.mjs — Exhaustive native `BATTLE_ACTION_TYPE` catalog (all 169 entries)
  * and action-block translator (`consumeActionBlocks`).
  *
  * Every `action_*` constant in `gamecore/battle/battle_actiontype.js` is explicitly
@@ -20,7 +20,7 @@ const HIDDEN_LOG_SHOW_TYPES = new Set([
   "SHOW_TYPE_ICON_NOT_LOG",
 ]);
 
-/** Complete 170-entry native `BATTLE_ACTION_TYPE` classification table. */
+/** Complete 169-entry native `BATTLE_ACTION_TYPE` classification table. */
 export const BATTLE_ACTION_CATALOG = Object.freeze({
   // --- Handled gameplay, state-sync & combat log actions ---
   action_player_card_use: "handled",
@@ -121,7 +121,6 @@ export const BATTLE_ACTION_CATALOG = Object.freeze({
   action_char_add: "visual",
   action_char_change: "visual",
   action_char_unique_ui_change: "visual",
-  action_collapse_active: "visual",
   action_collapse_card_change: "visual",
   action_cs_trigger: "visual",
   action_deck_setting: "visual",
@@ -385,13 +384,31 @@ export function consumeActionBlocks(bridge, actionBlocks, ctx = {}) {
             || Boolean(cardObj && (cardObj.collapse_char_id || cardObj.beforeCollapseCard || cardObj.collapse_need_count != null))
             || /_col\d*$/.test(String(cardResId || ""))
           );
+          // Pure option-select pause (e.g. choice cards / Ego skills): suppress pre-pick animation so
+          // only the chosen option card plays its animation/cut-in after the user selects an option.
+          let isPreOptionPause = false;
+          scanOpt: for (let bj = bi; bj < blocks.length; bj++) {
+            const bActs = blocks[bj]?.actions || [];
+            for (let aj = (bj === bi ? ai + 1 : 0); aj < bActs.length; aj++) {
+              const na = bActs[aj];
+              const nt = String(na?.type || "");
+              if (!nt || BATTLE_ACTION_CATALOG[nt] === "visual") continue;
+              if (nt === "action_card_option_select" && Number(na.card_id ?? -1) === cardId) {
+                isPreOptionPause = true;
+              }
+              break scanOpt;
+            }
+          }
+          const preset = (a.preset && String(a.preset) !== "none") ? String(a.preset) : "";
           const skillKind = ctx.egoKind === "partner" ? "Partner Skill" : "Ego Skill";
           bridge._emit(isEgo ? "ego" : "card", isEgo
             ? `${who} uses ${skillKind} ${cname}${tgtUi ? ` on ${bridge._unitNameByUi(tgtUi)}` : ""}`
             : `${who} plays ${cname}${tgtUi ? ` on ${bridge._unitNameByUi(tgtUi)}` : ""}`, {
             card: cardId, card_id: cardResId, owner: ownerUi, target: tgtUi,
-            command: a.command || "", max_hit: a.max_hit || 1,
+            command: preset || a.command || "", max_hit: a.max_hit || 1,
+            ...(preset ? { preset } : {}),
             ...(isCollapseCard ? { collapse: true, no_motion: true } : {}),
+            ...(isPreOptionPause ? { no_motion: true } : {}),
             ...(isEgo ? { ego: true, partner: ctx.egoKind === "partner", ep_cost: ctx.epCost } : {}),
           });
           emittedCard = true;

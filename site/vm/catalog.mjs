@@ -2,7 +2,7 @@
 // Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
 // so manifest.ssra and db/*.db are read once in-memory.
 
-import { deriveKey, isAlias, parseAlias, parseKV, parseTable } from './plpck.mjs?v=0.2.9';
+import { deriveKey, isAlias, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.0';
 
 const td = new TextDecoder('utf-8');
 const TEXT_TABLES = {
@@ -81,7 +81,8 @@ function globToRegex(pat) {
 export class Catalog {
   constructor(archive, opts = {}) {
     this.archive = archive;
-    this._key = opts.masterKey || null;
+    this._rawStore = opts.rawStore || null;
+    this._key = opts.masterKey || this._rawStore?.masterKey || null;
     this._paths = new Map();
     this._suffixIndex = null;
     this._kind = new Map();       // name -> 'table' | 'alias' | 'error'
@@ -97,8 +98,10 @@ export class Catalog {
       this._text.set('en', opts.textMap);
     }
 
-    for (const [p, e] of archive.entries) {
-      if (p.startsWith('db/') && p.endsWith('.db') && archive.streams.has(e.group)) {
+    for (const p of archive.entries.keys()) {
+      if (!p.startsWith('db/') || !p.endsWith('.db')) continue;
+      const e = archive.entries.get(p);
+      if (e && archive.streams.has(e.group)) {
         this._paths.set(p.slice(3, -3), p);
       }
     }
@@ -139,9 +142,26 @@ export class Catalog {
 
   _dbKey() {
     if (this._key) return this._key;
-    if (this.exists(TEXT_TABLES.en)) {
-      this._key = deriveKey(this.archive.readSync(TEXT_TABLES.en));
-      return this._key;
+    const big = [], small = [];
+    for (const p of this._paths.values()) {
+      const len = this.archive.entries.get(p)?.length || 0;
+      if (len >= 131072) big.push([p, len]);
+      else if (len > 32768) small.push([p, len]);
+    }
+    big.sort((a, b) => a[1] - b[1]);
+    small.sort((a, b) => b[1] - a[1]);
+    const cands = [...big.slice(0, 12), ...small.slice(0, 8)];
+    if (this.exists(TEXT_TABLES.en)) cands.push([TEXT_TABLES.en, 0]);
+    for (const [p] of cands) {
+      try {
+        const raw = this.archive.readSync(p);
+        if (isAlias(raw)) continue;
+        const k = deriveKey(raw);
+        const parsed = parseTable(raw, k);
+        if (!parsed.columns.length) continue;
+        this._key = k;
+        return this._key;
+      } catch (_) {}
     }
     let best = null, bestLen = -1;
     for (const p of this._paths.values()) {
@@ -153,19 +173,63 @@ export class Catalog {
     return this._key;
   }
 
+  /**
+   * Non-caching scan over all DB tables whose column headers match `colRe`.
+   * Avoids loading/retaining all 1,129 tables in `this._tables` or `this._rawStore`.
+   */
+  scanTablesForColumns(colRe, onMatch) {
+    const key = this._dbKey();
+    for (const [name, p] of this._paths) {
+      const loaded = this._tables.get(name);
+      if (loaded) {
+        const matchedCols = loaded.columns.filter(c => colRe.test(c));
+        if (matchedCols.length) onMatch(name, matchedCols, loaded.rowObjs, true);
+        continue;
+      }
+      if (this._kind.get(name) === 'alias' || this._kind.get(name) === 'error') continue;
+      let raw;
+      try { raw = this.archive.readSync(p); } catch (_) { continue; }
+      if (!raw || isAlias(raw)) continue;
+      let parsed;
+      try { parsed = parseTableIfColMatch(raw, key, colRe); } catch (_) { continue; }
+      if (!parsed) continue;
+      onMatch(name, parsed.matchedIdx, parsed.rows, false);
+    }
+  }
+
   _load(name) {
     const k = this._kind.get(name);
     if (k !== undefined) return k;
     const p = this._paths.get(name);
     if (!p) return null;
     try {
-      const raw = this.archive.readSync(p);
-      if (isAlias(raw)) {
-        this._aliases.set(name, parseAlias(raw).members);
-        this._kind.set(name, 'alias');
-        return 'alias';
+      let columns, rows;
+      if (this._rawStore) {
+        if (!this._rawStore.masterKey && !this._rawStore.has(name)) {
+          this._rawStore.masterKey = this._dbKey();
+        }
+        const rec = this._rawStore.getSync(name);
+        if (!rec) return null;
+        if (rec.kind === 'error') {
+          this._kind.set(name, 'error');
+          return 'error';
+        }
+        if (rec.kind === 'alias') {
+          this._aliases.set(name, rec.members);
+          this._kind.set(name, 'alias');
+          return 'alias';
+        }
+        columns = rec.columns;
+        rows = rec.rows;
+      } else {
+        const raw = this.archive.readSync(p);
+        if (isAlias(raw)) {
+          this._aliases.set(name, parseAlias(raw).members);
+          this._kind.set(name, 'alias');
+          return 'alias';
+        }
+        ({ columns, rows } = parseTable(raw, this._dbKey()));
       }
-      const { columns, rows } = parseTable(raw, this._dbKey());
       const ic = columns.includes('id') ? columns.indexOf('id') : 0;
       const byId = new Map();
       const rowObjs = new Array(rows.length);
@@ -322,7 +386,7 @@ export class Catalog {
     const p = TEXT_TABLES[lang];
     if (p && this.exists(p)) {
       try {
-        map = parseKV(this.archive.readSync(p), this._dbKey(), 'id', 'text');
+        map = parseKV(this.archive.readSync(p), this._dbKey(), 'id', 'text', true);
       } catch (_) {
         map = new Map();
       }

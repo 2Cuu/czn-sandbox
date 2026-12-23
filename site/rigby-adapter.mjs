@@ -6,8 +6,8 @@ import {
   drawSkeletonGeometry,
   Affine,
   AnimationState as RigState,
-} from './rigby/src/core/index.js?v=0.2.9';
-import { readScspBinary } from './vm/scsp.mjs?v=0.2.9';
+} from './rigby/src/core/index.js?v=0.3.0';
+import { readScspBinary } from './vm/scsp.mjs?v=0.3.0';
 
 export function install() {
   const S = window.spine;
@@ -250,21 +250,43 @@ export function install() {
     }
 
     findBone(n) {
-      return this.bones.find((b) => b.data.name === n) || null;
+      let idx = this._boneByName;
+      if (!idx) {
+        idx = this._boneByName = new Map();
+        for (let i = 0; i < this.bones.length; i++) {
+          const b = this.bones[i];
+          if (b?.data?.name && !idx.has(b.data.name)) idx.set(b.data.name, b);
+        }
+      }
+      return idx.get(n) || null;
     }
 
     getRootBone() {
       return this.bones[0];
     }
 
+    _slotIndex(n) {
+      let idx = this._slotIdxByName;
+      if (!idx) {
+        idx = this._slotIdxByName = new Map();
+        const slots = this.data.rig.slots;
+        for (let i = 0; i < slots.length; i++) {
+          const nm = slots[i]?.name;
+          if (nm != null && !idx.has(nm)) idx.set(nm, i);
+        }
+      }
+      const hit = idx.get(n);
+      return hit === undefined ? -1 : hit;
+    }
+
     findSlot(n) {
-      const i = this.data.rig.slots.findIndex((s) => s.name === n);
+      const i = this._slotIndex(n);
       return i < 0 ? null : this.slots[i];
     }
 
     getAttachmentByName(slot, name) {
-      const i = this.data.rig.slots.findIndex((s) => s.name === slot);
-      return this.data.rig.attachment(i, name, this.skin) || null;
+      const i = this._slotIndex(slot);
+      return i < 0 ? null : (this.data.rig.attachment(i, name, this.skin) || null);
     }
 
     updateWorldTransform() {

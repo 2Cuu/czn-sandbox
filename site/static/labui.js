@@ -161,9 +161,20 @@ function filterLabCards(){
   if(cur && filtered.some(c => c.id === cur)) selEl.value = cur;
 }
 
+let _lastLabReplayRef = null;
+function syncLabReplay(s){
+  const el = $("#replay");
+  if(!el || !s) return;
+  if(s.replay === _lastLabReplayRef && el.value) return;
+  _lastLabReplayRef = s.replay;
+  el.value = JSON.stringify(s.replay, null, 1);
+}
+
 function renderLab(s){
   $("#cov").innerHTML = s.unsupported.length ? s.unsupported.map(u => `<div style="color:var(--warn)">• ${esc(u)}</div>`).join("") : "All effects used so far are modelled";
-  $("#replay").value = JSON.stringify(s.replay, null, 1);
+  const labTab = $("#t-lab");
+  if(labTab && labTab.classList.contains("on")) syncLabReplay(s);
+  else _lastLabReplayRef = null;
   const own = $("#labOwner"); const cur = own.value;
   const mems = s.members || [];
   own.innerHTML = mems.map(m => `<option value="${esc(m.uid)}" data-key="${esc(labOwnerKey(m))}">${esc(m.name)}</option>`).join("");

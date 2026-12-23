@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.2.9';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.3.0';
 
 const _td = new TextDecoder('utf-8');
 
@@ -838,14 +838,6 @@ export function partnerInfoList(cat) {
   return out;
 }
 
-const BATTLE_PARTNER_EGO_EFFS = new Set([
-  'EFF_COLLAPSE_NEED_COUNT_SUBTRACT',
-  'EFF_DMG_UP_RATE_PCT_MULTIPLY',
-  'EFF_SHIELD_HEAL_UP_RATE_PCT_MULTIPLY',
-  'EFF_EARN_STRESS_VALUE_CHANGE_PCT',
-  'EFF_BATTLE_MONSTER_EGO_FIELD_PCT_SUBTRACT',
-]);
-
 const T_CORRUPTION = 'savedata_edit_corruption@savedata_edit_corruption';
 
 function cleanInlineMarkup(t) {
@@ -941,88 +933,6 @@ export function corruptionEffects(cat, id) {
   return out;
 }
 
-export function partnerEgoPassives(cat, members) {
-  const pepRows = cat.rows('partner_ego_passive@partner_ego_passive');
-  if (!pepRows.length) return [];
-  if (!cat.extras._partnerEgoPassiveIdx) {
-    const effsByKey = new Map();
-    for (const r of cat.rows('partner_ego_passive@partner_ego_passive_eff')) {
-      const id = String(r.id || '');
-      const m = id.match(/^(.+)_\d+$/);
-      const baseKey = m ? m[1] : id;
-      let arr = effsByKey.get(baseKey);
-      if (!arr) { arr = []; effsByKey.set(baseKey, arr); }
-      arr.push(r);
-    }
-    const nbs = new Map();
-    for (const r of cat.rows('partner_ego_passive@nb_eff')) nbs.set(r.id, r);
-    cat.extras._partnerEgoPassiveIdx = { effsByKey, nbs };
-  }
-  const { effsByKey, nbs } = cat.extras._partnerEgoPassiveIdx;
-  const lookupEff = (effKey, level) => {
-    const arr = effsByKey.get(effKey) || [];
-    if (!arr.length) return null;
-    const maxLv = Math.max(...arr.map(r => intNum(r.max_level, intNum(r.level, 1))));
-    const want = Math.max(1, Math.min(maxLv, level));
-    const row = arr.find(r => intNum(r.level, 0) === want) || arr[arr.length - 1];
-    const nbIds = lst(row.link_nb_eff_id);
-    const nbId = nbIds.length ? nbIds[0] : String(row.link_nb_eff_id || '');
-    const nb = nbs.get(nbId);
-    if (!nb || !BATTLE_PARTNER_EGO_EFFS.has(nb.nb_eff)) return null;
-    return { eff_type: nb.nb_eff, res_id: nb.id, eff_value: num(nb.eff_value, 0) };
-  };
-
-  const out = [];
-  const teamLevels = new Map();
-  for (const m of members || []) {
-    const pid = String(m?.partner_id || '');
-    if (!pid) continue;
-    const p = cat.row(T_PARTNER, pid);
-    const key = p?.link_partner_ego_passive_key || '';
-    if (!key || key === 'none') continue;
-    // Matches live PartnerEgoPassiveUtil.isEgoPassiveJobMatched / buildViewModelList:
-    // off-class partners do not contribute Exploration Passives.
-    const needCls = String(p?.passive_condition_link_base_class_define_id || '').trim();
-    if (needCls && needCls !== 'none') {
-      const mCls = String(
-        m._class_id
-        || (m.char_id != null ? (cat.row(T_COMBATANT, String(m.char_id)) || {}).link_base_class_define_id : '')
-        || '',
-      ).trim().toLowerCase();
-      if (mCls !== needCls.toLowerCase()) continue;
-    }
-    const lb = intNum(m.partner_limit, 0);
-    const bestBySlot = new Map();
-    for (const row of pepRows) {
-      if (!String(row.id || '').startsWith(key + '_')) continue;
-      const reqLb = intNum(row.limit_break, 0);
-      if (reqLb > lb) continue;
-      const slot = String(row.eff_class || 'SLOT_1');
-      const prev = bestBySlot.get(slot);
-      if (!prev || reqLb > intNum(prev.limit_break, 0)
-        || (reqLb === intNum(prev.limit_break, 0) && intNum(row.level, 0) > intNum(prev.level, 0))) {
-        bestBySlot.set(slot, row);
-      }
-    }
-    for (const row of bestBySlot.values()) {
-      const ek = String(row.link_partner_ego_passive_eff_key || '');
-      const lv = intNum(row.level, 1);
-      if (!ek || ek === 'none' || lv <= 0) continue;
-      if (String(row.belong_character_eff || 'NO').toUpperCase() === 'YES') {
-        const eff = lookupEff(ek, lv);
-        if (eff) out.push({ ...eff, linked_type: 'PARTNER_EGO_PASSIVE', owner: m.uid });
-      } else {
-        teamLevels.set(ek, (teamLevels.get(ek) || 0) + lv);
-      }
-    }
-  }
-  for (const [ek, totalLv] of teamLevels) {
-    const eff = lookupEff(ek, totalLv);
-    if (eff) out.push({ ...eff, linked_type: 'NONE', owner: null });
-  }
-  return out;
-}
-
 export function supportSparks(cat) {
   if (cat.extras._supportSparks) return cat.extras._supportSparks;
   const out = {};
@@ -1095,9 +1005,27 @@ const STAT_LABEL = {
   S_GREEN_DMG_RATE_INC_ADD: 'Order Dmg', S_BLUE_DMG_RATE_INC_ADD: 'Justice Dmg',
   S_PURPLE_DMG_RATE_INC_ADD: 'Void Dmg', S_ORANGE_DMG_RATE_INC_ADD: 'Instinct Dmg',
 };
-const PCT_KEYS = new Set(
-  Object.keys(STAT_LABEL).filter(k => k.includes('RATE') || k === 'S_CRI_INC_ADD' || k === 'S_CHARGING_POWER_INC_ADD')
+const PCT_KEYS_FALLBACK = new Set(
+  Object.keys(STAT_LABEL).filter(k => k.includes('RATE') || k === 'S_CRI_INC_ADD')
 );
+
+function pctKeysFor(cat) {
+  if (cat?.extras?._pctKeys) return cat.extras._pctKeys;
+  const out = new Set();
+  const rows = typeof cat?.rows === 'function' ? cat.rows('stat_list') : [];
+  if (rows && rows.length) {
+    const byId = new Map(rows.map(r => [r.id, r]));
+    for (const k of Object.keys(STAT_LABEL)) {
+      const form = byId.get(k)?.value_expose_form;
+      if (form ? String(form).includes('%') : PCT_KEYS_FALLBACK.has(k)) out.add(k);
+    }
+  } else {
+    for (const k of PCT_KEYS_FALLBACK) out.add(k);
+  }
+  const arr = Array.from(out).sort();
+  if (cat?.extras) cat.extras._pctKeys = arr;
+  return arr;
+}
 
 const numsOf = v => lst(v).map(x => num(x));
 
@@ -1225,7 +1153,7 @@ export function fragmentCatalog(cat, charId = null) {
   return {
     rarities: RARITIES.map(k => ({ id: k, max_level: fragMaxLevel(cat, k), start_subs: fragStartSubs(cat, k) })),
     mains, subs: subOptions(cat), sets: fragSetList(cat),
-    labels: STAT_LABEL, pct: Array.from(PCT_KEYS).sort(),
+    labels: STAT_LABEL, pct: pctKeysFor(cat),
     setting: charId ? fragCharSetting(cat, charId) : null,
   };
 }
