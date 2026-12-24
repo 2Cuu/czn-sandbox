@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.0';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.1';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.3.0';
+} from './domain_core.mjs?v=0.3.1';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.3.0';
-import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.0';
+} from './stages.mjs?v=0.3.1';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.1';
 import {
-  activeSynergies, allSparks, applySparks, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
-  DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId,
+  activeSynergies, allSparks, applySparks, cardGrades, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
+  DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId, dishCourseNo,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
-  luxUmbra, markup, memoryGrades, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.3.0';
+  limitBreakCsChanges, luxUmbra, markup, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
+} from './describe.mjs?v=0.3.1';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -166,15 +166,7 @@ function upgradedCard(cat, chosen, base, upgrades) {
 function buildPool(cat) {
   if (cat.extras._buildPool) return cat.extras._buildPool;
   const s = new Set();
-  for (const r of cat.rows('archive_card')) {
-    if (!r.link_card_id) continue;
-    if (r.visible_on_build_preset === 'YES') {
-      s.add(r.link_card_id);
-    } else if (r.link_archive_card_sort_type_id === 'season_power') {
-      const cr = cat.row('card', r.link_card_id);
-      if (cr && /^SORT_FOOD[123]$/.test(String(cr.sort || ''))) s.add(r.link_card_id);
-    }
-  }
+  for (const r of cat.rows('archive_card')) if (r.visible_on_build_preset === 'YES' && r.link_card_id) s.add(r.link_card_id);
   return (cat.extras._buildPool = s);
 }
 
@@ -494,7 +486,7 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
   const peff = potEffects(cat, cid, prows);
 
   let statuses = [];
-  const upgrades = new Set(), labels = {};
+  const upgrades = new Set(), labels = {}, breakCsChanges = {};
   const lgrp = base.link_combatant_limit_break_group || `limit_${cid}`;
   const lbRows = cat.rows(T_LIMIT, { group: lgrp }).slice().sort((a, b) => intNum(a.break_level) - intNum(b.break_level));
   for (const lb of lbRows) {
@@ -506,6 +498,9 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
       if (bt.endsWith('OVERWRITE')) statuses = [];
       const css = lst(lb.link_cs_id);
       for (let i = 0; i < css.length; i++) { statuses.push([css[i], i < vals.length ? vals[i] : vals[0]]); labels[css[i]] = lvl; }
+    } else if (bt === 'BREAK_TYPE_BATTLE_CS_CHANGE') {
+      const css = lst(lb.link_cs_id);
+      if (css.length >= 2 && css[0] && css[1]) breakCsChanges[css[0]] = css[1];
     } else if (bt === 'BREAK_TYPE_CARD_R_SPARK') {
       for (const c of lst(lb.link_card_id)) upgrades.add(c);
     } else if (bt !== 'BREAK_TYPE_POTENTIAL_LEVEL_UP') {
@@ -633,6 +628,7 @@ export function buildMember(cat, spec, slot = 0, notes = []) {
   for (const c of upgrades) { const rid = lbkId.get(c); if (rid) breakRspark[c] = rid; }
   for (const c of peff.rspark_cards) { const rid = potId.get(c); if (rid && !(c in breakRspark)) breakRspark[c] = rid; }
   m._break_r_spark_cards = breakRspark;
+  m._break_cs_changes = breakCsChanges;
   m._deck_spec = Array.isArray(spec.deck) ? [...spec.deck] : [];
   m._deck_copies = Array.isArray(spec.copies) ? spec.copies.map(x => Math.max(0, Math.min(9, intNum(x)))) : [];
   m._class_id = String(crow.link_base_class_define_id || '');
@@ -671,7 +667,7 @@ function memberCards(cat, m, notes = [], { withIndex = false, warns = null } = {
     const cid = String(ent.id || '');
     let base;
     if (verOf.has(cid)) base = verOf.get(cid);
-    else if (pool.has(cid) && cat.row('card', cid)) base = cid;
+    else if ((pool.has(cid) || Boolean(cardGrades(cat, cid))) && cat.row('card', cid)) base = cid;
     else if (cat.row('card', cid)) { base = cid; wlist.push(`${m.name}: ${data.cardName(cid)} is not one of their cards or a deck-builder card (the game would not allow it)`); }
     else { notes.push(`${m.name}: card ${JSON.stringify(cid)} is not in the game data -- left out`); continue; }
     let neutral = String(ent.neutral || ''), divine = String(ent.divine || '');
@@ -1290,6 +1286,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     stageStat = { stat_hp: 400, stat_atk: 60, stat_def: 30, dmg_decrease_rate: monSpecs[0].dmg_decrease_rate };
   }
 
+  const teamLbCsMap = limitBreakCsChanges(cat, members);
   const epRaw = [];
   for (const m of members) if (m.ego_skill) epRaw.push({ kind: 'ego', owner: m.uid, char_res_id: String(m.char_id || ''), card_id: m.ego_skill, partner: '', collapse: false });
   for (const m of members) if (m.partner_card) epRaw.push({ kind: 'partner', owner: m.uid, char_res_id: String(m.partner_id || ''), partner_id: String(m.partner_id || ''), card_id: m.partner_card, partner: m.partner_name || '', collapse: false });
@@ -1305,7 +1302,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
       target: needsTarget(cat, card), desc: describeCard({ data, member: m }, card, { live: true }),
       art: cardArt(cat, e.card_id, ownerEgo),
       choice: card.eff_ids.some(id => (data.eff(id) || {}).eff === 'SKILL_EFF_CARD_OPTION_SELECT'),
-      tips: tips.card(e.card_id), face: tpIcon(cat, e.kind === 'partner' ? m.partner_id : m.char_id),
+      tips: tips.card(e.card_id, { lbCsMap: teamLbCsMap }), face: tpIcon(cat, e.kind === 'partner' ? m.partner_id : m.char_id),
     };
   };
   const epActive = epShuffled.slice(0, 3).map(enrichEp), epExtra = epShuffled.slice(3).map(enrichEp);
@@ -1326,9 +1323,11 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
   const iccRow = cat.row('ingame_content_config@ingame_content_config', ccid || 'content_story_simulation')
     || cat.row('ingame_content_config@ingame_content_config', 'content_none');
   const breakRsparkCards = {};
+  const breakCsChanges = {};
   const stagePassives = [];
   for (const m of members) {
     Object.assign(breakRsparkCards, m._break_r_spark_cards || {});
+    Object.assign(breakCsChanges, m._break_cs_changes || {});
     for (const gp of m._gear_passives || []) stagePassives.push(gp);
   }
   const sceneSig = JSON.stringify([node, members.map(m => m.char_id), allWaves.map(w => w.map(x => x.monster_id))]);
@@ -1336,6 +1335,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
     spec_version: 2, node, seed, crit_mode: critMode, battle_id: battleId,
     content_config_id: ccid,
     break_r_spark_cards: breakRsparkCards,
+    break_cs_changes: breakCsChanges,
     passives: stagePassives,
     stage_ego: stage.stage_ego ?? null, stage: node, stage_stat: stageStat,
     wave_meta: waveMeta, wave_revise: waveRevise, waves: allWaves.length || 1,
@@ -1446,25 +1446,42 @@ const KIND_LABEL = { pot: 'Potential', rsp1: 'Epiphany 1', rsp2: 'Epiphany 2', r
 const SORT_LABEL = { SORT_NEUTRAL: 'Neutral', SORT_ETC: 'Event Neutral', SORT_MONSTER_UNIQUE: 'Monster', SORT_TABOO: 'Forbidden', SORT_EIDOLON: 'Persona', SORT_DESIRE: 'Desire', SORT_MEMORY: 'Memory', SORT_FOOD: 'Dish', SORT_FOOD1: 'Dish · Seeded', SORT_FOOD2: 'Dish · Spiritbeast', SORT_FOOD3: 'Dish · Swarm' };
 const SORT_ORDER = ['SORT_NEUTRAL', 'SORT_ETC', 'SORT_MONSTER_UNIQUE', 'SORT_TABOO', 'SORT_EIDOLON', 'SORT_DESIRE', 'SORT_MEMORY', 'SORT_FOOD'];
 const DISH_RARITY_ORDER = { RARITY_COMMON: 0, RARITY_UNCOMMON: 1, RARITY_RARE: 2, RARITY_LEGEND: 3, RARITY_UNIQUE: 4 };
-const dishCourseNum = (c) => {
-  const t = (c.talent_ids || []).find(x => /^TALENT_COURSE_\d+$/.test(x));
-  return t ? Number(t.slice('TALENT_COURSE_'.length)) : 999;
-};
-const SORT_NOTE = { SORT_MEMORY: 'Memory grades / variants are as the card id says' };
+const dishCourseNum = (c) => (c.course_no != null ? c.course_no : (dishCourseNo(c.talent_ids) ?? 999));
 
-function builderCardView(data, member, cid, sparks = []) {
+function builderCardView(data, member, cid, sparks = [], { withTips = false, lbCsMap = null } = {}) {
   const c = makeCardObj(data, 0, cid, member.uid);
   if (sparks.length) applySparks(data, c, sparks);
   let desc;
   try { desc = describeCard({ data, member }, c, { live: false }); } catch (ex) { desc = `(text error: ${ex?.message || ex})`; }
   const r = data.card(cid), desire = {};
   for (const t of DESIRE_TALENTS) if (c.talents.includes(t) || (c.desire && t in c.desire)) desire[t] = desireCount(c, t);
-  return {
+  const cg = cardGrades(data, cid);
+  const view = {
     id: cid, name: c.name.replaceAll('\u200b', ''), cost: c.cost, x_cost: c.cost === -1, category: c.category, desc,
     talents: c.talents.map(x => data.talentTitle(x)).filter(Boolean),
-    rarity: r.rarity || '', talent_ids: [...c.talents], desire,
-    season: cardSeason(data, cid), desire_card: desireCard(data, cid), grades: memoryGrades(data, cid),
+    rarity: r.rarity || '', talent_ids: [...c.talents], course_no: dishCourseNo(c.talents), desire,
+    season: cardSeason(data, cid), desire_card: desireCard(data, cid),
+    grades: cg ? cg.grades : null, grade_kind: cg ? cg.kind : null,
   };
+  if (withTips) {
+    const tips = (data._tips ||= new Tips(data));
+    let cardTips = [];
+    try { cardTips = tips.card(cid, lbCsMap ? { lbCsMap } : undefined).slice(); } catch (_) {}
+    if (sparks.length) {
+      const seen = new Set(cardTips.map(t => String(t?.title || '').trim().toLowerCase()));
+      for (const sid of sparks) {
+        const sraw = resolveSparkText(data, sid);
+        if (sraw.includes('$') || sraw.includes('^')) {
+          for (const tp of tips.card(cid, { raw: sraw, lbCsMap }) || []) {
+            const tt = String(tp?.title || '').trim().toLowerCase();
+            if (tt && !seen.has(tt)) { seen.add(tt); cardTips.push(tp); }
+          }
+        }
+      }
+    }
+    view.tips = cardTips;
+  }
+  return view;
 }
 
 export function builderInfo(cat, cid, level = 60, limit = 0, friendship = 1) {
@@ -1472,6 +1489,7 @@ export function builderInfo(cat, cid, level = 60, limit = 0, friendship = 1) {
   if (cache.has(key)) return cache.get(key);
   const data = gameDataFor(cat), lim = Math.max(0, Math.min(6, intNum(limit, 0)));
   const [m] = buildMember(cat, { char_id: String(cid), level: intNum(level, 60), limit: lim, friendship: intNum(friendship, 1) }, 0, []);
+  const lbCsMap = limitBreakCsChanges(cat, [m]);
   const bases = ownCardBases(cat, cid), starters = ownStarterBases(cat, cid);
   const starterSet = new Set(starters.length ? starters : bases.slice(0, 4));
   const slots = bases.map((base, i) => ({
@@ -1479,7 +1497,7 @@ export function builderInfo(cat, cid, level = 60, limit = 0, friendship = 1) {
     options: [{ id: base, kind: 'base' }, ...epiphanyVariants(cat, base).filter(v => v.kind in KIND_LABEL)].map(o => {
       m._deck_spec = Array(i).fill('').concat([o.id]);
       const shown = memberDeck(cat, m)[i];
-      return { ...builderCardView(data, m, shown), choice: o.id, kind: o.kind, label: KIND_LABEL[o.kind] || 'Base', upgraded: shown !== o.id };
+      return { ...builderCardView(data, m, shown, [], { withTips: true, lbCsMap }), choice: o.id, kind: o.kind, label: KIND_LABEL[o.kind] || 'Base', upgraded: shown !== o.id };
     }),
   }));
   m._deck_spec = [];
@@ -1493,7 +1511,7 @@ export function builderInfo(cat, cid, level = 60, limit = 0, friendship = 1) {
   const res = {
     id: String(cid), name: charName(cat, cid), level: intNum(level, 60), limit: lim, friendship: intNum(friendship, 1),
     stats: { atk: m.atk, def: m.defense, hp: m.hp_part, crit: m.cri, crit_dmg: m.cri_dmg },
-    slots, ego_skill: m.ego_skill ? builderCardView(data, m, m.ego_skill) : null,
+    slots, ego_skill: m.ego_skill ? builderCardView(data, m, m.ego_skill, [], { withTips: true, lbCsMap }) : null,
     limit_breaks: breaks, upgraded_cards: Array.from(m._upgrades || []).sort(),
   };
   if (cache.size > 64) cache.clear();
@@ -1552,7 +1570,18 @@ export function poolCards(cat, cid, other = false) {
     const groupSort = /^SORT_FOOD[123]$/.test(rawSort) ? 'SORT_FOOD' : rawSort;
     let v; try { v = builderCardView(data, m, cardId); } catch (ex) { v = { id: cardId, name: cardId, desc: `(error: ${ex?.message || ex})` }; }
     const key = addCostRow(r), pts = key ? pointVal(data, key, 0) : 0;
-    Object.assign(v, { sort: rawSort, kind: other ? 'Other' : (SORT_LABEL[rawSort] || rawSort), points: Math.trunc((pts || 0) * POINT_SHOW), epiphany: r.battle_r_spark_enable_flag === 'YES', classes: lst(r.ownable_link_base_class_define_id), note: SORT_NOTE[rawSort] || '' });
+    Object.assign(v, { sort: rawSort, kind: other ? 'Other' : (SORT_LABEL[rawSort] || rawSort), points: Math.trunc((pts || 0) * POINT_SHOW), epiphany: r.battle_r_spark_enable_flag === 'YES', classes: lst(r.ownable_link_base_class_define_id), note: '' });
+    if (!other && Array.isArray(v.grades) && v.grades.length > 1) {
+      v.variants = v.grades.map(g => {
+        if (g.id === v.id) {
+          return { id: v.id, grade: g.grade, rarity: v.rarity, name: v.name, cost: v.cost, x_cost: v.x_cost, category: v.category, desc: v.desc, talents: v.talents, talent_ids: v.talent_ids, course_no: v.course_no, points: v.points, epiphany: v.epiphany };
+        }
+        const vr = cat.row('card', g.id) || r;
+        const vk = addCostRow(vr), vpts = vk ? pointVal(data, vk, 0) : 0;
+        let vv; try { vv = builderCardView(data, m, g.id); } catch (ex) { vv = { id: g.id, name: g.id, desc: `(error: ${ex?.message || ex})` }; }
+        return { id: g.id, grade: g.grade, rarity: vv.rarity || g.rarity, name: vv.name, cost: vv.cost, x_cost: vv.x_cost, category: vv.category, desc: vv.desc, talents: vv.talents, talent_ids: vv.talent_ids, course_no: vv.course_no, points: Math.trunc((vpts || 0) * POINT_SHOW), epiphany: vr.battle_r_spark_enable_flag === 'YES' };
+      });
+    }
     let arr = groups.get(groupSort); if (!arr) { arr = []; groups.set(groupSort, arr); } arr.push(v);
   }
   const out = Array.from(groups.keys())
@@ -1595,9 +1624,10 @@ export function deckCheck(cat, cid, cards, memberExtra = null) {
     if (memberExtra && memberExtra[k] !== undefined && memberExtra[k] !== null && memberExtra[k] !== '') spec[k] = memberExtra[k];
   }
   const [m] = buildMember(cat, spec, 0, []); m._cards_spec = [...cards];
+  const lbCsMap = limitBreakCsChanges(cat, [m]);
   const notes = [], rules = [], deck = memberCards(cat, m, notes, { withIndex: true, warns: rules }), bases = ownCardBases(cat, cid);
   const views = deck.map(([played, sparks, base, idx]) => {
-    const v = builderCardView(data, m, played, sparks);
+    const v = builderCardView(data, m, played, sparks, { withTips: true, lbCsMap });
     Object.assign(v, { base, sparks, index: idx, own: bases.includes(base) });
     const dm = divineMeta(data, sparks); if (dm) v.divine = dm;
     return v;

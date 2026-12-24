@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.0';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.1';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.3.0';
-import { customMeta, stagePreview } from './stages.mjs?v=0.3.0';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.0';
-import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.0';
+} from './domain_core.mjs?v=0.3.1';
+import { customMeta, stagePreview } from './stages.mjs?v=0.3.1';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.1';
+import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.1';
 import {
-  applySparks, describeCard, divineMeta, egoCommon, egoLabel, gameDataFor,
-  itemSeason, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
+  applySparks, describeCard, dishCourseNo, divineMeta, egoCommon, egoLabel, gameDataFor,
+  itemSeason, limitBreakCsChanges, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.3.0';
+} from './describe.mjs?v=0.3.1';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
   outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments,
-} from './setup_spec.mjs?v=0.3.0';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.0';
+} from './setup_spec.mjs?v=0.3.1';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.1';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;
@@ -98,6 +98,8 @@ export class LabApi {
     this._statusCatalog = null;
     this._csMods = null;
     this._csModsKey = '';
+    this._lbCsMap = null;
+    this._lbCsMapKey = '';
     this._viewCache = this._newViewCache();
   }
 
@@ -139,6 +141,9 @@ export class LabApi {
       this.lastSpec = res.spec;
       this._csMods = null;
       this._csModsKey = '';
+      const lbMap = limitBreakCsChanges(this.cat, res.meta?.members || []);
+      this._lbCsMap = Object.keys(lbMap).length ? lbMap : null;
+      this._lbCsMapKey = this._lbCsMap ? JSON.stringify(this._lbCsMap) : '';
       this._viewCache = this._newViewCache();
     }
     return res.spec;
@@ -157,7 +162,14 @@ export class LabApi {
   _withArt(cid, ...lists) {
     for (const arr of lists) {
       for (const c of arr || []) {
-        if (c && typeof c === 'object' && c.id) c.art = this._cardArtFor(c.id, cid) || {};
+        if (c && typeof c === 'object' && c.id) {
+          c.art = this._cardArtFor(c.id, cid) || {};
+          if (Array.isArray(c.variants)) {
+            for (const vr of c.variants) {
+              if (vr && typeof vr === 'object' && vr.id) vr.art = this._cardArtFor(vr.id, cid) || {};
+            }
+          }
+        }
       }
     }
   }
@@ -386,9 +398,10 @@ export class LabApi {
 
   _cachedCsTip(csId, isMon, tv, ownChar, slotNames = null, condStacks = null, condDone = null) {
     const mKey = (!isMon && this._csModsKey) ? this._csModsKey : '';
+    const lbKey = (!isMon && this._lbCsMapKey) ? this._lbCsMapKey : '';
     const csKey = condStacks ? JSON.stringify(condStacks) : '';
     const cdKey = Array.isArray(condDone) && condDone.length ? condDone.join(',') : '';
-    const ck = `${csId}|${isMon ? 1 : 0}|${tv ?? ''}|${ownChar || ''}|${slotNames ? slotNames.join(',') : ''}|${mKey}|${csKey}|${cdKey}`;
+    const ck = `${csId}|${isMon ? 1 : 0}|${tv ?? ''}|${ownChar || ''}|${slotNames ? slotNames.join(',') : ''}|${mKey}|${lbKey}|${csKey}|${cdKey}`;
     const c = this._viewCache.csTip;
     if (c.has(ck)) return c.get(ck);
     const live = {};
@@ -396,6 +409,7 @@ export class LabApi {
     if (ownChar) { live.own_char = ownChar; live.own_caster = ownChar; }
     if (slotNames?.length) live.char_names = slotNames;
     if (!isMon && this._csMods) live.csMods = this._csMods;
+    if (!isMon && this._lbCsMap) live.lbCsMap = this._lbCsMap;
     if (condStacks) live.cond_stacks = condStacks;
     if (Array.isArray(condDone) && condDone.length) live.cond_done = condDone;
     let tp = null;
@@ -436,7 +450,7 @@ export class LabApi {
     }
     if (cid === 'cs00_0268') return 'Bonus Attack Damage';
     if (cid === 'cs06_0113') return 'Khalipe E2 counter';
-    const tl = stripMarkup(this.tips.csTitle(cid) || '');
+    const tl = stripMarkup(this.tips.csTitle(cid, isMon ? null : this._lbCsMap) || '');
     if (tl && !isRawId(tl, cid)) return tl;
     const tp = this._cachedCsTip(cid, isMon, val, hName, slotNames);
     const tl2 = stripMarkup(tp?.title || tp?.name || '');
@@ -538,7 +552,7 @@ export class LabApi {
       const liveTals = Array.isArray(h.talents) ? h.talents : null;
       const talKey = liveTals ? liveTals.join(',') : '';
       const dynKey = this._liveDynKey(cid, owner.uid, liveCtx);
-      const ck = `${cid}|${owner.uid}|${sparks.join(',')}|${ldSparks.join(',')}|${bCnt}|${bMax}|${isLnk ? 1 : 0}|${effIds ? effIds.join(',') : ''}|${disIdx ? disIdx.join(',') : ''}|${tipKey}|${olgaKey}|${cookKey}|${vaKey}|${caKey}|${csStkKey}|${cStKey}|${leKey}|${lvKey}|${talKey}|${dynKey}|${this._csModsKey || ''}`;
+      const ck = `${cid}|${owner.uid}|${sparks.join(',')}|${ldSparks.join(',')}|${bCnt}|${bMax}|${isLnk ? 1 : 0}|${effIds ? effIds.join(',') : ''}|${disIdx ? disIdx.join(',') : ''}|${tipKey}|${olgaKey}|${cookKey}|${vaKey}|${caKey}|${csStkKey}|${cStKey}|${leKey}|${lvKey}|${talKey}|${dynKey}|${this._csModsKey || ''}|${this._lbCsMapKey || ''}`;
       const buildProtoCard = (liveEffsOverride = null) => {
         const pc = makeCardObj(this.data, 0, cid, owner.uid);
         if (bMax > 0) { pc.bind = bCnt; pc.bind_max = bMax; }
@@ -585,15 +599,16 @@ export class LabApi {
           } : null;
           const rawTip = (effIds || disIdx) ? tiperaDesc(this.data, pc) : null;
           const csMods = this._csMods || null;
+          const lbCsMap = this._lbCsMap || null;
           let tipsList = [];
-          try { tipsList = this.tips.card(cid, rawTip != null ? { raw: rawTip, counts, csMods, talents: liveTals } : { counts, csMods, talents: liveTals }).slice(); } catch (_) {}
+          try { tipsList = this.tips.card(cid, rawTip != null ? { raw: rawTip, counts, csMods, talents: liveTals, lbCsMap } : { counts, csMods, talents: liveTals, lbCsMap }).slice(); } catch (_) {}
           const allSp = [...sparks, ...ldSparks.filter(x => !sparks.includes(x))];
           if (allSp.length) {
             const seen = new Set(tipsList.map(t => String(t?.title || '').trim().toLowerCase()));
             for (const sid of allSp) {
               const sraw = resolveSparkText(this.data, sid);
               if (sraw.includes('$') || sraw.includes('^')) {
-                for (const tp of this.tips.card(cid, { raw: sraw }) || []) {
+                for (const tp of this.tips.card(cid, { raw: sraw, lbCsMap }) || []) {
                   const tt = String(tp?.title || '').trim().toLowerCase();
                   if (tt && !seen.has(tt)) { seen.add(tt); tipsList.push(tp); }
                 }
@@ -603,7 +618,7 @@ export class LabApi {
           if (isLnk) {
             const seen = new Set(tipsList.map(t => String(t?.title || '').trim().toLowerCase()));
             if (!seen.has('linked')) {
-              for (const tp of this.tips.card(cid, { raw: '$Linked$' }) || []) {
+              for (const tp of this.tips.card(cid, { raw: '$Linked$', lbCsMap }) || []) {
                 const tt = String(tp?.title || '').trim().toLowerCase();
                 if (tt && !seen.has(tt)) { seen.add(tt); tipsList.push(tp); }
               }
@@ -617,6 +632,7 @@ export class LabApi {
             desc, owner_name: owner.name || owner.uid,
             art: this._cardArtFor(cid, owner.char_id),
             tips: tipsList,
+            course_no: dishCourseNo(liveTals || lst(cr.talent)),
             divine: divMeta || null,
             ld_divine: ldDiv || null,
           };
@@ -627,6 +643,7 @@ export class LabApi {
         if (!h.name || h.name === cid || h.name === 'none' || h.name === 'None') h.name = proto._name_fb;
         h.ego_c = proto.ego_c; h.desc = proto.desc; h.owner_name = proto.owner_name;
         h.art = proto.art; h.tips = proto.tips;
+        if (proto.course_no != null) h.course_no = proto.course_no; else delete h.course_no;
         if (proto.divine) h.divine = proto.divine; else delete h.divine;
         if (proto.ld_divine) h.ld_divine = proto.ld_divine; else delete h.ld_divine;
         if (h.live_effs_by_target && typeof h.live_effs_by_target === 'object') {
@@ -666,7 +683,7 @@ export class LabApi {
     if (Array.isArray(h.talents)) h.talents = cleanTal(h.talents);
     if (Array.isArray(h.extra_talents)) h.extra_talents = cleanTal(h.extra_talents);
     if (cid && owner) { const a = this._cardArtFor(cid, owner.char_id); if (a !== null) h.art = a; }
-    if (!h.tips) { try { h.tips = cid ? this.tips.card(cid) : []; } catch (_) { h.tips = []; } }
+    if (!h.tips) { try { h.tips = cid ? this.tips.card(cid, this._lbCsMap ? { lbCsMap: this._lbCsMap } : undefined) : []; } catch (_) { h.tips = []; } }
     return h;
   }
 
@@ -697,7 +714,7 @@ export class LabApi {
       const lvKey = es.live_vals ? JSON.stringify(es.live_vals) : '';
       const caKey = es.count_adds ? JSON.stringify(es.count_adds) : '';
       const dynKey = this._liveDynKey(es.card_id, owner.uid, liveCtx);
-      const ek = `ep|${es.card_id}|${owner.uid}|${leKey}|${lvKey}|${caKey}|${dynKey}|${this._csModsKey || ''}`;
+      const ek = `ep|${es.card_id}|${owner.uid}|${leKey}|${lvKey}|${caKey}|${dynKey}|${this._csModsKey || ''}|${this._lbCsMapKey || ''}`;
       let epProto = this._viewCache.cards.get(ek);
       if (epProto === undefined) {
         try {
@@ -714,7 +731,7 @@ export class LabApi {
             hand: liveCtx.hand,
             ap: liveCtx.ap,
           }, pc, { live: true });
-          const tipsList = this.tips.card(es.card_id, { csMods: this._csMods || null }) || [];
+          const tipsList = this.tips.card(es.card_id, { csMods: this._csMods || null, lbCsMap: this._lbCsMap || null }) || [];
           epProto = { desc, tips: tipsList };
         } catch (_) {
           epProto = null;
@@ -778,10 +795,10 @@ export class LabApi {
       for (const opt of pend.options || []) if (opt?.card_id) this.decorateCard(opt);
     }
     const csLabel = (csId, isMon) => {
-      const ck = `${csId}|${isMon ? 1 : 0}`;
+      const ck = `${csId}|${isMon ? 1 : 0}|${isMon ? '' : (this._lbCsMapKey || '')}`;
       if (this._viewCache.csLbl.has(ck)) return this._viewCache.csLbl.get(ck);
       let lbl = '';
-      const tp = this.tips.cs(csId, { monster: isMon });
+      const tp = this.tips.cs(csId, { monster: isMon, live: !isMon && this._lbCsMap ? { lbCsMap: this._lbCsMap } : null });
       lbl = tp?.title || tp?.name || '';
       if (!lbl || lbl === csId) {
         const fb = this.tips.fallback(csId, meta.csDescOverrides);

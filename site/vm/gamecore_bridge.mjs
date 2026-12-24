@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.0";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.0";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.0";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.0";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.0";
-import { runReplaySummary } from "./replay.mjs?v=0.3.0";
-import { enrichLiveCardNumbersNative } from "./tooltip_bridge.mjs?v=0.3.0";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.0";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.1";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.1";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.1";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.1";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.1";
+import { runReplaySummary } from "./replay.mjs?v=0.3.1";
+import { enrichLiveCardNumbersNative, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.1";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.1";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -116,7 +116,7 @@ function _keepJbinMod(name) {
   return name.startsWith("gamecore/") || name.startsWith("data/") || _JBIN_EXTRA_MODS.has(name);
 }
 
-export const EXPECTED_GAMECORE_BUILD = 229;
+export const EXPECTED_GAMECORE_BUILD = 230;
 const MAX_DIAG_ENTRIES = 64;
 
 export class GamecoreBridge {
@@ -190,7 +190,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.0";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.1";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -1045,6 +1045,14 @@ export class GamecoreBridge {
     return info;
   }
 
+  getLimitBreakTooltipCsChanges() {
+    if (!this.vm) return null;
+    if (this._lbTooltipCsChangesVm === this.vm) return this._lbTooltipCsChanges;
+    this._lbTooltipCsChangesVm = this.vm;
+    this._lbTooltipCsChanges = extractLimitBreakTooltipCsChanges(this.vm);
+    return this._lbTooltipCsChanges;
+  }
+
   _procAddCS(csp, wt, targetId, csId, val, opts = {}) {
     const {
       caster_id = targetId,
@@ -1737,10 +1745,14 @@ export class GamecoreBridge {
     }
 
     // Populate native battle_stage.break_r_spark_cards (for mid-battle created/transformed
-    // cards via BattleWorktable.makeCardInfo) and battle_stage.passives (equipment & active
-    // Chaos/Sortie Exploration Passives).
+    // cards via BattleWorktable.makeCardInfo), battle_stage.break_cs_changes (for Ego
+    // BREAK_TYPE_BATTLE_CS_CHANGE replacements like Ethea E4), and battle_stage.passives
+    // (equipment & active Chaos/Sortie Exploration Passives).
     bsInit.break_r_spark_cards = (spec.break_r_spark_cards && typeof spec.break_r_spark_cards === "object")
       ? { ...spec.break_r_spark_cards }
+      : {};
+    bsInit.break_cs_changes = (spec.break_cs_changes && typeof spec.break_cs_changes === "object")
+      ? { ...spec.break_cs_changes }
       : {};
     const stagePassives = {};
     for (const p of Array.isArray(spec.passives) ? spec.passives : []) {
@@ -4527,6 +4539,9 @@ export class GamecoreBridge {
       }
     }
 
+    const courseMatch = liveTalents.find((t) => /^TALENT_COURSE_(\d+)$/.test(String(t || "")));
+    const courseNo = courseMatch ? Number(String(courseMatch).slice("TALENT_COURSE_".length)) : null;
+
     return {
       uid: Number(c.id),
       card_id: String(c.res_id),
@@ -4539,6 +4554,7 @@ export class GamecoreBridge {
       ego_c: String(row.ego_type || ""),
       category: String(row.card_category || "CARD_SKILL"),
       talents: liveTalents,
+      ...(courseNo != null ? { course_no: courseNo } : {}),
       sparks,
       ...(ldOriginSparks.length ? { ld_origin_sparks: ldOriginSparks } : {}),
       target: tgtType,

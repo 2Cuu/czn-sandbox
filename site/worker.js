@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.0';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.3.0';
-import {LabApi} from './vm/api.mjs?v=0.3.0';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.0';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.0';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.0';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.0';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.1';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.3.1';
+import {LabApi} from './vm/api.mjs?v=0.3.1';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.1';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.1';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.1';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.1';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -83,6 +83,8 @@ async function init(files, wasmMod = null) {
   await vmBridge.init(files, emitProgress, new URL('./vm/', self.location.href).href, vmPreload || {buildTag});
   emitProgress('catalog', 'Indexing catalog tables, cards, stages & scene metadata…');
   const cat = new Catalog(vmBridge.archive, {masterKey: vmBridge.masterKey, textMap: vmBridge.text, rawStore: vmBridge.rawStore});
+  const lbTips = vmBridge.getLimitBreakTooltipCsChanges();
+  if (lbTips) cat.extras._lbTooltipCsChanges = lbTips;
   labApi = new LabApi(cat);
   audioEng = new AudioEngine(vmBridge.archive, async () => {
     const cacheMode = buildTag ? 'default' : 'no-store';

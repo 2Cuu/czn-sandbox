@@ -13,7 +13,9 @@
 "use strict";
 const PICKUI = (() => {
   const E = {i: 0, k: "neutral", o: null, filt: "game", god: "", q: "", hov: null, seq: 0};
-  const P = {hov: null, cat: "", cost: "", poolPending: new Map(), otherPending: new WeakMap(), otherErrors: new WeakSet()};
+  const P = {hov: null, cat: "", cost: "", varSel: Object.create(null), poolPending: new Map(), otherPending: new WeakMap(), otherErrors: new WeakSet()};
+  const RAR_LABEL = {RARITY_COMMON: "Common", RARITY_UNCOMMON: "Uncommon", RARITY_RARE: "Rare", RARITY_LEGEND: "Legendary", RARITY_UNIQUE: "Mythic"};
+  const CORE_POOL_CATS = new Set(["CARD_ATK", "CARD_SKILL", "CARD_POWER"]);
   const POOL_CATS = [
     ["CARD_ATK", "Attack", "Attack", "atk"],
     ["CARD_SKILL", "Skill", "Skill", "skill"],
@@ -181,7 +183,7 @@ const PICKUI = (() => {
   async function pool(){
     poolShell();
     const m = team[BLD.i], d = $("#poolDlg"), cid = String(m.char_id);
-    if(!d.open){ d.showModal(); P.hov = null; P.cat = ""; P.cost = ""; P.poolPage = 0; setTimeout(() => $("#poolQ").focus(), 30); }
+    if(!d.open){ d.showModal(); P.hov = null; P.cat = ""; P.cost = ""; P.varSel = Object.create(null); P.poolPage = 0; setTimeout(() => $("#poolQ").focus(), 30); }
     if(!BLD.pool[cid]){
       poolMessage("Loading…");
       let pending = P.poolPending.get(cid);
@@ -222,13 +224,37 @@ const PICKUI = (() => {
   const seaOkFor = (c, grpLabel) => { const s = team[BLD.i].season; return grpLabel === "Other" || s == null || BLD.poolAllSeasons || c.season == null || c.season === s; };
   function poolData(){
     const m = team[BLD.i], Pl = BLD.pool[String(m.char_id)] || {groups: []};
-    BLD.poolKind = BLD.poolKind && Pl.groups.some(g => g.label === BLD.poolKind) ? BLD.poolKind : (Pl.groups[0] || {}).label;
-    const q = ($("#poolQ").value || "").toLowerCase(), g = Pl.groups.find(x => x.label === BLD.poolKind) || {cards: []};
+    const isVisGrp = x => x.lazy || x.cards.some(c => seaOkFor(c, x.label));
+    if(!BLD.poolKind || !Pl.groups.some(x => x.label === BLD.poolKind && isVisGrp(x))){
+      const first = Pl.groups.find(isVisGrp) || Pl.groups[0];
+      BLD.poolKind = first ? first.label : "";
+    }
+    const g = Pl.groups.find(x => x.label === BLD.poolKind) || {cards: []};
+    const visCards = BLD.poolKind === "Other"
+      ? (g.lazy ? [] : g.cards)
+      : Pl.groups.flatMap(x => (x.lazy || x.label === "Other") ? [] : x.cards.filter(c => seaOkFor(c, x.label)));
+    const presentCats = new Set(visCards.map(c => c.category).filter(Boolean));
+    const hasNoneCost = visCards.some(c => Number(c.cost) < -1);
+    if(P.cat && !CORE_POOL_CATS.has(P.cat) && !presentCats.has(P.cat)) P.cat = "";
+    if(P.cost === "none" && !hasNoneCost) P.cost = "";
+    const q = ($("#poolQ").value || "").toLowerCase();
     const baseCards = g.cards.filter(c => seaOkFor(c, g.label));
     const cards = baseCards.filter(c => catOk(c) && costOk(c) && (!q || poolSearchText(c).includes(q)));
-    return {Pl, g, q, baseCount: baseCards.length, cards};
+    return {Pl, g, q, baseCount: baseCards.length, cards, presentCats, hasNoneCost};
   }
   function copies(id){ return (team[BLD.i].cards || []).filter(e => e.id === id && !e.removed).length; }
+  function copiesOf(c){
+    if(c && Array.isArray(c.grades) && c.grades.length > 1){
+      const ids = new Set(c.grades.map(g => g.id));
+      return (team[BLD.i].cards || []).filter(e => !e.removed && ids.has(e.id)).length;
+    }
+    return c ? copies(c.id) : 0;
+  }
+  function activeVariant(c){
+    if(!c || !Array.isArray(c.variants) || c.variants.length <= 1) return c;
+    const chosen = P.varSel[c.id];
+    return (chosen && c.variants.find(v => v.id === chosen)) || c.variants.find(v => v.id === c.id) || c.variants[c.variants.length - 1] || c;
+  }
   function clearPoolFilters(){
     P.cat = ""; P.cost = ""; P.poolPage = 0;
     const qEl = $("#poolQ"); if(qEl) qEl.value = "";
@@ -238,7 +264,7 @@ const PICKUI = (() => {
     const B = $("#poolBoard"); if(!B) return;
     const cid = String(team[BLD.i]?.char_id);
     if(!BLD.pool[cid]){ poolMessage(P.poolPending.has(cid) ? "Loading…" : "Could not load cards. Close and try again."); return; }
-    const {Pl, g, q, baseCount, cards} = poolData(), m = team[BLD.i], chk = BLD.chk && !BLD.chk.error ? BLD.chk : null;
+    const {Pl, g, q, baseCount, cards, presentCats, hasNoneCost} = poolData(), m = team[BLD.i], chk = BLD.chk && !BLD.chk.error ? BLD.chk : null;
     const hasFilter = Boolean(P.cat || P.cost || q);
     $("#pkGroups").innerHTML = Pl.groups.map(x => {
       if(x.lazy) return [x, x.count, x.count];
@@ -249,18 +275,21 @@ const PICKUI = (() => {
       .map(([x, n]) => `<button class="sx-grp ${x.label === BLD.poolKind ? "on" : ""}${hasFilter && !x.lazy && !n ? " is-zero" : ""}" data-g="${esc(x.label)}"><span>${esc(x.label)}</span><small>${n}</small></button>`).join("");
     const flt = $("#pkFilters");
     if(flt){
-      const loadedCards = Pl.groups.flatMap(x => x.lazy ? [] : x.cards);
-      const presentCats = new Set(loadedCards.map(c => c.category));
-      const hasNoneCost = loadedCards.some(c => Number(c.cost) < -1);
-      const cats = POOL_CATS.filter(([k]) => k === "CARD_ATK" || k === "CARD_SKILL" || k === "CARD_POWER" || presentCats.has(k) || P.cat === k);
+      const knownCatKeys = new Set(POOL_CATS.map(([k]) => k));
+      const extraCats = [...presentCats].filter(k => !knownCatKeys.has(k)).sort().map(k => {
+        const short = String(k).replace(/^CARD_/, "").toLowerCase();
+        const lbl = short.replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
+        return [k, lbl, lbl, ""];
+      });
+      const cats = POOL_CATS.filter(([k]) => CORE_POOL_CATS.has(k) || presentCats.has(k) || P.cat === k).concat(extraCats);
       const costs = POOL_COSTS.filter(([k]) => k !== "none" || hasNoneCost || P.cost === "none");
       const anyChip = Boolean(P.cat || P.cost);
       flt.innerHTML = `<div class="sx-sec pk-filt-hd"><span>Card type</span>${anyChip ? `<button type="button" class="pk-fclr" data-fclr="1">Reset</button>` : ""}</div>
         <div class="pk-chips"><button type="button" class="sx-chip ${!P.cat ? "on" : ""}" data-pcat="">All</button>${cats.map(([k, lbl, tip, ic]) =>
-          `<button type="button" class="sx-chip ${P.cat === k ? "on" : ""}" data-pcat="${k}" title="${esc(tip)}">${catIc(ic)}${esc(lbl)}</button>`).join("")}</div>
+          `<button type="button" class="sx-chip ${P.cat === k ? "on" : ""}" data-pcat="${esc(k)}" title="${esc(tip)}">${ic ? catIc(ic) : ""}${esc(lbl)}</button>`).join("")}</div>
         <div class="sx-sec pk-filt-hd"><span>Cost (AP)</span></div>
         <div class="pk-chips"><button type="button" class="sx-chip ${!P.cost ? "on" : ""}" data-pcost="">All</button>${costs.map(([k, lbl, tip]) =>
-          `<button type="button" class="sx-chip ${P.cost === k ? "on" : ""}" data-pcost="${k}" title="${esc(tip)}">${esc(lbl)}</button>`).join("")}</div>`;
+          `<button type="button" class="sx-chip ${P.cost === k ? "on" : ""}" data-pcost="${esc(k)}" title="${esc(tip)}">${esc(lbl)}</button>`).join("")}</div>`;
       flt.querySelectorAll("[data-pcat]").forEach(b => b.onclick = () => {
         const v = b.dataset.pcat;
         P.cat = (v && P.cat === v) ? "" : v;
@@ -298,7 +327,7 @@ const PICKUI = (() => {
       ${m.season != null ? `<div class="sx-sec">Season</div><div class="pk-line"><span>deck</span><b>${m.season === 0 ? "None" : "Season " + m.season}</b></div>
         <label class="pk-line" title="List every season's cards (they only warn in the deck check)"><span>other seasons</span><input type="checkbox" class="pk-allsea" ${BLD.poolAllSeasons ? "checked" : ""}></label>` : ""}
       <div class="bx-help">Click a card to add a copy. Over-limit numbers only warn.${m.season == null ? " Pick a deck season on the deck screen to filter season cards." : ""}</div>`;
-    const as = B.querySelector(".pk-allsea"); if(as) as.onchange = () => { BLD.poolAllSeasons = as.checked; paintPool(); };
+    const as = B.querySelector(".pk-allsea"); if(as) as.onchange = () => { BLD.poolAllSeasons = as.checked; P.hov = null; paintPool(); };
     const pageSize = 80, pages = Math.max(1, Math.ceil(cards.length / pageSize));
     P.poolPage = Math.min(P.poolPage || 0, pages - 1);
     const shown = cards.slice(P.poolPage * pageSize, (P.poolPage + 1) * pageSize);
@@ -309,22 +338,24 @@ const PICKUI = (() => {
     if(prev) prev.onclick = () => { P.poolPage--; $("#poolOpts").scrollTop = 0; paintPool(); };
     if(next) next.onclick = () => { P.poolPage++; $("#poolOpts").scrollTop = 0; paintPool(); };
     const box = $("#poolOpts"), keep = box.scrollTop;
-    box.innerHTML = g.lazy ? `<div class="bx-empty">${P.otherPending.has(g) ? "Loading other cards…" : P.otherErrors.has(g) ? "Could not load cards. Select Other to retry." : "Select Other to load cards."}</div>` : shown.length ? shown.map((c, k) => { const v = Object.assign({}, c, {uid: "pool" + k, playable: true, base_cost: c.cost, art: c.art || {}}), n = copies(c.id);
+    box.innerHTML = g.lazy ? `<div class="bx-empty">${P.otherPending.has(g) ? "Loading other cards…" : P.otherErrors.has(g) ? "Could not load cards. Select Other to retry." : "Select Other to load cards."}</div>` : shown.length ? shown.map((c, k) => { const v = Object.assign({}, c, {uid: "pool" + k, playable: true, base_cost: c.cost, art: c.art || {}}), n = copiesOf(c);
       const off = c.season != null && m.season != null && c.season !== m.season;
-      return `<div class="bslot pcard ${P.hov === c.id ? "hov" : ""}" data-add="${esc(c.id)}">${cardHtml(v, true)}<div class="pcap"><b>${c.points}</b> pt${c.season != null ? ` · <span class="${off ? "warn" : ""}">S${esc(c.season)}</span>` : ""}${n ? ` · <span class="pk-in">${n} in deck</span>` : ""}${c.note ? ` · <span class="warn">note</span>` : ""}</div></div>`; }).join("")
+      return `<div class="bslot pcard ${P.hov === c.id ? "hov" : ""}" data-add="${esc(c.id)}">${cardHtml(v, true)}<div class="pcap">${c.course_no != null ? `<span class="pk-crs">Course ${c.course_no}</span> · ` : ""}<b>${c.points}</b> pt${c.season != null ? ` · <span class="${off ? "warn" : ""}">S${esc(c.season)}</span>` : ""}${n ? ` · <span class="pk-in">${n} in deck</span>` : ""}${c.note ? ` · <span class="warn">note</span>` : ""}</div></div>`; }).join("")
       : `<div class="bx-empty">Nothing matches.${hasFilter ? ` <br><button type="button" class="pk-fclr pk-fclr-e" style="margin-top:8px">Clear filters</button>` : ""}</div>`;
     const eclr = box.querySelector(".pk-fclr-e"); if(eclr) eclr.onclick = clearPoolFilters;
     box.scrollTop = keep;
+    const shownById = new Map(shown.map(c => [c.id, c]));
     box.querySelectorAll("[data-add]").forEach(t => {
+      const c = shownById.get(t.dataset.add);
       t.onmouseenter = () => { P.hov = t.dataset.add; paintPoolDet(); };
-      t.onclick = () => add(t.dataset.add, t);
+      t.onclick = () => add(t.dataset.add, t, c);
     });
     paintPoolDet();
   }
-  function add(id, tile){
+  function add(id, tile, groupCard){
     bldSet(c => c.push({id})); log("add", id);
     if(tile){ tile.classList.add("picked"); setTimeout(() => tile.classList.remove("picked"), 400);
-      const cap = tile.querySelector(".pcap"), n = copies(id);
+      const cap = tile.querySelector(".pcap"), n = groupCard ? copiesOf(groupCard) : copies(id);
       if(cap){ const s = cap.querySelector(".pk-in"); if(s) s.textContent = n + " in deck"; else cap.insertAdjacentHTML("beforeend", ` · <span class="pk-in">${n} in deck</span>`); } }
     paintPoolDet();
     const _slot = BLD.i;
@@ -337,14 +368,29 @@ const PICKUI = (() => {
     const B = $("#poolBoard"), det = B.querySelector(".sx-det"), {Pl} = poolData();
     const c = P.hov && Pl.groups.flatMap(g => g.cards).find(x => x.id === P.hov);
     if(!c){ det.innerHTML = `<div class="bx-empty">Point at a card to see it here.<br><small>Click a card to add a copy to the deck.</small></div>`; return; }
-    const v = Object.assign({}, c, {uid: "pkbig", playable: true, base_cost: c.cost, art: c.art || {}}), n = copies(c.id);
-    det.innerHTML = `<div class="sx-dhead"><div class="sx-crumb">${esc(c.kind || "")}${c.rarity ? " · " + esc(String(c.rarity).replace("RARITY_", "").toLowerCase()) : ""}</div><div class="sx-dtitle">${esc(c.name)}</div>
-        <div class="sx-dtags"><em>${esc(fmtCost(c.cost))} AP</em><em class="t-promo">${c.points} Faint Memory pt</em>${c.epiphany ? "<em>takes Epiphanies</em>" : "<em>no Epiphany</em>"}${n ? `<em class="t-cur">${n} in deck</em>` : ""}</div></div>
+    const sel = activeVariant(c);
+    const v = Object.assign({}, sel, {uid: "pkbig", playable: true, base_cost: sel.cost, art: sel.art || c.art || {}});
+    const nExact = copies(sel.id), nTotal = copiesOf(c);
+    const hasVars = Array.isArray(c.variants) && c.variants.length > 1;
+    const isMem = c.grade_kind === "memory";
+    const varTitle = isMem ? "Memory grade" : (c.grade_kind === "dish" ? "Dish rarity" : "Card rarity");
+    const rarName = r => RAR_LABEL[r] || String(r || "").replace("RARITY_", "").toLowerCase();
+    const varChips = hasVars
+      ? `<div class="bx-blk"><div class="sx-k">${varTitle} <small>${isMem ? "top grade" : "highest rarity"} shown by default</small></div>
+          <div class="pk-vars">${c.variants.map(vr => `<button type="button" class="sx-chip ${vr.id === sel.id ? "on" : ""}" data-pvar="${esc(vr.id)}">${isMem ? `${vr.grade} · ` : ""}${esc(rarName(vr.rarity))}</button>`).join("")}</div></div>`
+      : "";
+    det.innerHTML = `<div class="sx-dhead"><div class="sx-crumb">${esc(c.kind || "")}${sel.rarity ? " · " + esc(rarName(sel.rarity)) : ""}</div><div class="sx-dtitle">${esc(sel.name)}</div>
+        <div class="sx-dtags"><em>${esc(fmtCost(sel.cost))} AP</em>${sel.course_no != null ? `<em class="t-promo">Course ${sel.course_no}</em>` : ""}<em class="t-promo">${sel.points ?? c.points} Faint Memory pt</em>${(sel.epiphany ?? c.epiphany) ? "<em>takes Epiphanies</em>" : "<em>no Epiphany</em>"}${nTotal ? `<em class="t-cur">${hasVars && nExact !== nTotal ? `${nExact} this / ${nTotal} total` : `${nTotal}`} in deck</em>` : ""}</div></div>
       <div class="bx-body"><div class="pk-bigcard">${cardHtml(v, true)}</div>
-        <div class="bx-blk"><div class="desc pk-big">${c.desc || ""}</div>${(c.talents || []).length ? `<div class="dk-tal">${c.talents.map(esc).join(" · ")}</div>` : ""}</div>
+        ${varChips}
+        <div class="bx-blk"><div class="desc pk-big">${sel.desc || ""}</div>${(sel.talents || []).length ? `<div class="dk-tal">${sel.talents.map(esc).join(" · ")}</div>` : ""}</div>
         ${c.note ? `<div class="bx-warn">${esc(c.note)}</div>` : ""}
-        <div class="bx-acts"><button class="bx-pri pk-add">Add to deck</button></div></div>`;
-    det.querySelector(".pk-add").onclick = () => add(c.id, $("#poolOpts").querySelector(`[data-add="${CSS.escape(c.id)}"]`));
+        <div class="bx-acts"><button class="bx-pri pk-add">Add${hasVars ? ` ${esc(rarName(sel.rarity))}` : ""} to deck</button></div></div>`;
+    det.querySelectorAll("[data-pvar]").forEach(b => b.onclick = () => {
+      P.varSel[c.id] = b.dataset.pvar;
+      paintPoolDet();
+    });
+    det.querySelector(".pk-add").onclick = () => add(sel.id, $("#poolOpts").querySelector(`[data-add="${CSS.escape(c.id)}"]`), c);
   }
   return {epi, pool};
 })();

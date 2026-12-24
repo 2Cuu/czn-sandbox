@@ -91,7 +91,7 @@ const DECKUI = (() => {
         (e.engrave || []).length ? `<b class="m-sup" title="Persona engravings: ${esc((e.engrave || []).join(", "))}">◈${e.engrave.length}</b>` : "",
         e.desire && Object.keys(e.desire).length ? `<b class="m-neu" title="Desire: ${esc(Object.entries(e.desire).map(([t, n]) => n + " " + ((SEA.meta && SEA.meta.desire.find(d => d.id === t)) || {name: t}).name).join(", "))}">Lv${Object.values(e.desire).reduce((a, x) => a + (+x || 0), 0)}</b>` : "",
         v.season != null && member().season != null && v.season !== member().season ? `<b class="m-off" title="Season ${v.season} card; the deck is set to ${member().season === 0 ? "no season" : "Season " + member().season} (allowed, warns)">S${v.season}</b>` : ""].join("");
-      const tip = tipAttr([{title: v.name, div: typeof cardDivineInfo === "function" ? cardDivineInfo(cv, false) : null, desc: (typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")) + (v.talents && v.talents.length ? `<div class="tg">${v.talents.map(esc).join(" · ")}</div>` : "")}], "card");
+      const tip = tipAttr([{title: v.name, div: typeof cardDivineInfo === "function" ? cardDivineInfo(cv, false) : null, desc: (typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")) + (v.talents && v.talents.length ? `<div class="tg">${v.talents.map(esc).join(" · ")}</div>` : "")}, ...(v.tips || []).filter(t => t && t.title !== v.name)], "card");
       // B69 (U96): Dupe / Remove right on the card
       const cacts = `<button data-cact="dup" title="Add another copy of this card (same version and Epiphanies)">Dupe</button><button data-cact="rm" class="x" title="Remove this card from the deck">Remove</button>`;
       return `<div class="dk-cell${v.own ? "" : " added"}${on}" data-i="${i}" ${tip}>${cardHtml(cv, true)}<div class="dk-marks">${marks}</div><div class="dk-cacts">${cacts}</div></div>`;
@@ -118,17 +118,19 @@ const DECKUI = (() => {
     for(const b of el.querySelectorAll("[data-season]")) b.onclick = () => { const v = b.dataset.season;
       if(v === "any") delete m.season; else m.season = +v; log("season", m.season); bldSet(() => {}); };
   }
-  // B225 (U158): the deck's season -- Any (no filter, the sandbox default) / None (no season cards) / Season 1-5.
+  // B225 (U158): the deck's season -- Any (no filter, the sandbox default) / None (no season cards) / Season 1..N.
   // It filters the Add-card pool and the season editors; anything off-season stays playable and only warns.
   function seasonBar(m){
     const S = SEA.meta; if(!S || !S.seasons) return "";
     const cur = m.season == null ? "any" : String(m.season);
     const tip = {any: "No season filter: every season card and mechanic is offered (sandbox)", 0: "No season cards",
       1: "Forbidden cards", 2: "God's Hammer and arena gear engravings", 3: "Persona cards, Lux / Umbra engravings (cap 5 each)",
-      4: "Desire cards and the team Desire bonuses", 5: "Memory cards with their grades"};
+      4: "Desire cards and the team Desire bonuses", 5: "Memory cards with their grades",
+      6: "Dish cards (Course order & Full Course)"};
     const opts = [["any", "Any"]].concat(S.seasons.map(s => [String(s.id), s.id === 0 ? "None" : "S" + s.id]));
     return `<div class="dk-season"><span>Season</span>${opts.map(([v, t]) => { const nm = (S.seasons.find(s => String(s.id) === v) || {}).name;
-      return `<button class="sx-chip ${cur === v ? "on" : ""}" data-season="${v}" title="${esc((nm ? nm + ": " : "") + (tip[v] || ""))}">${t}</button>`; }).join("")}</div>`;
+      const desc = tip[v] || "";
+      return `<button class="sx-chip ${cur === v ? "on" : ""}" data-season="${v}" title="${esc(nm ? (desc ? nm + ": " + desc : nm) : desc)}">${t}</button>`; }).join("")}</div>`;
   }
 
   // ---------- right ----------
@@ -214,7 +216,7 @@ const DECKUI = (() => {
     // B54 (U91): Epiphanies outside the game's rules can be set -- the deck check lists them as warnings
     const ruleNeu = sig, ruleDiv = !hasEpi(e);
     body.innerHTML = `<div class="dk-prev">${cardHtml(cv, true)}<div class="dk-pt"><div class="sx-dtitle">${esc(v.name)}</div>
-        <div class="sx-dtags">${v.own ? "<em>own card</em>" : "<em>added</em>"}${sig ? `<em class="t-promo">${esc(opt.label)}</em>` : ""}${e.neutral ? "<em>◆ Neutral</em>" : ""}${e.divine ? "<em>✦ Divine</em>" : ""}${(e.support || []).length ? "<em>★ Partner</em>" : ""}</div>
+        <div class="sx-dtags">${v.own ? "<em>own card</em>" : "<em>added</em>"}${v.course_no != null ? `<em class="t-promo">Course ${v.course_no}</em>` : ""}${sig ? `<em class="t-promo">${esc(opt.label)}</em>` : ""}${e.neutral ? "<em>◆ Neutral</em>" : ""}${e.divine ? "<em>✦ Divine</em>" : ""}${(e.support || []).length ? "<em>★ Partner</em>" : ""}</div>
         <div class="dk-desc desc">${typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")}</div>${v.talents && v.talents.length ? `<div class="dk-tal">${v.talents.map(esc).join(" · ")}</div>` : ""}</div></div>
       ${slot && slot.options.length > 1 ? `<div class="bx-blk"><div class="sx-k">Version <small>Signature Epiphany</small></div>
         <div class="sx-dchips dk-vers">${slot.options.map(o => `<button class="sx-chip dk-ver ${o.id === e.id ? "on" : ""}" data-id="${esc(o.id)}" title="${esc(stripMarkup(o.desc || ""))}">${esc(o.label)}</button>`).join("")}</div>
@@ -291,7 +293,7 @@ const DECKUI = (() => {
       if(tot < 1 || tot > dc.max) return;
       bldSet(c => { c[i].desire = cur; c[i].id = dc.base + tot; }); log("desire", i, JSON.stringify(cur), "level", tot); };
     for(const b of body.querySelectorAll("[data-grade]")) b.onclick = () => { const i = selIdx, id = b.dataset.grade;
-      bldSet(c => { c[i].id = id; }); log("memory grade", i, id); };
+      bldSet(c => { c[i].id = id; }); log("card grade/rarity", i, id); };
     for(const s of body.querySelectorAll("[data-des]")) s.onchange = () => { const i = selIdx, t = s.dataset.des;
       const n = Math.max(0, Math.min(99, parseInt(s.value, 10) || 0));
       bldSet(c => { c[i].desire = Object.assign({}, c[i].desire, {[t]: n}); }); log("desire", i, t, n); };
@@ -337,10 +339,18 @@ const DECKUI = (() => {
         + (Object.keys(cur).length ? `<div class="bx-acts"><button data-act="des-x" title="Back to the card's own count">Reset level</button></div>` : "") + `</div>`;
     }
     if(v.grades && v.grades.length > 1){
-      // B225 (U158): Memory card grade (memory_grade_define 1-4); the game's builder lists grade 4 only
-      const RN = {RARITY_COMMON: "Common", RARITY_RARE: "Rare", RARITY_LEGEND: "Legendary", RARITY_UNIQUE: "Mythic"};
-      h += `<div class="bx-blk dk-sea"><div class="sx-k">Memory grade <small>the run upgrades it; the game's builder shows the top grade only${offS(5, "Memory cards")}</small></div>
-        <div class="sx-dchips">${v.grades.map(g => `<button class="sx-chip ${g.id === e.id ? "on" : ""}" data-grade="${esc(g.id)}">${g.grade} · ${RN[g.rarity] || esc(g.rarity)}</button>`).join("")}</div></div>`;
+      // B225 (U158): Multi-grade / multi-rarity season cards (Memory grades, Dish rarities, future season_power cards).
+      const RN = {RARITY_COMMON: "Common", RARITY_UNCOMMON: "Uncommon", RARITY_RARE: "Rare", RARITY_LEGEND: "Legendary", RARITY_UNIQUE: "Mythic"};
+      const isMem = v.grade_kind === "memory" || (!v.grade_kind && v.season === 5);
+      const isDish = v.grade_kind === "dish";
+      const heading = isMem ? "Memory grade" : (isDish ? "Dish rarity" : "Card rarity");
+      const what = isMem ? "Memory cards" : (isDish ? "Dish cards" : "season cards");
+      const sub = isMem
+        ? "the run upgrades it; the picker shows the top grade by default"
+        : "the picker shows the highest rarity by default";
+      const chipLbl = g => isMem ? `${g.grade} · ${RN[g.rarity] || esc(g.rarity)}` : (RN[g.rarity] || esc(g.rarity));
+      h += `<div class="bx-blk dk-sea"><div class="sx-k">${heading} <small>${sub}${v.season != null ? offS(v.season, what) : ""}</small></div>
+        <div class="sx-dchips">${v.grades.map(g => `<button class="sx-chip ${g.id === e.id ? "on" : ""}" data-grade="${esc(g.id)}">${chipLbl(g)}</button>`).join("")}</div></div>`;
     }
     const tp = S.taboo.find(p => p.sealed === e.id || p.open === e.id);
     if(tp){

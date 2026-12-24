@@ -8,7 +8,8 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.3.0";
+import { round2 } from "./catalog.mjs?v=0.3.1";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.1";
 
 export const TOOLTIP_VIRTUAL_STUBS = Object.freeze([
   "game/game_user.js",
@@ -74,11 +75,89 @@ const VmStringProxy = new Proxy(String, {
   },
 });
 
+/**
+ * Extract `LIMIT_BREAK_TOOLTIP_CS_CHANGES` directly from `game/game_user.js` bytecode
+ * in `main.jbin`, so future combatants/patches that add Ego tooltip CS remappings work
+ * automatically without hardcoding IDs.
+ */
+export function extractLimitBreakTooltipCsChanges(vm) {
+  if (!vm || typeof vm.loadIR !== "function" || typeof vm.materializeObjBp !== "function") return null;
+  let ir;
+  try { ir = vm.loadIR("game/game_user.js"); } catch (_) { return null; }
+  if (!ir || !Array.isArray(ir.fns) || !ir.fns.length) return null;
+
+  const isStringCsMap = (obj) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    const keys = Object.keys(obj);
+    if (!keys.length) return false;
+    for (const k of keys) {
+      const inner = obj[k];
+      if (!inner || typeof inner !== "object" || Array.isArray(inner)) return false;
+      const iks = Object.keys(inner);
+      if (!iks.length) return false;
+      for (const ik of iks) {
+        if (typeof inner[ik] !== "string" || !inner[ik]) return false;
+      }
+    }
+    return true;
+  };
+
+  let slotIdx = null;
+  for (const fn of ir.fns) {
+    const cp = fn.cp || [];
+    const nameIdx = cp.findIndex((c) => c && c.t === "str" && c.v === "LIMIT_BREAK_TOOLTIP_CS_CHANGES");
+    if (nameIdx < 0) continue;
+    const ins = fn.ins || [];
+    for (let i = 1; i < ins.length; i++) {
+      const cur = ins[i], prev = ins[i - 1];
+      if (cur.op === "ThrowReferenceErrorIfHole" && cur.a?.[0]?.[1] === nameIdx) {
+        if (/^Lda(?:Immutable)?ContextSlot$/.test(prev.op) && prev.a?.length >= 2) {
+          slotIdx = prev.a[1][1];
+          break;
+        }
+        if (/^Lda(?:Immutable)?CurrentContextSlot$/.test(prev.op) && prev.a?.length >= 1) {
+          slotIdx = prev.a[0][1];
+          break;
+        }
+      }
+    }
+    if (slotIdx !== null) break;
+  }
+
+  const fn0 = ir.fns[0];
+  if (slotIdx !== null && fn0 && Array.isArray(fn0.ins)) {
+    for (let i = 0; i + 1 < fn0.ins.length; i++) {
+      const a = fn0.ins[i], b = fn0.ins[i + 1];
+      if (a.op === "CreateObjectLiteral" && b.op === "StaCurrentContextSlot" && b.a?.[0]?.[1] === slotIdx) {
+        const bp = fn0.cp?.[a.a?.[0]?.[1]];
+        if (bp && bp.t === "obj_bp") {
+          const val = vm.materializeObjBp(bp);
+          if (isStringCsMap(val)) return val;
+        }
+      }
+    }
+  }
+
+  if (fn0 && Array.isArray(fn0.cp)) {
+    for (const c of fn0.cp) {
+      if (!c || c.t !== "obj_bp") continue;
+      try {
+        const val = vm.materializeObjBp(c);
+        if (isStringCsMap(val) && Object.keys(val).every((k) => /^cs/i.test(k))) return val;
+      } catch (_) {}
+    }
+  }
+  return null;
+}
+
 function buildLimitBreakBattleCSChanges(bridge) {
   const out = {};
   const chars = bridge.wt?.battle_stage_worktable?.battle_stage?.chars;
   const db = bridge.db;
   if (!Array.isArray(chars) || !db) return out;
+  const tipMap = (typeof bridge.getLimitBreakTooltipCsChanges === "function"
+    ? bridge.getLimitBreakTooltipCsChanges()
+    : null) || DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES;
   for (const ch of chars) {
     if (!ch || ch.res_id == null) continue;
     const lb = Number(ch.limit_break ?? ch.limit_level ?? 0);
@@ -89,9 +168,14 @@ function buildLimitBreakBattleCSChanges(bridge) {
     for (let lv = 1; lv <= lb; lv++) {
       const row = db.get("combatant_limit_break", `${grp}_${lv}`);
       if (!row) continue;
+      const arr = db.toArray(row.link_cs_id);
       if (row.break_type === "BREAK_TYPE_BATTLE_CS_CHANGE") {
-        const arr = db.toArray(row.link_cs_id);
         if (arr.length >= 2 && arr[0] && arr[1]) out[arr[0]] = arr[1];
+      } else if (row.break_type === "BREAK_TYPE_BATTLE_CS_ADD") {
+        for (const csId of arr) {
+          const mapped = tipMap?.[csId];
+          if (mapped && typeof mapped === "object") Object.assign(out, mapped);
+        }
       }
     }
   }

@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.0';
-import { gearStats } from './domain_core.mjs?v=0.3.0';
-import { gFloor, gRound } from './stages.mjs?v=0.3.0';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.1';
+import { gearStats } from './domain_core.mjs?v=0.3.1';
+import { gFloor, gRound } from './stages.mjs?v=0.3.1';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -133,9 +133,16 @@ export class GameData {
     return '';
   }
   talentTitle(talent) {
-    const key = String(talent || '').replace(/_\d.*$/, '');
+    const raw = String(talent || '');
+    const cm = /^TALENT_COURSE_(\d+)$/.exec(raw);
+    if (cm) {
+      const r = this.row('tooltip@tooltip', 'TALENT_COURSE') || this.row('tooltip', 'TALENT_COURSE');
+      const t = r ? this.text(r.title) : '';
+      return t ? t.replaceAll('#course_no#', cm[1]) : `Course ${cm[1]}`;
+    }
+    const key = raw.replace(/_\d.*$/, '');
     if (!key || key === 'TALENT_NONE') return '';
-    const r = this.row('tooltip@tooltip', key);
+    const r = this.row('tooltip@tooltip', key) || this.row('tooltip', key);
     const t = r ? this.text(r.title) : '';
     return t ? t.replace(/\s*\(#.*$/, '') : '';
   }
@@ -255,7 +262,7 @@ const MEM_RE = /^(card_ds05_[ab]_[a-z]\d+)_(\d)_(\d)$/;
 const DES_CARD_RE = /^(card_ds04_des_\d\d\d\d)([1-3])$/;
 const DESIRE_MAX = 3;
 
-const _catOf = src => (src instanceof GameData ? src.src : src);
+const _catOf = src => ((src instanceof GameData || (src && src._isGameData)) ? src.src : src);
 const _srow = (src, t, id) => (id ? _catOf(src).row(t, String(id)) : null);
 const _srows = (src, t) => _catOf(src).rows(t);
 const _stext = (src, k) => (k ? (_catOf(src).text(String(k)) || '') : '');
@@ -403,6 +410,145 @@ export function memoryGrades(src, cardId) {
     if (_srow(src, 'card', cid)) out.push({ grade: step, rarity: g.rarity || '', id: cid, on: cid === cardId });
   }
   return out.length ? out : null;
+}
+
+const RARITY_RANK = { RARITY_COMMON: 1, RARITY_UNCOMMON: 2, RARITY_RARE: 3, RARITY_LEGEND: 4, RARITY_UNIQUE: 5 };
+const T_COOKING_FOOD = 'cooking_food@cooking_food';
+
+export function dishCourseNo(talentsOrCard) {
+  const tals = Array.isArray(talentsOrCard)
+    ? talentsOrCard
+    : (talentsOrCard && typeof talentsOrCard === 'object'
+        ? (Array.isArray(talentsOrCard.talent_ids) ? talentsOrCard.talent_ids
+          : (Array.isArray(talentsOrCard.talents) ? talentsOrCard.talents : lst(talentsOrCard.talent)))
+        : []);
+  for (const t of tals) {
+    const m = /^TALENT_COURSE_(\d+)$/.exec(String(t || ''));
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+export function dishGrades(src, cardId) {
+  if (!cardId) return null;
+  const cat = _catOf(src);
+  let byCard = cat.extras._dishGradeMap;
+  if (!byCard) {
+    byCard = new Map();
+    const byRecipe = new Map();
+    for (const r of _srows(cat, T_COOKING_FOOD)) {
+      const rk = String(r.link_cooking_recipe_id || ''), cid = String(r.link_card_id || '');
+      if (!rk || !cid || cid === 'none') continue;
+      const cr = _srow(cat, 'card', cid);
+      if (!cr) continue;
+      let list = byRecipe.get(rk);
+      if (!list) { list = []; byRecipe.set(rk, list); }
+      if (!list.some(x => x.id === cid)) list.push({ id: cid, rarity: cr.rarity || '' });
+    }
+    for (const list of byRecipe.values()) {
+      list.sort((a, b) => (RARITY_RANK[a.rarity] ?? 9) - (RARITY_RANK[b.rarity] ?? 9) || String(a.id).localeCompare(String(b.id)));
+      for (const it of list) byCard.set(it.id, list);
+    }
+    cat.extras._dishGradeMap = byCard;
+  }
+  const list = byCard.get(String(cardId));
+  if (!list || list.length <= 1) return null;
+  return list.map((it, idx) => ({ grade: idx + 1, rarity: it.rarity, id: it.id, on: it.id === String(cardId) }));
+}
+
+function seasonPowerRarityGrades(src, cardId) {
+  if (!cardId) return null;
+  const cat = _catOf(src);
+  let byCard = cat.extras._seasonPowerGradeMap;
+  if (!byCard) {
+    byCard = new Map();
+    const data = gameDataFor(cat);
+    const spIds = new Set();
+    for (const r of _srows(cat, T_ARCH_SEASON)) {
+      if (r.link_archive_card_sort_type_id === 'season_power' && r.link_card_id) spIds.add(String(r.link_card_id));
+    }
+    const visited = new Set();
+    for (const cid of spIds) {
+      if (visited.has(cid)) continue;
+      const cr = _srow(cat, 'card', cid);
+      if (!cr || cr.sort === 'SORT_MEMORY' || cr.sort === 'SORT_DESIRE') continue;
+      const nm = data.cardName(cid);
+      if (!nm || nm === cid) continue;
+      const group = [{ id: cid, rarity: cr.rarity || '' }];
+      const rarSet = new Set([cr.rarity || '']);
+      for (const chId of lst(cr.child_link_card_id)) {
+        if (!spIds.has(chId) || chId === cid) continue;
+        const ch = _srow(cat, 'card', chId);
+        if (!ch || ch.sort !== cr.sort || ch.card_category !== cr.card_category) continue;
+        if (data.cardName(chId) !== nm) continue;
+        if (rarSet.has(ch.rarity || '')) continue;
+        rarSet.add(ch.rarity || '');
+        group.push({ id: chId, rarity: ch.rarity || '' });
+      }
+      if (group.length > 1) {
+        group.sort((a, b) => (RARITY_RANK[a.rarity] ?? 9) - (RARITY_RANK[b.rarity] ?? 9) || String(a.id).localeCompare(String(b.id)));
+        for (const it of group) { visited.add(it.id); byCard.set(it.id, group); }
+      }
+    }
+    cat.extras._seasonPowerGradeMap = byCard;
+  }
+  const list = byCard.get(String(cardId));
+  if (!list || list.length <= 1) return null;
+  return list.map((it, idx) => ({ grade: idx + 1, rarity: it.rarity, id: it.id, on: it.id === String(cardId) }));
+}
+
+export function cardGrades(src, cardId) {
+  const mem = memoryGrades(src, cardId);
+  if (mem) return { kind: 'memory', grades: mem };
+  const dish = dishGrades(src, cardId);
+  if (dish) return { kind: 'dish', grades: dish };
+  const sp = seasonPowerRarityGrades(src, cardId);
+  if (sp) return { kind: 'rarity', grades: sp };
+  return null;
+}
+
+// Offline fallback mirror of `game/game_user.js::LIMIT_BREAK_TOOLTIP_CS_CHANGES` used only when
+// `cat.extras._lbTooltipCsChanges` has not been populated from live `main.jbin` bytecode
+// (e.g. standalone catalog-only scripts/unit tests). Live browser & bridge runs always extract
+// the table directly from `game/game_user.js` bytecode via `extractLimitBreakTooltipCsChanges()`.
+export const DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES = Object.freeze({
+  cs_30117_95: Object.freeze({ cs_30117_03: 'cs_30117_43' }),
+  cs_30142_lbk_02: Object.freeze({ cs_30142_06: 'cs_30142_lbk_07' }),
+  cs_30142_lbk_09: Object.freeze({ cs_30142_06: 'cs_30142_lbk_08' }),
+});
+
+export function limitBreakCsChanges(src, members, { includeTooltip = true, tooltipMap = null } = {}) {
+  const out = {};
+  if (!Array.isArray(members) || !members.length) return out;
+  const cat = _catOf(src);
+  const tipMap = tooltipMap || cat?.extras?._lbTooltipCsChanges || DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES;
+  for (const m of members) {
+    if (!m) continue;
+    const charId = String(m.char_id ?? m.res_id ?? '').trim();
+    const lb = intNum(m.limit ?? m.limit_level ?? m.limit_break, 0);
+    if (!charId || lb <= 0) continue;
+    const cb = _srow(cat, 'char_combatant', charId);
+    const grp = (cb && cb.link_combatant_limit_break_group && cb.link_combatant_limit_break_group !== 'none')
+      ? String(cb.link_combatant_limit_break_group) : `limit_${charId}`;
+    const rows = cat.rows('combatant_limit_break', { group: grp })
+      .slice()
+      .sort((a, b) => intNum(a.break_level) - intNum(b.break_level));
+    for (const row of rows) {
+      const lv = intNum(row.break_level, 0);
+      if (lv <= 0 || lv > lb) continue;
+      const bt = String(row.break_type || '');
+      const ids = lst(row.link_cs_id);
+      if (bt === 'BREAK_TYPE_BATTLE_CS_CHANGE') {
+        if (ids.length >= 2 && ids[0] && ids[1]) out[ids[0]] = ids[1];
+      } else if (includeTooltip && bt === 'BREAK_TYPE_BATTLE_CS_ADD') {
+        for (const csId of ids) {
+          const mapped = tipMap?.[csId];
+          if (mapped && typeof mapped === 'object') Object.assign(out, mapped);
+        }
+      }
+    }
+  }
+  return out;
 }
 export function desireCard(src, cardId) {
   const m = DES_CARD_RE.exec(cardId || '');
@@ -1242,15 +1388,39 @@ export class Tips {
     this._cache = new Map();
   }
   static _key(s) { return String(s || '').replace(/<[^>]*>/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+  _tipRowForCs(csId) {
+    if (!csId) return null;
+    let r = this.byCs.get(csId);
+    if (!r) {
+      const tid = (this.data.cs(csId) || {}).link_tooltip_id;
+      r = (tid && tid !== 'none') ? this.byId.get(tid) : null;
+    }
+    return r || null;
+  }
+  _resolveLbRowAndCs(r, csId, monster, lv) {
+    const baseCid = csId || (r && r.link_cs_id && r.link_cs_id !== 'none' ? r.link_cs_id : null);
+    if (!monster && baseCid && lv.lbCsMap && typeof lv.lbCsMap === 'object') {
+      const mappedId = lv.lbCsMap[baseCid];
+      if (mappedId && mappedId !== baseCid) {
+        const mappedRow = this._tipRowForCs(mappedId);
+        return { row: mappedRow || r, cid: mappedId };
+      }
+    }
+    return { row: r, cid: baseCid };
+  }
   _rowTip(r, csId = null, monster = false, live = null) {
-    const lv = live || {}, ckey = `${r.id || ''}|${csId || ''}|${monster ? 1 : 0}|${live ? JSON.stringify(lv) : ''}`;
+    const lv = live || {};
+    const resolved = this._resolveLbRowAndCs(r, csId, monster, lv);
+    r = resolved.row;
+    const cid = resolved.cid;
+    if (!r) return null;
+    const ckey = `${r.id || ''}|${cid || ''}|${monster ? 1 : 0}|${live ? JSON.stringify(lv) : ''}`;
     if (this._cache.has(ckey)) return this._cache.get(ckey);
     const d = this.data, title = (r.title && r.title !== 'none') ? d.text(r.title) : '';
     let raw = '';
     for (const col of (monster ? ['desc_battle_monster', 'desc_battle', 'desc'] : ['desc_battle', 'desc'])) {
       if (r[col] && r[col] !== 'none') { raw = d.text(r[col]) || ''; if (raw) break; }
     }
-    const cid = csId || (r.link_cs_id && r.link_cs_id !== 'none' ? r.link_cs_id : null);
     const effs = cid ? lst((d.cs(cid) || {}).link_skill_eff_id) : [];
     const eff = i => (i >= 0 && i < effs.length) ? (d.eff(effs[i]) || {}) : {};
     const repl = (_, tok) => {
@@ -1357,14 +1527,15 @@ export class Tips {
   }
   cs(csId, { monster = false, live = null } = {}) {
     if (!csId) return null;
-    let r = this.byCs.get(csId);
-    if (!r) { const tid = (this.data.cs(csId) || {}).link_tooltip_id; r = (tid && tid !== 'none') ? this.byId.get(tid) : null; }
-    return r ? this._rowTip(r, csId, monster, live) : null;
+    const mappedId = (!monster && live?.lbCsMap && typeof live.lbCsMap === 'object') ? live.lbCsMap[csId] : null;
+    const effCsId = mappedId || csId;
+    const r = (mappedId ? this._tipRowForCs(mappedId) : null) || this._tipRowForCs(csId);
+    return r ? this._rowTip(r, effCsId, monster, live) : null;
   }
-  csTitle(csId) {
+  csTitle(csId, lbCsMap = null) {
     if (!csId) return '';
-    let r = this.byCs.get(csId);
-    if (!r) { const tid = (this.data.cs(csId) || {}).link_tooltip_id; r = (tid && tid !== 'none') ? this.byId.get(tid) : null; }
+    const mappedId = (lbCsMap && typeof lbCsMap === 'object') ? lbCsMap[csId] : null;
+    const r = (mappedId ? this._tipRowForCs(mappedId) : null) || this._tipRowForCs(csId);
     return ((r && r.title && r.title !== 'none') ? this.data.text(r.title) : '') || csId;
   }
   byName(name, live = null) { const r = this.byTitle.get(Tips._key(name)); return r ? this._rowTip(r, null, false, live) : null; }
@@ -1443,16 +1614,35 @@ export class Tips {
     bits.push('<span style="opacity:.6">The game has no description for this status; summary from its effects.</span>');
     return { title: '', desc: bits.join('<br>'), generated: true, name: srcs.length ? srcs[0].replace(/^(?:card|fragment set) /, '') : '' };
   }
-  card(cardId, { raw = null, effIds = null, counts = null, csMods = null, talents = null } = {}) {
+  card(cardId, { raw = null, effIds = null, counts = null, csMods = null, talents = null, lbCsMap = null } = {}) {
     const hasMods = csMods && typeof csMods === 'object' && Object.keys(csMods).length > 0;
-    const baseLive = hasMods ? { csMods } : null;
-    const custom = raw !== null || effIds !== null || counts !== null || hasMods || talents !== null, ckey = `card|${cardId}`;
+    const hasLb = lbCsMap && typeof lbCsMap === 'object' && Object.keys(lbCsMap).length > 0;
+    const baseLive = (hasMods || hasLb)
+      ? { ...(hasMods ? { csMods } : {}), ...(hasLb ? { lbCsMap } : {}) }
+      : null;
+    const custom = raw !== null || effIds !== null || counts !== null || hasMods || hasLb || talents !== null, ckey = `card|${cardId}`;
     if (!custom && this._cache.has(ckey)) return this._cache.get(ckey);
-    const d = this.data, out = [], seen = new Set();
-    const add = t => { if (t && t.title && !seen.has(t.title)) { seen.add(t.title); out.push(t); } };
+    const d = this.data, out = [], seen = new Set(), seenRowIds = new Set();
+    const add = (t, srcRow = null) => {
+      if (t && t.title && !seen.has(t.title)) { seen.add(t.title); out.push(t); }
+      if (srcRow && srcRow.child_link_tooltip_id && srcRow.child_link_tooltip_id !== 'none') {
+        for (const childId of lst(srcRow.child_link_tooltip_id)) {
+          if (!childId || childId === 'none' || seenRowIds.has(childId)) continue;
+          seenRowIds.add(childId);
+          const cr = this.byId.get(childId);
+          if (cr) add(this._rowTip(cr, null, false, baseLive), cr);
+        }
+      }
+    };
     const row = d.card(cardId), rtxt = raw !== null ? raw : (d.cardDescRaw(cardId) || '');
-    for (const m of rtxt.matchAll(/\^([A-Z0-9_]+)\^/g)) { const r = this.byId.get(m[1]); if (r) add(this._rowTip(r, null, false, baseLive)); }
-    for (const m of rtxt.matchAll(/\$([^$#]+?)(?:#(\d+))?\$/g)) add(this.byName(m[1], baseLive));
+    for (const m of rtxt.matchAll(/\^([A-Z0-9_]+)\^/g)) {
+      const r = this.byId.get(m[1]);
+      if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, baseLive), r); }
+    }
+    for (const m of rtxt.matchAll(/\$([^$#]+?)(?:#(\d+))?\$/g)) {
+      const r = this.byTitle.get(Tips._key(m[1]));
+      if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, baseLive), r); }
+    }
     for (const tal of (Array.isArray(talents) ? talents : lst(row.talent))) {
       if (!tal || tal === 'TALENT_NONE') continue;
       let r = this.byId.get(tal), live = null;
@@ -1473,7 +1663,8 @@ export class Tips {
         }
       }
       if (r && counts && ['TALENT_UNIQUE_TIPERA', 'TALENT_UNIQUE_OLGA', 'TALENT_BIND', 'TALENT_COOKING'].includes(r.id)) live = { ...(live || {}), ...counts };
-      if (r) add(this._rowTip(r, null, false, live));
+      if (r && baseLive) live = { ...baseLive, ...(live || {}) };
+      if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, live), r); }
     }
     for (const eid of (effIds !== null ? effIds : lst(row.link_skill_eff_id))) {
       const e = d.eff(eid); if (!e) continue;
@@ -1489,8 +1680,11 @@ export class Tips {
             if (mx != null && mx !== '' && mx !== 'MAX' && mx !== '-MAX') tv = Math.min(tv, num(mx, tv));
             if (tv >= 1) live = { tv };
           }
-          if (hasMods) live = live ? { ...live, csMods } : { csMods };
-          add(this.cs(csId, { live }));
+          if (baseLive) live = live ? { ...baseLive, ...live } : baseLive;
+          const mappedId = hasLb ? lbCsMap[csId] : null;
+          const srcRow = (mappedId ? this._tipRowForCs(mappedId) : null) || this._tipRowForCs(csId);
+          if (srcRow?.id) seenRowIds.add(srcRow.id);
+          add(this.cs(csId, { live }), srcRow);
         }
       }
     }
