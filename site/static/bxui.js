@@ -38,7 +38,13 @@ const BX = (() => {
 
   // ---------- equipment block ----------
   const EQT = [["EQUIP_WEAPON", "Weapon", "ATK", "weapon"], ["EQUIP_ARMOR", "Armor", "DEF", "armor"], ["EQUIP_ACC", "Accessory", "HP", "acc"]];
-  const gItem = id => GEAR.meta && GEAR.meta.gear.find(x => x.id === id);
+  let _gMetaRef = null, _gById = null;
+  const gItem = id => {
+    const gm = GEAR.meta;
+    if(!gm) return undefined;
+    if(_gMetaRef !== gm){ _gMetaRef = gm; _gById = new Map((gm.gear || []).map(x => [x.id, x])); }
+    return _gById.get(id);
+  };
   const gearOf = (m, ty) => { const cur = (m.gear || []).find(g => (gItem(g.id) || {}).type === ty); return {cur, it: cur && gItem(cur.id)}; };
   const gIcon = it => it && it.icon ? (/^item\//.test(it.icon) ? it.icon : "item/" + it.icon) + ".sct" : "";
   // B59 (U94): the game's rarity colours for equipment -- common grey, rare blue, unique purple, legend orange -- drawn
@@ -325,7 +331,19 @@ const BX = (() => {
     inp.onchange = () => ap(inp.value); d.querySelector(".mi").onclick = () => ap(val - 1); d.querySelector(".pl").onclick = () => ap(val + 1);
     return d;
   }
-  return {nav, wireNav, gear, stepper, pips, charOf, engPick};
+  // Release heavy modal DOM subtrees on close while keeping JS caches warm for instant reopen.
+  function clearOnClose(board, onClose){
+    const dlg = board && board.closest && board.closest("dialog");
+    if(!dlg || dlg._bxCleanBound) return;
+    dlg._bxCleanBound = true;
+    dlg.addEventListener("close", () => {
+      const tip = document.getElementById("tip");
+      if(tip && board.contains(tip)) document.body.appendChild(tip);
+      board.innerHTML = "";
+      if(onClose) onClose();
+    });
+  }
+  return {nav, wireNav, gear, stepper, pips, charOf, engPick, clearOnClose};
 })();
 
 // B149: old-season extras meta (Persona engravings, Desire keywords, gear engravings, Forbidden pairs), /api/seasons/meta

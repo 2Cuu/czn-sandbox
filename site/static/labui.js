@@ -96,29 +96,38 @@ function quickLabCs(csId){
   applyLabCs("add", csId);
 }
 
+let _labCsOptsHtml = "";
+function _isLabTabOpen(){
+  const t = $("#t-lab");
+  return Boolean(t && t.classList.contains("on"));
+}
+function _syncLabCsDatalist(){
+  const dl = $("#labCsList"); if(!dl) return;
+  if(!_isLabTabOpen()){ if(dl.childElementCount) dl.innerHTML = ""; return; }
+  if(_labCsOptsHtml && !dl.childElementCount) dl.innerHTML = _labCsOptsHtml;
+}
+
 function ensureLabStatuses(){
-  if(LAB_STATUSES !== null) return Promise.resolve(LAB_STATUSES);
+  if(LAB_STATUSES !== null){ _syncLabCsDatalist(); return Promise.resolve(LAB_STATUSES); }
   if(LAB_STATUSES_P) return LAB_STATUSES_P;
   LAB_STATUSES_P = fetch("api/statuses")
     .then(r => r.ok ? r.json() : [])
     .then(rows => {
       LAB_STATUSES = Array.isArray(rows) ? rows : [];
-      const dl = $("#labCsList");
-      if(dl){
-        // Keep datalist snappy: cap at 450 distinct named entries (all common statuses + first unique skills)
-        const seenNm = new Set();
-        const opts = [];
-        for(const x of LAB_STATUSES){
-          if(!x || !x.id) continue;
-          const k = x.common ? x.id : x.name.toLowerCase();
-          if(!x.common && seenNm.has(k)) continue;
-          seenNm.add(k);
-          const lbl = x.timed ? `${x.name} (1-turn)` : x.name;
-          opts.push(`<option value="${esc(x.id)}">${esc(lbl)}</option>`);
-          if(opts.length >= 450) break;
-        }
-        dl.innerHTML = opts.join("");
+      // Keep datalist snappy: cap at 450 distinct named entries (all common statuses + first unique skills)
+      const seenNm = new Set();
+      const opts = [];
+      for(const x of LAB_STATUSES){
+        if(!x || !x.id) continue;
+        const k = x.common ? x.id : x.name.toLowerCase();
+        if(!x.common && seenNm.has(k)) continue;
+        seenNm.add(k);
+        const lbl = x.timed ? `${x.name} (1-turn)` : x.name;
+        opts.push(`<option value="${esc(x.id)}">${esc(lbl)}</option>`);
+        if(opts.length >= 450) break;
       }
+      _labCsOptsHtml = opts.join("");
+      _syncLabCsDatalist();
       const box = $("#labCsPresets");
       if(box && LAB_STATUSES.length){
         const wants = ["Morale", "Fortitude", "Resolve", "Vulnerable", "Weaken", "Impair", "Mark", "Agony", "Vulnerability", "Evasion"];
@@ -153,12 +162,20 @@ let LAB_CARDS_KEY = "";
 let LAB_CARDS_SEQ = 0;
 function labOwnerKey(m){ return `${m.uid}|${m.char_id ?? ""}|${m.name ?? ""}`; }
 function filterLabCards(){
-  const q = (($("#labCardFilter") && $("#labCardFilter").value) || "").trim().toLowerCase();
   const selEl = $("#labCard"); if(!selEl) return;
+  if(!_isLabTabOpen()){ if(selEl.childElementCount) selEl.innerHTML = ""; return; }
+  const q = (($("#labCardFilter") && $("#labCardFilter").value) || "").trim().toLowerCase();
   const cur = selEl.value;
   const filtered = q ? LAB_CARDS.filter(c => (c.name + " " + c.id).toLowerCase().includes(q)) : LAB_CARDS;
   selEl.innerHTML = filtered.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${+c.cost === -1 ? "X" : +c.cost < 0 ? "—" : c.cost}) · ${esc(c.id)}</option>`).join("");
   if(cur && filtered.some(c => c.id === cur)) selEl.value = cur;
+}
+if(typeof document !== "undefined"){
+  document.addEventListener("click", ev => {
+    const btn = ev.target && ev.target.closest && ev.target.closest(".tabs button[data-t]");
+    if(!btn) return;
+    queueMicrotask(() => { _syncLabCsDatalist(); filterLabCards(); });
+  });
 }
 
 let _lastLabReplayRef = null;

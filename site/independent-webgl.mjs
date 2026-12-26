@@ -28,6 +28,8 @@ class Context {
   }
 }
 
+const _matTmp = new Float32Array(16);
+
 class Matrix4 {
   constructor() {
     this.values = new Float32Array(16);
@@ -55,13 +57,15 @@ class Matrix4 {
   multiply(o) {
     const a = this.values;
     const b = o.values;
-    const out = new Float32Array(16);
+    const out = _matTmp;
     for (let c = 0; c < 4; c++) {
+      const c4 = c * 4;
+      const b0 = b[c4], b1 = b[c4 + 1], b2 = b[c4 + 2], b3 = b[c4 + 3];
       for (let r = 0; r < 4; r++) {
-        for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+        out[c4 + r] = a[r] * b0 + a[4 + r] * b1 + a[8 + r] * b2 + a[12 + r] * b3;
       }
     }
-    this.values.set(out);
+    a.set(out);
     return this;
   }
 }

@@ -6,8 +6,8 @@ import {
   drawSkeletonGeometry,
   Affine,
   AnimationState as RigState,
-} from './rigby/src/core/index.js?v=0.3.1';
-import { readScspBinary } from './vm/scsp.mjs?v=0.3.1';
+} from './rigby/src/core/index.js?v=0.3.2';
+import { readScspBinary } from './vm/scsp.mjs?v=0.3.2';
 
 export function install() {
   const S = window.spine;
@@ -51,14 +51,24 @@ export function install() {
         { name: 'default', attachments: mapSlots(rig.slots) },
         ...rig.skins.map((x) => ({ name: x.name, attachments: mapSlots(x.slots) })),
       ];
+      this._animMap = new Map();
+      for (let i = 0; i < rig.animations.length; i++) {
+        const a = rig.animations[i];
+        if (!this._animMap.has(a.name)) this._animMap.set(a.name, a);
+      }
+      this._skinMap = new Map();
+      for (let i = 0; i < this.skins.length; i++) {
+        const s = this.skins[i];
+        if (!this._skinMap.has(s.name)) this._skinMap.set(s.name, s);
+      }
     }
 
     findAnimation(n) {
-      return this.rig.animations.find((a) => a.name === n) || null;
+      return this._animMap.get(n) || null;
     }
 
     findSkin(n) {
-      return this.skins.find((s) => s.name === n) || null;
+      return this._skinMap.get(n) || null;
     }
   }
 
@@ -106,22 +116,29 @@ export function install() {
       this.pose.cacheMeshUvs = new WeakMap();
       this.pose.regionFrameCache = [];
       this.pose.regionFrameEpoch = 0;
-      this.vertexCache = null;
+      const slotCount = data.rig.slots.length;
+      this._vcActive = false;
+      this._vcEpoch = 0;
+      this._vcSlotEpoch = new Int32Array(slotCount);
+      this._vcAtt = new Array(slotCount);
+      this._vcVal = new Array(slotCount);
+      this._placement = new Affine(1, 0, 0, 1, 0, 0);
       const worldVertices = this.pose.worldVertices.bind(this.pose);
 
       // App-only contract: attachment topology and weights are immutable. One retained entry per slot.
       this.meshPoseCache = [];
       this.pose.worldVertices = (rig, slot, att) => {
-        if (!this.vertexCache) return worldVertices(rig, slot, att);
-        let m = this.vertexCache.get(slot);
-        if (!m) this.vertexCache.set(slot, (m = new WeakMap()));
-        let v = m.get(att);
-        if (v) return v;
+        if (!this._vcActive) return worldVertices(rig, slot, att);
+        const ep = this._vcEpoch;
+        if (this._vcSlotEpoch[slot] === ep && this._vcAtt[slot] === att) {
+          return this._vcVal[slot];
+        }
 
         const source = rig.meshSource(slot, att);
         const key = att.type === 'linkedmesh' && att.deform ? `${slot}/${att.parent}` : `${slot}/${att.name}`;
         const deform = this.pose.deform.get(key);
         let c = this.meshPoseCache[slot];
+        let v;
         if (source && !deform) {
           if (!c || c.att !== att || c.source !== source) {
             const bones = source.weights
@@ -168,7 +185,9 @@ export function install() {
         } else {
           v = worldVertices(rig, slot, att);
         }
-        m.set(att, v);
+        this._vcSlotEpoch[slot] = ep;
+        this._vcAtt[slot] = att;
+        this._vcVal[slot] = v;
         return v;
       };
 
@@ -222,14 +241,14 @@ export function install() {
     }
 
     setToSetupPose() {
-      this.vertexCache = null;
+      this._vcActive = false;
       this.pose.regionFrameEpoch++;
       this.rootOverride = null;
       this.withSkin(() => this.pose.setToSetup(this.data.rig));
     }
 
     setSlotsToSetupPose() {
-      this.vertexCache = null;
+      this._vcActive = false;
       this.pose.regionFrameEpoch++;
       const p = this.pose;
       const r = this.data.rig;
@@ -244,7 +263,7 @@ export function install() {
     }
 
     setSkin(s) {
-      this.vertexCache = null;
+      this._vcActive = false;
       this.pose.regionFrameEpoch++;
       this.skin = s?.name || null;
     }
@@ -290,12 +309,23 @@ export function install() {
     }
 
     updateWorldTransform() {
-      this.vertexCache = null;
+      this._vcActive = false;
       this.pose.regionFrameEpoch++;
       if (this.rootOverride !== null) this.pose.local[0].rotation = this.rootOverride;
-      this.pose.placement = new Affine(this.scaleX, 0, 0, this.scaleY, this.x, this.y);
-      this.withSkin(() => this.pose.updateWorld(this.data.rig));
-      this.vertexCache = new Map();
+      const pl = this._placement;
+      pl.a = this.scaleX; pl.b = 0; pl.c = 0; pl.d = this.scaleY; pl.tx = this.x; pl.ty = this.y;
+      this.pose.placement = pl;
+      const rig = this.data.rig;
+      const oldSkin = rig.skin;
+      rig.skin = this.skin;
+      try {
+        this.pose.updateWorld(rig);
+      } finally {
+        rig.skin = oldSkin;
+      }
+      this._vcEpoch = (this._vcEpoch + 1) | 0;
+      if (this._vcEpoch === 0) { this._vcSlotEpoch.fill(0); this._vcEpoch = 1; }
+      this._vcActive = true;
     }
 
     getBounds(off, size) {
@@ -397,16 +427,26 @@ export function install() {
     }
 
     update(dt) {
-      for (const e of this.rig.tracks) {
-        const c = e && this.completionClock.get(e);
+      const tracks = this.rig.tracks;
+      let hasQueue = false;
+      for (let i = 0; i < tracks.length; i++) {
+        const e = tracks[i];
+        if (!e) continue;
+        const c = this.completionClock.get(e);
         if (c && c.pending !== null) {
           c.last = c.pending;
           c.pending = null;
         }
+        if (e.queue.length) hasQueue = true;
+      }
+      if (!hasQueue) {
+        this.rig.speed = this.timeScale;
+        this.rig.update(this.data.rig, dt);
+        return;
       }
       // Switch queues on the previous frame time, matching the usual update/apply cadence.
       // Non-zero mix and unusual delays remain unverified.
-      for (const e of [...this.rig.tracks]) {
+      for (const e of [...tracks]) {
         if (!e?.queue.length) continue;
         const next = e.queue[0];
         const anim = this.data.rig.animations[e.animation];
@@ -422,7 +462,7 @@ export function install() {
           this.rig.replace(e, next);
         }
       }
-      const saved = this.rig.tracks.map((e) => {
+      const saved = tracks.map((e) => {
         if (!e) return null;
         const q = e.queue;
         e.queue = [];
@@ -438,13 +478,20 @@ export function install() {
     }
 
     apply(sk) {
-      sk.vertexCache = null;
+      sk._vcActive = false;
       sk.pose.regionFrameEpoch++;
-      sk.withSkin(() => this.rig.apply(this.data.rig, sk.pose, false));
+      const rig = this.data.rig;
+      const oldSkin = rig.skin;
+      rig.skin = sk.skin;
+      try {
+        this.rig.apply(rig, sk.pose, false);
+      } finally {
+        rig.skin = oldSkin;
+      }
       // The application observes completion during apply, not while updating; large steps emit at most one.
       for (const e of this.rig.tracks) {
         if (!e) continue;
-        const anim = this.data.rig.animations[e.animation];
+        const anim = rig.animations[e.animation];
         const d = anim.duration;
         let c = this.completionClock.get(e);
         if (!c) this.completionClock.set(e, (c = { last: -1, pending: null }));
@@ -454,6 +501,8 @@ export function install() {
       }
     }
   }
+
+  const DEFAULT_TINT_OPT = Object.freeze({ tint: [1, 1, 1, 1] });
 
   class Renderer {
     constructor(ctx) {
@@ -466,27 +515,38 @@ export function install() {
         multiply: [g.DST_COLOR, g.ONE_MINUS_SRC_ALPHA],
         screen: [g.ONE, g.ONE_MINUS_SRC_COLOR],
       };
+      this._curBatch = null;
+      this._curSk = null;
+      const blend = this._blend;
+      this._emit = (texture, mode, xy, uv, idx, light, dark) => {
+        const sk = this._curSk;
+        const batch = this._curBatch;
+        const sc = sk.color;
+        const alpha = light[3] * sc.a;
+        const lr = light[0] * sc.r * alpha;
+        const lg = light[1] * sc.g * alpha;
+        const lb = light[2] * sc.b * alpha;
+        const b = blend[mode] || blend.normal;
+        batch.setBlendMode(b[0], b[1]);
+        batch.drawRigGeometry(texture, xy, uv, idx, lr, lg, lb, alpha, dark);
+      };
     }
 
     draw(batch, sk) {
-      const blend = this._blend;
-      sk.withSkin(() =>
-        drawSkeletonGeometry(
-          sk.data.rig,
-          sk.pose,
-          sk.data.atlas.lookup,
-          (texture, mode, xy, uv, idx, light, dark) => {
-            const alpha = light[3] * sk.color.a;
-            const lr = light[0] * sk.color.r * alpha;
-            const lg = light[1] * sk.color.g * alpha;
-            const lb = light[2] * sk.color.b * alpha;
-            const b = blend[mode] || blend.normal;
-            batch.setBlendMode(...b);
-            batch.drawRigGeometry(texture, xy, uv, idx, lr, lg, lb, alpha, dark);
-          },
-          { tint: [1, 1, 1, 1] },
-        ),
-      );
+      const prevBatch = this._curBatch;
+      const prevSk = this._curSk;
+      this._curBatch = batch;
+      this._curSk = sk;
+      const rig = sk.data.rig;
+      const oldSkin = rig.skin;
+      rig.skin = sk.skin;
+      try {
+        drawSkeletonGeometry(rig, sk.pose, sk.data.atlas.lookup, this._emit, DEFAULT_TINT_OPT);
+      } finally {
+        rig.skin = oldSkin;
+        this._curBatch = prevBatch;
+        this._curSk = prevSk;
+      }
     }
   }
 

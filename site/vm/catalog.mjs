@@ -2,7 +2,7 @@
 // Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
 // so manifest.ssra and db/*.db are read once in-memory.
 
-import { deriveKey, isAlias, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.1';
+import { deriveKey, isAlias, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.2';
 
 const td = new TextDecoder('utf-8');
 const TEXT_TABLES = {
@@ -78,6 +78,31 @@ function globToRegex(pat) {
   return new RegExp(re + '$');
 }
 
+const _catRowFactoryCache = new Map();
+function _getCatalogRowFactory(columns) {
+  if (columns.length > 256) return null;
+  const sig = columns.join('\0');
+  let fn = _catRowFactoryCache.get(sig);
+  if (fn !== undefined) return fn;
+  const lastIdx = new Map();
+  for (let c = 0; c < columns.length; c++) lastIdx.set(columns[c], c);
+  const parts = ['return {'];
+  for (let c = 0; c < columns.length; c++) {
+    const k = columns[c];
+    if (lastIdx.get(k) !== c) continue;
+    const keyExpr = k === '__proto__' ? '["__proto__"]' : JSON.stringify(k);
+    parts.push(`${keyExpr}:v[${c}]??"",`);
+  }
+  parts.push('};');
+  try {
+    fn = new Function('v', parts.join(''));
+  } catch (_) {
+    fn = null;
+  }
+  _catRowFactoryCache.set(sig, fn);
+  return fn;
+}
+
 export class Catalog {
   constructor(archive, opts = {}) {
     this.archive = archive;
@@ -89,6 +114,7 @@ export class Catalog {
     this._aliases = new Map();    // name -> [[member, filter], ...]
     this._tables = new Map();     // name -> { columns, rows, rowObjs, byId, colIdx }
     this._membersCache = new Map();
+    this._rowIdxCache = new Map(); // alias/table name -> Map<id, rowObj>
     this._tableNamesCache = new Map();
     this._text = new Map();       // lang -> Map<string, string>
     this._jsonCache = new Map();
@@ -233,11 +259,15 @@ export class Catalog {
       const ic = columns.includes('id') ? columns.indexOf('id') : 0;
       const byId = new Map();
       const rowObjs = new Array(rows.length);
+      const mkRow = _getCatalogRowFactory(columns);
       for (let i = 0; i < rows.length; i++) {
         const vals = rows[i];
-        const o = {};
-        for (let c = 0; c < columns.length; c++) {
-          o[columns[c]] = vals[c] ?? '';
+        let o;
+        if (mkRow) {
+          o = mkRow(vals);
+        } else {
+          o = {};
+          for (let c = 0; c < columns.length; c++) o[columns[c]] = vals[c] ?? '';
         }
         rowObjs[i] = o;
         if (vals.length) {
@@ -322,14 +352,26 @@ export class Catalog {
   row(name, rowId) {
     if (rowId === null || rowId === undefined || rowId === '') return null;
     const key = String(rowId);
-    for (const m of this._members(name)) {
-      const t = this._tables.get(m);
-      if (t) {
-        const r = t.byId.get(key);
-        if (r) return r;
+    let idx = this._rowIdxCache.get(name);
+    if (idx === undefined) {
+      const members = this._members(name);
+      if (members.length === 0) {
+        idx = null;
+      } else if (members.length === 1) {
+        idx = this._tables.get(members[0])?.byId || null;
+      } else {
+        idx = new Map();
+        for (let i = 0; i < members.length; i++) {
+          const t = this._tables.get(members[i]);
+          if (!t) continue;
+          for (const [id, r] of t.byId) {
+            if (!idx.has(id)) idx.set(id, r);
+          }
+        }
       }
+      this._rowIdxCache.set(name, idx);
     }
-    return null;
+    return idx ? (idx.get(key) ?? null) : null;
   }
 
   rows(name, where = null) {

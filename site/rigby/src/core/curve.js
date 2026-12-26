@@ -48,11 +48,15 @@ export function bezierFor(curve, component = 0) {
 
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 
+const _bezierLutCache = new WeakMap();
+
 /** Maps linear progress `t` in [0, 1] to eased progress for value `component` of a key. */
 export function ease(curve, t, component = 0) {
-  t = clamp01(t);
+  if (t <= 0) t = 0;
+  else if (t >= 1) t = 1;
+  if (curve === LINEAR || !curve) return t;
   if (curve === STEPPED) return 0;
-  if (curve && curve.lut) {
+  if (curve.lut) {
     const lut = curve.lut;
     let px = 0, py = 0;
     for (let i = 0; i < 18; i += 2) {
@@ -64,11 +68,23 @@ export function ease(curve, t, component = 0) {
   }
   const b = bezierFor(curve, component);
   if (!b) return t;
-  let px=0,py=0;
-  for(let i=1;i<=10;i++) {
-    const x=cubic(b[0],b[2],i/10),y=cubic(b[1],b[3],i/10);
-    if (t<=x || i===10) return py+(y-py)*(x===px ? 0 : (t-px)/(x-px));
-    px=x;py=y;
+  let lut = _bezierLutCache.get(b);
+  if (!lut) {
+    lut = new Float64Array(20);
+    const b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
+    for (let i = 1; i <= 10; i++) {
+      const s = i / 10;
+      const o = (i - 1) * 2;
+      lut[o] = cubic(b0, b2, s);
+      lut[o + 1] = cubic(b1, b3, s);
+    }
+    _bezierLutCache.set(b, lut);
+  }
+  let px = 0, py = 0;
+  for (let o = 0; o < 20; o += 2) {
+    const x = lut[o], y = lut[o + 1];
+    if (t <= x || o === 18) return py + (y - py) * (x === px ? 0 : (t - px) / (x - px));
+    px = x; py = y;
   }
   return 1;
 }

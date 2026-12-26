@@ -43,8 +43,11 @@ function _resolveRootSymbol(name) {
   }
   return sym;
 }
+const _ownDesc = { value: undefined, writable: true, enumerable: true, configurable: true };
 function _defineOwn(obj, key, val) {
-  Object.defineProperty(obj, key, { value: val, writable: true, enumerable: true, configurable: true });
+  _ownDesc.value = val;
+  try { Object.defineProperty(obj, key, _ownDesc); }
+  finally { _ownDesc.value = undefined; }
 }
 
 function _readReg(r, idx, cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args) {
@@ -78,7 +81,19 @@ const _internalErr = (msg, extra = null) => {
   return err;
 };
 
-const JIT_THRESHOLD = 6;
+const JIT_THRESHOLD = 3;
+const JIT_LARGE_INS = 120;
+const _ASYNC_OBJ = Object.freeze({ __asyncObj: true });
+const _ASYNC_INTRINSICS = new Set([
+  "AsyncFunctionEnter",
+  "AsyncFunctionAwaitUncaught",
+  "AsyncFunctionAwaitCaught",
+  "AsyncFunctionResolve",
+  "AsyncFunctionReject",
+  "GeneratorGetResumeMode",
+  "CopyDataProperties",
+  "CopyDataPropertiesWithExcludedPropertiesOnStack",
+]);
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const TYPEOF_KINDS = ["number", "string", "symbol", "boolean", "bigint", "undefined", "function", "object"];
 const SAFE_BUILTINS = new Set([
@@ -142,8 +157,8 @@ function _fastClone(v, depth, seen) {
     const out = new Array(len);
     seen.set(v, out);
     for (let i = 0; i < len; i++) {
-      if (i in v) {
-        const el = v[i];
+      const el = v[i];
+      if (el !== undefined || i in v) {
         out[i] = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
           ? _fastClone(el, depth + 1, seen)
           : el;
@@ -215,13 +230,14 @@ function _regexFlags(fb) {
 }
 
 export class GamecoreVM {
-  constructor({ loadIR, roTable, roOffset = 0, globals = {}, virtualModules = {} }) {
+  constructor({ loadIR, roTable, roOffset = 0, globals = {}, virtualModules = {}, eagerJit = false }) {
     this.loadIR = loadIR;
     this.roTable = roTable;
     this.roOffset = Number(roOffset) || 0;
     this.globals = { ...globals };
     if (!("globalThis" in this.globals)) this.globals.globalThis = this.globals;
     this.virtualModules = virtualModules;
+    this.eagerJit = Boolean(eagerJit);
     this.modules = new Map();
     this._jitDisabled = false;
   }
@@ -732,8 +748,11 @@ export class GamecoreVM {
     fn._allocs = 0;
     fn._jit = null;
     fn._jitFactory = null;
+    fn._modDirect = null;
+    fn._modDirectUsed = false;
     fn._usesNt = false;
-    fn._noJit = isAsync;
+    fn._noJit = false;
+    fn._jitThresh = (isAsync || insList.length >= JIT_LARGE_INS) ? 1 : JIT_THRESHOLD;
     fn._prepared = true;
   }
 
@@ -741,20 +760,36 @@ export class GamecoreVM {
     const fn = mod.fnMap.get(sfiId);
     if (!fn) throw new Error(`Missing SFI #${sfiId} in ${mod.path}`);
     if (!fn._prepared) this.prepareFn(fn, mod.ir.layout);
-    const vm = this;
-    if (fn._isAsync) {
-      const wrapped = function (...args) {
-        return vm.runAsync(mod, fn, this, args, outerCtx, wrapped, new.target);
-      };
-      if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
-      if (fn._arity > 0) Object.defineProperty(wrapped, "length", { value: fn._arity, configurable: true });
-      return wrapped;
+    if (fn._jitFactory === null && !fn._jit && !fn._noJit && this.eagerJit && !this._jitDisabled) {
+      const modSingleton = (fn.name && outerCtx === mod.modCtx) ? outerCtx : null;
+      this.compileFn(mod, fn, modSingleton);
     }
+    if (fn._modDirect !== null && outerCtx === mod.modCtx) {
+      if (!fn._modDirectUsed) {
+        fn._modDirectUsed = true;
+        return fn._modDirect;
+      }
+    }
+    const vm = this;
     const jf = fn._jitFactory;
     if (jf !== null) return jf(outerCtx);
     fn._allocs++;
     const arity = fn._arity;
     const usesArgs = fn._usesArgs;
+    if (fn._isAsync) {
+      const wrapped = function () {
+        const j = fn._jit;
+        if (j !== null) {
+          return usesArgs
+            ? j.call(this, outerCtx, wrapped, _argsToArray(arguments))
+            : _callJit(j, this, outerCtx, wrapped, arity, arguments);
+        }
+        return vm._runWarmAsync(mod, fn, this, arguments, outerCtx, wrapped, new.target);
+      };
+      if (arity > 0) Object.defineProperty(wrapped, "length", { value: arity, configurable: true });
+      if (fn.name) Object.defineProperty(wrapped, "name", { value: fn.name, configurable: true });
+      return wrapped;
+    }
     const wrapped = function () {
       if (new.target) return vm._runCtor(mod, fn, this, arguments, outerCtx, wrapped, new.target);
       const j = fn._jit;
@@ -1063,7 +1098,7 @@ export class GamecoreVM {
               break;
             case "CloneObject": {
               const src = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args);
-              acc = src == null ? {} : Object.assign({}, src);
+              acc = { ...src };
               break;
             }
             case "CreateArrayFromIterable":
@@ -1426,7 +1461,7 @@ export class GamecoreVM {
 
   _runCtor(mod, fn, thisArg, argObj, outerCtx, closureFn, newTarget) {
     let j = fn._jit;
-    if (j === null && !fn._noJit && !this._jitDisabled && ++fn._hits >= JIT_THRESHOLD) {
+    if (j === null && !fn._noJit && !this._jitDisabled && ++fn._hits >= fn._jitThresh) {
       j = this.compileFn(mod, fn);
     }
     if (j !== null) {
@@ -1443,7 +1478,7 @@ export class GamecoreVM {
   }
 
   _runWarm(mod, fn, thisArg, argObj, outerCtx, closureFn) {
-    if (!fn._noJit && !this._jitDisabled && ++fn._hits >= JIT_THRESHOLD) {
+    if (!fn._noJit && !this._jitDisabled && ++fn._hits >= fn._jitThresh) {
       const jit = this.compileFn(mod, fn);
       if (jit) {
         if (fn._usesNt) {
@@ -1457,6 +1492,18 @@ export class GamecoreVM {
       }
     }
     return this.runBytecode(mod, fn, thisArg, _argsToArray(argObj), outerCtx, closureFn, 0, null, 0, undefined);
+  }
+
+  _runWarmAsync(mod, fn, thisArg, argObj, outerCtx, closureFn, newTarget) {
+    if (!fn._noJit && !this._jitDisabled && ++fn._hits >= fn._jitThresh) {
+      const jit = this.compileFn(mod, fn);
+      if (jit) {
+        return fn._usesArgs
+          ? jit.call(thisArg, outerCtx, closureFn, _argsToArray(argObj))
+          : _callJit(jit, thisArg, outerCtx, closureFn, fn._arity, argObj);
+      }
+    }
+    return this.runAsync(mod, fn, thisArg, _argsToArray(argObj), outerCtx, closureFn, newTarget);
   }
 
   _checkLoop(mod, fn, totalSteps, chunkSize, off, loopState, acc) {
@@ -1533,7 +1580,9 @@ export class GamecoreVM {
   }
 
   _defineOwn(obj, key, val) {
-    Object.defineProperty(obj, key, { value: val, writable: true, enumerable: true, configurable: true });
+    _ownDesc.value = val;
+    try { Object.defineProperty(obj, key, _ownDesc); }
+    finally { _ownDesc.value = undefined; }
   }
 
   _compileLitVal(v, extra) {
@@ -1652,15 +1701,17 @@ export class GamecoreVM {
   }
 
   /**
-   * Lazily compile a hot synchronous V8 Ignition function to native JS via `new Function`.
-   * Preserves exact register, context, module-cell, exception-handler, and loop-guard semantics;
-   * gracefully falls back to `runBytecode` on async/generator/unsupported functions or strict CSP.
+   * Lazily compile a hot synchronous or async V8 Ignition function to native JS via `new Function`.
+   * Preserves exact register, context, module-cell, exception-handler, async-await, and loop-guard
+   * semantics; gracefully falls back to `runBytecode`/`runAsync` on generators, unsupported opcodes,
+   * or strict CSP.
    */
-  compileFn(mod, fn) {
-    if (this._jitDisabled || fn._noJit || fn._isAsync) return null;
+  compileFn(mod, fn, modDirectCtx = null) {
+    if (this._jitDisabled || fn._noJit) return null;
     if (fn._jit) return fn._jit;
     const layout = mod.ir.layout;
     if (!fn._prepared) this.prepareFn(fn, layout);
+    const isAsync = fn._isAsync;
     const insList = fn.ins;
     const cp = fn.cp;
     const cpCache = fn._cpCache;
@@ -1672,7 +1723,7 @@ export class GamecoreVM {
     const arity = fn._arity;
     const usesArgs = fn._usesArgs;
 
-    if (zeroIp === undefined || insList.length === 0) {
+    if (zeroIp === undefined || !insList || insList.length === 0) {
       fn._noJit = true;
       return null;
     }
@@ -1682,6 +1733,7 @@ export class GamecoreVM {
     const leaders = new Set([zeroIp]);
     let hasBackEdge = false;
     let usesPendingMsg = false;
+    let hasDefOwn = false;
     const usedRegs = new Set();
     const regLimit = fn.regs + 4;
 
@@ -1708,13 +1760,18 @@ export class GamecoreVM {
       const ins = insList[i];
       const op = ins._op;
       const a = ins.a;
-      if (op === "SuspendGenerator" || op === "ResumeGenerator" || op === "SwitchOnGeneratorState") return bail();
+      if (!isAsync && (op === "SuspendGenerator" || op === "ResumeGenerator" || op === "SwitchOnGeneratorState")) return bail();
       if (op === "CallRuntime" && a[0][2] === "DeclareModuleExports") return bail();
       if (op === "InvokeIntrinsic") {
         const intr = ins._intr;
-        if (intr !== "CopyDataProperties" && intr !== "CopyDataPropertiesWithExcludedPropertiesOnStack") return bail();
+        if (isAsync) {
+          if (!_ASYNC_INTRINSICS.has(intr)) return bail();
+        } else if (intr !== "CopyDataProperties" && intr !== "CopyDataPropertiesWithExcludedPropertiesOnStack") {
+          return bail();
+        }
       }
       if (op === "SetPendingMessage") usesPendingMsg = true;
+      if (op === "DefineNamedOwnProperty") hasDefOwn = true;
       if (op === "LdaModuleVariable" || op === "StaModuleVariable") bindCell(a[0][1]);
       if (ins.j !== undefined) {
         const t = ins._jIdx;
@@ -1753,6 +1810,148 @@ export class GamecoreVM {
     const ipToBlock = new Map();
     for (let b = 0; b < blockStarts.length; b++) ipToBlock.set(blockStarts[b], b);
     const straightLine = blockStarts.length === 1 && zeroIp === 0 && !hasBackEdge && handlers.length === 0;
+
+    // Proven fresh, unescaped plain-object-literal DefineNamedOwnProperty sites (forward MUST-analysis).
+    // Guaranteed to be extensible plain Object.prototype objects with no accessors, so direct `obj.k = a`
+    // matches DefineNamedOwnProperty semantics bit-for-bit without Object.defineProperty overhead.
+    let safeDefOwn = null;
+    if (hasDefOwn) {
+      const nb = blockStarts.length;
+      const runBlock = (b, inSet, collect) => {
+        const s = new Set(inSet);
+        const bStart = blockStarts[b];
+        const bEnd = b + 1 < nb ? blockStarts[b + 1] : insList.length;
+        let accFresh = false;
+        for (let i = bStart; i < bEnd; i++) {
+          const ins = insList[i];
+          const op = ins._op;
+          const a = ins.a;
+          if (op === "CreateEmptyObjectLiteral" || op === "CreateObjectLiteral") {
+            accFresh = true;
+            continue;
+          }
+          if (op === "Star") {
+            const ri = a[0][1];
+            if (ri >= 0) { if (accFresh) s.add(ri); else s.delete(ri); }
+            accFresh = false;
+            continue;
+          }
+          if (op.length > 4 && op.startsWith("Star")) {
+            const ri = Number(op.slice(4));
+            if (accFresh) s.add(ri); else s.delete(ri);
+            accFresh = false;
+            continue;
+          }
+          accFresh = false;
+          if (op === "DefineNamedOwnProperty") {
+            const ri = a[0][1];
+            const cv = cpCache[a[1][1]];
+            if (ri >= 0 && s.has(ri)) {
+              if (cv !== NOT_CACHED && typeof cv === "string" && cv !== "__proto__") {
+                if (collect) collect.add(i);
+              } else {
+                s.delete(ri);
+              }
+            }
+            continue;
+          }
+          if (s.size > 0 && a) {
+            for (let k = 0; k < a.length; k++) {
+              const t = a[k][0];
+              if (t === "reg") { if (a[k][1] >= 0) s.delete(a[k][1]); }
+              else if (t === "rlist") {
+                const f = a[k][1], c = a[k][2];
+                for (let j = 0; j < c; j++) if (f + j >= 0) s.delete(f + j);
+              }
+            }
+            if (op === "ForInPrepare") {
+              const d = a[0][1];
+              s.delete(d); s.delete(d + 1); s.delete(d + 2);
+            } else if (op === "FindNonDefaultConstructorOrConstruct") {
+              const d = a[2][1];
+              s.delete(d); s.delete(d + 1);
+            }
+          }
+        }
+        return s;
+      };
+      safeDefOwn = new Set();
+      if (nb === 1) {
+        runBlock(0, [], safeDefOwn);
+      } else {
+        const succs = Array.from({ length: nb }, () => []);
+        const preds = Array.from({ length: nb }, () => []);
+        const handlerBlocks = new Set();
+        for (let h = 0; h < handlers.length; h++) handlerBlocks.add(ipToBlock.get(handlers[h]._handlerIp));
+        const addEdge = (u, v) => {
+          if (v === undefined) return;
+          if (!succs[u].includes(v)) { succs[u].push(v); preds[v].push(u); }
+        };
+        for (let b = 0; b < nb; b++) {
+          const bStart = blockStarts[b];
+          const bEnd = b + 1 < nb ? blockStarts[b + 1] : insList.length;
+          let term = false;
+          for (let i = bStart; i < bEnd; i++) {
+            const ins = insList[i], op = ins._op;
+            if (ins.j !== undefined) addEdge(b, ipToBlock.get(ins._jIdx));
+            if (op === "SwitchOnSmiNoFeedback" && ins.sw) {
+              for (let k = 0; k < ins.sw.length; k++) addEdge(b, ipToBlock.get(ins._swMap.get(ins.sw[k][0])));
+            }
+            if (op === "Jump" || op === "JumpLoop" || op === "JumpConstant" ||
+                op === "Throw" || op === "ReThrow" || op === "Return") {
+              term = true;
+              break;
+            }
+          }
+          if (!term && b + 1 < nb) addEdge(b, b + 1);
+        }
+        const inSets = new Array(nb).fill(null);
+        const outSets = new Array(nb).fill(null);
+        const entryBlock = ipToBlock.get(zeroIp);
+        const queue = [entryBlock];
+        const inQueue = new Uint8Array(nb);
+        inQueue[entryBlock] = 1;
+        for (const hb of handlerBlocks) {
+          if (!inQueue[hb]) { queue.push(hb); inQueue[hb] = 1; }
+        }
+        let qi = 0;
+        while (qi < queue.length) {
+          const b = queue[qi++];
+          inQueue[b] = 0;
+          let curIn;
+          if (b === entryBlock || handlerBlocks.has(b) || preds[b].length === 0) {
+            curIn = new Set();
+          } else {
+            let first = null;
+            for (const p of preds[b]) {
+              const po = outSets[p];
+              if (po === null) continue;
+              if (first === null) { first = new Set(po); }
+              else {
+                for (const r of first) { if (!po.has(r)) first.delete(r); }
+              }
+            }
+            curIn = first || new Set();
+          }
+          inSets[b] = curIn;
+          const nextOut = runBlock(b, curIn, null);
+          const prevOut = outSets[b];
+          let changed = prevOut === null || prevOut.size !== nextOut.size;
+          if (!changed) {
+            for (const r of nextOut) { if (!prevOut.has(r)) { changed = true; break; } }
+          }
+          if (changed) {
+            outSets[b] = nextOut;
+            for (const s of succs[b]) {
+              if (!inQueue[s]) { queue.push(s); inQueue[s] = 1; }
+            }
+          }
+        }
+        for (let b = 0; b < nb; b++) {
+          if (inSets[b] !== null) runBlock(b, inSets[b], safeDefOwn);
+        }
+      }
+    }
 
     // Track used local registers dynamically during code emission so none can ever be missed
     const regRead = (idx) => {
@@ -1907,7 +2106,23 @@ export class GamecoreVM {
           case "GetNamedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${propExpr(sr, a[1][1])};`); break; }
           case "GetKeyedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}[a];`); break; }
           case "SetNamedProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`${propExpr(sr, a[1][1])}=a;`); break; }
-          case "DefineNamedOwnProperty": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`_vm._defineOwn(${sr},${cpExpr(a[1][1])},a);`); break; }
+          case "DefineNamedOwnProperty": {
+            const sr = regRead(a[0][1]);
+            if (!sr) return bail();
+            const kIdx = a[1][1];
+            if (safeDefOwn && safeDefOwn.has(i)) {
+              body.push(`${propExpr(sr, kIdx)}=a;`);
+            } else {
+              const cv = cpCache[kIdx];
+              if (cv !== NOT_CACHED && typeof cv === "string" && cv !== "__proto__") {
+                const kl = JSON.stringify(cv);
+                body.push(`if(${sr}!==null&&typeof ${sr}==="object"&&!(${kl} in ${sr}))${propExpr(sr, kIdx)}=a;else _vm._defineOwn(${sr},${kl},a);`);
+              } else {
+                body.push(`_vm._defineOwn(${sr},${cpExpr(kIdx)},a);`);
+              }
+            }
+            break;
+          }
           case "SetKeyedProperty":
           case "DefineKeyedOwnProperty":
           case "DefineKeyedOwnPropertyInLiteral":
@@ -1936,10 +2151,17 @@ export class GamecoreVM {
           case "CreateClosure": {
             const sfi = cp[a[0][1]];
             if (!sfi || sfi.id === undefined) return bail();
-            body.push(`a=_vm.createClosure(_mod,${sfi.id},_ctx);`);
+            const innerFn = mod.fnMap.get(sfi.id);
+            if (innerFn) {
+              const fIdx = extra.length;
+              extra.push(innerFn);
+              body.push(`a=_k[${fIdx}]._jitFactory?_k[${fIdx}]._jitFactory(_ctx):_vm.createClosure(_mod,${sfi.id},_ctx);`);
+            } else {
+              body.push(`a=_vm.createClosure(_mod,${sfi.id},_ctx);`);
+            }
             break;
           }
-          case "CloneObject": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=${sr}==null?{}:Object.assign({},${sr});`); break; }
+          case "CloneObject": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a={...${sr}};`); break; }
           case "CreateArrayFromIterable": body.push("a=Array.from(a);"); break;
           case "CreateRestParameter": body.push(`a=_args.slice(${arity});`); break;
           case "CreateUnmappedArguments": body.push("a=Array.from(_args);"); break;
@@ -2197,6 +2419,13 @@ export class GamecoreVM {
           case "ReThrow": body.push("throw a;"); blockTerminated = true; break;
           case "ThrowReferenceErrorIfHole": body.push(`if(a===_H)throw new ReferenceError(${cpExpr(a[0][1])}+" is not defined / TDZ");`); break;
           case "SetPendingMessage": body.push("{const _t=_pm;_pm=a;a=_t;}"); break;
+          case "SwitchOnGeneratorState": break;
+          case "SuspendGenerator":
+            body.push("try{_av=await _aw;_am=0;}catch(_ae){_av=_ae;_am=2;}");
+            break;
+          case "ResumeGenerator":
+            body.push("a=_av;");
+            break;
           case "CallRuntime": {
             const rtName = a[0][2], first = a[1][1], count = a[1][2], rargs = [];
             for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); rargs.push(x); }
@@ -2212,12 +2441,29 @@ export class GamecoreVM {
           case "InvokeIntrinsic": {
             const intr = ins._intr, first = a[1][1], count = a[1][2], iargs = [];
             for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); iargs.push(x); }
-            body.push(intr === "CopyDataProperties"
-              ? `a=_vm._copyData(${iargs[0] || "undefined"},${iargs[1] || "undefined"});`
-              : `a=_vm._copyDataExcl(${iargs[0] || "undefined"},[${iargs.slice(1).join(",")}]);`);
+            if (intr === "CopyDataProperties") {
+              body.push(`a=_vm._copyData(${iargs[0] || "undefined"},${iargs[1] || "undefined"});`);
+            } else if (intr === "CopyDataPropertiesWithExcludedPropertiesOnStack") {
+              body.push(`a=_vm._copyDataExcl(${iargs[0] || "undefined"},[${iargs.slice(1).join(",")}]);`);
+            } else if (intr === "AsyncFunctionEnter") {
+              body.push("a=_AO;");
+            } else if (intr === "AsyncFunctionAwaitUncaught" || intr === "AsyncFunctionAwaitCaught") {
+              body.push(`_aw=${iargs[1] || "undefined"};a=undefined;`);
+            } else if (intr === "AsyncFunctionResolve") {
+              body.push(`_ar=${iargs[1] || "undefined"};_ad=1;a=undefined;`);
+            } else if (intr === "AsyncFunctionReject") {
+              body.push(`_ar=${iargs[1] || "undefined"};_ad=2;a=undefined;`);
+            } else if (intr === "GeneratorGetResumeMode") {
+              body.push("a=_am;");
+            } else {
+              return bail();
+            }
             break;
           }
-          case "Return": body.push("return a;"); blockTerminated = true; break;
+          case "Return":
+            body.push(isAsync ? "if(_ad===2)throw _ar;return _ad===1?_ar:a;" : "return a;");
+            blockTerminated = true;
+            break;
           default: return bail();
         }
         if (blockTerminated) break;
@@ -2225,10 +2471,11 @@ export class GamecoreVM {
       if (straightLine) straightTerminated = blockTerminated;
     }
 
+    const retStmt = isAsync ? "if(_ad===2)throw _ar;return _ad===1?_ar:a;" : "return a;";
     if (straightLine) {
-      if (!straightTerminated) body.push("return a;");
+      if (!straightTerminated) body.push(retStmt);
     } else {
-      body.push("default:return a;}");
+      body.push(`default:${retStmt}}`);
       if (handlers.length > 0) {
         body.push("}catch(_e){if(_e&&(_e.__vmInternal||_e.isInfiniteLoop))throw _e;if(_hi<0)throw _e;a=_e;switch(_hi){");
         for (let h = 0; h < handlers.length; h++) {
@@ -2243,66 +2490,86 @@ export class GamecoreVM {
       body.push("}");
     }
 
-    const rawNtReg = (fn.incoming_reg && fn.incoming_reg < 0 && layout.reg_file_start !== undefined)
+    const rawNtReg = (!isAsync && fn.incoming_reg && fn.incoming_reg < 0 && layout.reg_file_start !== undefined)
       ? (layout.reg_file_start - fn.incoming_reg)
       : -1;
     const usesNt = rawNtReg >= 0 && rawNtReg < regLimit && usedRegs.has(rawNtReg);
 
-    const head = ['"use strict";', "const _g=_vm.globals;"];
-    if (cellArr.length > 0) {
-      const decls = [];
-      for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
-      head.push(`const ${decls.join(",")};`);
-    }
-    const sigParams = usesNt ? ["_ctx", "_clo", "_nt"] : ["_ctx", "_clo"];
-    if (usesArgs) sigParams.push("_args");
-    else for (let p = 0; p < arity; p++) sigParams.push(`p${p}`);
-    head.push(`return function(${sigParams.join(",")}){`);
     const locals = ["a"];
     if (usedRegs.size > 0) {
       for (const rIdx of [...usedRegs].sort((x, y) => x - y)) {
         locals.push(usesNt && rIdx === rawNtReg ? `r${rIdx}=_nt` : `r${rIdx}`);
       }
     }
+    if (isAsync) locals.push("_aw", "_av", "_am=0", "_ar", "_ad=0");
     if (usesPendingMsg) locals.push("_pm=_H");
     if (hasBackEdge) locals.push("_cs=_vm.onLoopBudget?100000:500000", "_sb=_cs", "_ts=0", "_ls=null");
     if (handlers.length > 0) locals.push("_hi=-1");
     if (!straightLine) locals.push(`_pc=${ipToBlock.get(zeroIp)}`);
-    head.push(`let ${locals.join(",")};`);
 
     try {
       const bodyStr = body.join("\n");
-      const isAnonDirect = !fn.name && !usesArgs && !usesNt && fn._allocs >= 3;
+      const cellHead = ['"use strict";', "const _g=_vm.globals;"];
+      if (cellArr.length > 0) {
+        const decls = [];
+        for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
+        cellHead.push(`const ${decls.join(",")};`);
+      }
       let compiled;
-      if (isAnonDirect) {
-        const directParams = [];
-        for (let p = 0; p < arity; p++) directParams.push(`p${p}`);
-        const pStr = directParams.join(",");
-        const fHead = ['"use strict";', "const _g=_vm.globals;"];
-        if (cellArr.length > 0) {
-          const decls = [];
-          for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
-          fHead.push(`const ${decls.join(",")};`);
+      if (modDirectCtx !== null) {
+        // 1-level direct native function for module-scope functions & class methods (zero wrapper, zero _callJit, zero 2-level PreParseData bloat)
+        const pStr = usesArgs
+          ? "..._args"
+          : Array.from({ length: arity }, (_, p) => `p${p}`).join(",");
+        const ntInit = usesNt ? "const _nt=new.target;" : "";
+        const lenDef = (usesArgs && arity > 0)
+          ? `Object.defineProperty(_f,"length",{value:${arity},configurable:true});`
+          : "";
+        const nameDef = fn.name
+          ? `Object.defineProperty(_f,"name",{value:${JSON.stringify(fn.name)},configurable:true});`
+          : "";
+        const dCode = cellHead.join("\n") +
+          `\nconst _f=${isAsync ? "async " : ""}function _clo(${pStr}){\n` +
+          `${ntInit}let _ctx=_octx,${locals.join(",")};\n` +
+          bodyStr + `\n};\n${lenDef}${nameDef}return _f;`;
+        const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", "_octx", dCode);
+        const directFn = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ, modDirectCtx);
+        fn._modDirect = directFn;
+        if (usesNt) {
+          compiled = usesArgs
+            ? function (_ctx, _clo, _nt, argArr) { return _nt !== undefined ? Reflect.construct(directFn, argArr, _nt) : directFn.apply(this, argArr); }
+            : function (_ctx, _clo, _nt, ...rest) { return _nt !== undefined ? Reflect.construct(directFn, rest, _nt) : directFn.apply(this, rest); };
+        } else {
+          compiled = usesArgs
+            ? function (_ctx, _clo, argArr) { return directFn.apply(this, argArr); }
+            : function (_ctx, _clo, ...rest) { return directFn.apply(this, rest); };
         }
-        fHead.push("return function(_octx){");
-        fHead.push(`return function _clo(${pStr}){`);
-        fHead.push(`let _ctx=_octx,${locals.join(",")};`);
-        const fCode = fHead.join("\n") + "\n" + bodyStr + "\n};\n};";
-        const outerFactory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", fCode);
-        const boundFactory = outerFactory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx);
+      } else if (!fn.name && !usesArgs && !usesNt) {
+        // Direct closure factory for anonymous callbacks (.map/.filter/.find/.forEach)
+        const pStr = Array.from({ length: arity }, (_, p) => `p${p}`).join(",");
+        const fCode = cellHead.join("\n") +
+          `\nreturn function(_octx){\nreturn ${isAsync ? "async " : ""}function _clo(${pStr}){\n` +
+          `let _ctx=_octx,${locals.join(",")};\n` +
+          bodyStr + "\n};\n};";
+        const outerFactory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", fCode);
+        const boundFactory = outerFactory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
         fn._jitFactory = boundFactory;
-        // Adapter for any wrapper closures created before this function reached JIT_THRESHOLD
-        compiled = function (_ctx, _clo, ...rest) {
-          return boundFactory(_ctx).apply(this, rest);
-        };
+        compiled = function (_ctx, _clo, ...rest) { return boundFactory(_ctx).apply(this, rest); };
       } else {
-        const code = head.join("\n") + "\n" + bodyStr + "\n};";
-        const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", code);
-        compiled = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx);
+        // 1-level compiled function for remaining unallocated / cold inner functions
+        const sigParams = usesNt ? ["_ctx", "_clo", "_nt"] : ["_ctx", "_clo"];
+        if (usesArgs) sigParams.push("_args");
+        else for (let p = 0; p < arity; p++) sigParams.push(`p${p}`);
+        const code = cellHead.join("\n") +
+          `\nreturn ${isAsync ? "async " : ""}function(${sigParams.join(",")}){\n` +
+          `let ${locals.join(",")};\n` +
+          bodyStr + "\n};";
+        const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", code);
+        compiled = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
       }
       fn._usesNt = usesNt;
       fn._jit = compiled;
-      // Both normal calls and constructor calls now execute compiled JS; evict decoded IR arrays to reclaim heap.
+      // Both normal calls, async calls, and constructor calls now execute compiled JS; evict decoded IR arrays to reclaim heap.
       fn.ins = null;
       fn._offMap = null;
       return compiled;
@@ -2313,5 +2580,24 @@ export class GamecoreVM {
       fn._noJit = true;
       return null;
     }
+  }
+
+  /**
+   * Eagerly JIT-compile loaded functions matching `predicate(mod, fn)` (or all loaded functions
+   * when omitted) at startup so mid-battle actions don't pay first-use compile spikes.
+   */
+  precompile(predicate = null) {
+    if (this._jitDisabled) return 0;
+    let count = 0;
+    for (const mod of this.modules.values()) {
+      if (!mod.fnMap) continue;
+      for (const fn of mod.fnMap.values()) {
+        if (!fn.ins || !fn.ins.length || fn._jit || fn._noJit) continue;
+        if (!fn._prepared) this.prepareFn(fn, mod.ir.layout);
+        if (predicate && !predicate(mod, fn)) continue;
+        if (this.compileFn(mod, fn)) count++;
+      }
+    }
+    return count;
   }
 }

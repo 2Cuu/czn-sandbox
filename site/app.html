@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.3.1">
+<meta name="czn-build" content="0.3.2">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.3.1"></script><script src="relay.js?v=0.3.1"></script>
+<script src="browser-setup.js?v=0.3.2"></script><script src="relay.js?v=0.3.2"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.3.1"></script>
-<script src="static/fx.js?v=0.3.1"></script>
-<script src="static/audio.js?v=0.3.1"></script>
-<script src="static/csbui.js?v=0.3.1"></script>
-<script src="static/hand.js?v=0.3.1"></script>
-<script src="static/linkfx.js?v=0.3.1"></script>
-<script src="static/ghud.js?v=0.3.1"></script>
-<script src="static/bxui.js?v=0.3.1"></script>
-<script src="static/teamui.js?v=0.3.1"></script>
-<script src="static/pieceui.js?v=0.3.1"></script>
-<script src="static/potui.js?v=0.3.1"></script>
-<script src="static/deckui.js?v=0.3.1"></script>
-<script src="static/pickui.js?v=0.3.1"></script>
-<script src="static/mobhud.js?v=0.3.1"></script>
-<script src="static/stageui.js?v=0.3.1"></script>
-<script src="static/compare.js?v=0.3.1"></script>
-<script src="static/labui.js?v=0.3.1"></script>
-<script src="static/stage_gl.js?v=0.3.1"></script>
-<script src="static/stage_scene.js?v=0.3.1"></script>
+<script src="static/postfx.js?v=0.3.2"></script>
+<script src="static/fx.js?v=0.3.2"></script>
+<script src="static/audio.js?v=0.3.2"></script>
+<script src="static/csbui.js?v=0.3.2"></script>
+<script src="static/hand.js?v=0.3.2"></script>
+<script src="static/linkfx.js?v=0.3.2"></script>
+<script src="static/ghud.js?v=0.3.2"></script>
+<script src="static/bxui.js?v=0.3.2"></script>
+<script src="static/teamui.js?v=0.3.2"></script>
+<script src="static/pieceui.js?v=0.3.2"></script>
+<script src="static/potui.js?v=0.3.2"></script>
+<script src="static/deckui.js?v=0.3.2"></script>
+<script src="static/pickui.js?v=0.3.2"></script>
+<script src="static/mobhud.js?v=0.3.2"></script>
+<script src="static/stageui.js?v=0.3.2"></script>
+<script src="static/compare.js?v=0.3.2"></script>
+<script src="static/labui.js?v=0.3.2"></script>
+<script src="static/stage_gl.js?v=0.3.2"></script>
+<script src="static/stage_scene.js?v=0.3.2"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.3.1">
+<link rel="stylesheet" href="static/app.css?v=0.3.2">
 </head>
 <body>
 <div id="app">
@@ -572,15 +572,26 @@ async function logApi(path, body){
   if(S && S.log && S.log_gen === j.log_gen && S.log.length >= j.log_from){ j.log = S.log.slice(0, j.log_from).concat(j.log); return j; }
   return await api("api/state");
 }
-// B24 / B56b stage select: the PC menu (static/stageui.js) sets the hidden #node and starts a battle there
-// B26: custom fights (cu:...) are not in the menu list; give the hidden select an option for one
+// B24 / B56b stage select: the PC menu (static/stageui.js) sets the hidden #node and starts a battle there.
+// Keep known stage IDs in a JS Set and store only the active stage option in the hidden <select id="node">
+// instead of creating thousands of hidden <optgroup>/<option> DOM nodes at boot.
+const META_NODE_IDS = new Set();
+const _DYN_NODE_RE = /^cu:|^hs:.+:[12]:s[1-3]$|^ea:[^:]+:ac=[0-9.\-]+$|^nd:[^:]+:m=[0-9.]+$|^(?:gr|gh):[^:]+:2:b=[0-9]$/;
+function isNodeKnown(key){
+  if(!key) return false;
+  if(META_NODE_IDS.has(key) || _DYN_NODE_RE.test(key)) return true;
+  const sel = $("#node");
+  return Boolean(sel && sel.value === key);
+}
+function setNodeValue(key){
+  const sel = $("#node");
+  if(!sel || !key) return;
+  if(sel.value === key && sel.options.length === 1) return;
+  sel.innerHTML = `<option value="${esc(key)}" selected>${esc(key)}</option>`;
+  sel.value = key;
+}
 function nodeOption(key){
-  const hs = /^hs:.+:[12]:s[1-3]$/.test(key || "");      // B143: a Hyperspace stage + picked singularity
-  const ea = /^ea:[^:]+:ac=[0-9.\-]+$/.test(key || "");   // B144: a Monster Arena main battle + arena cards
-  const nd = /^nd:[^:]+:m=[0-9.]+$/.test(key || "");        // B221: a Nebula Distortion tier + difficulty modifiers
-  const gr = /^(?:gr|gh):[^:]+:2:b=[0-9]$/.test(key || ""); // B261: a Great Rift / Hunt Rearguard + its bonus turns
-  if(!(/^cu:/.test(key || "") || hs || ea || nd || gr) || [...$("#node").options].some(o => o.value === key)) return;
-  const o = document.createElement("option"); o.value = key; o.textContent = hs ? "Hyperspace + singularity" : ea ? "Monster Arena + arena cards" : nd ? "Nebula Distortion + modifiers" : gr ? "Great Rift Rearguard + bonus turns" : "Custom fight"; $("#node").appendChild(o);
+  if(key && _DYN_NODE_RE.test(key)) META_NODE_IDS.add(key);
 }
 function stageLabel(){ const k = $("#node").value, t = META ? STAGEUI.label(k, META) : k; $("#stageName").textContent = t; $("#stageBtn").title = `${t} (${k}) — click to choose another stage`; }
 async function openStages(){
@@ -588,8 +599,8 @@ async function openStages(){
   await Promise.all([new Promise(r => requestAnimationFrame(r)), typeof ensureMeta === "function" ? ensureMeta() : null]);
   await STAGEUI.open(board, META, $("#node").value, key => {
     nodeOption(key);
-    if(![...$("#node").options].some(o => o.value === key)){ $("#err").textContent = "Unknown stage " + key; return; }
-    $("#node").value = key; stageLabel(); stageDlg.close(); console.info("[stage] new battle on", key); newBattle();
+    if(!isNodeKnown(key)){ $("#err").textContent = "Unknown stage " + key; return; }
+    setNodeValue(key); stageLabel(); stageDlg.close(); console.info("[stage] new battle on", key); newBattle();
   });
 }
 async function newBattle(keepSeed, opts){
@@ -4369,7 +4380,7 @@ function paintPile(){
   $("#pileCards").innerHTML = list.length ? list.map(c => cardHtml(Object.assign({}, c, {playable: true, unplayable: false}), false)).join("")
                                           : `<span class="mut">empty</span>`;
 }
-$("#pileDlg").addEventListener("close", () => { hideTip(); document.body.appendChild($("#tip")); });
+$("#pileDlg").addEventListener("close", () => { hideTip(); document.body.appendChild($("#tip")); $("#pileCards").innerHTML = ""; });
 // team editor
 function LIM(){ return (META && META.limits) || {level: 62, partner_level: 60, friendship: 40}; }
 // B40 (U81): hide / show the side panel; remembered in localStorage czn.side; key "\\"
@@ -4456,7 +4467,7 @@ function setupNormalize(o){
 function setupApply(o){
   team = JSON.parse(JSON.stringify(o.team)); renderSlots();
   nodeOption(o.node);
-  if(o.node && [...$("#node").options].some(x => x.value === o.node)){ $("#node").value = o.node; stageLabel(); }
+  if(o.node && isNodeKnown(o.node)){ setNodeValue(o.node); stageLabel(); }
   if(o.seed != null && isFinite(+o.seed)) $("#seed").value = +o.seed;
   if(o.crit_mode) $("#crit").value = o.crit_mode;
   if(o.dummy != null) $("#dummy").checked = !!o.dummy;
@@ -4574,7 +4585,7 @@ async function setupImport(){
       return;
     }
     const o = await setupDecode(raw);
-    if(o && o.node && ![...$("#node").options].some(x => x.value === o.node) && typeof ensureMeta === "function") await ensureMeta();
+    if(o && o.node && !isNodeKnown(o.node) && typeof ensureMeta === "function") await ensureMeta();
     setupApply(o); setupSave(); ioDlg.close();
     await newBattle(true);
   }catch(e){ msg.style.color = "#ff8080"; msg.textContent = "Could not load: " + (e && e.message || e); }
@@ -4645,6 +4656,7 @@ $("#pick").addEventListener("cancel", ev => {
   if(actType === "start_pick" || actType === "end"){ ev.preventDefault(); return; }
   ev.preventDefault(); pickCancel();
 });
+$("#pick").addEventListener("close", () => { $("#pickOpts").innerHTML = ""; });
 function pickConfirm(){
   const p = S && S.pending; if(!p) return;
   const a = Object.assign({}, p.action); a.picks = (a.picks || []).concat([PICK.sel.slice()]);
@@ -5251,16 +5263,16 @@ function openSetup(){ if(typeof window.openBrowserSetup === "function") window.o
 let META_P = null;
 function applyMeta(meta){
   META = meta;
+  META_NODE_IDS.clear();
+  for(const n of META.nodes || []) META_NODE_IDS.add(n.id);
+  for(const c of META.sims || []){
+    for(const g of c.groups || []){
+      for(const l of g.levels || []) META_NODE_IDS.add(l.id);
+    }
+  }
   const curNode = (S && S.replay && S.replay.config && S.replay.config.node) || $("#node").value || "";
-  // stages grouped like the game's map: difficulty → chapter, in chapter order (domain/roster.py)
-  const groups = []; for(const n of META.nodes){ const g = `${n.difficulty} · ${n.chapter_name}`;
-    if(!groups.length || groups[groups.length - 1].g !== g) groups.push({g, list:[]}); groups[groups.length - 1].list.push(n); }
-  $("#node").innerHTML = groups.map(G => `<optgroup label="${esc(G.g)}">` + G.list.map(n =>
-    `<option value="${n.id}" ${n.id===curNode?'selected':''}>${esc((n.code || "").toUpperCase())}${n.name ? " — " + esc(n.name) : ""}</option>`).join("") + `</optgroup>`).join("")
-    // B24: the Simulation contents (sim:<simulation_content_list id>), one option per difficulty
-    + (META.sims || []).map(c => c.groups.map(g => `<optgroup label="${esc(c.title + " · " + g.title)}">` + g.levels.map(l =>
-      `<option value="${l.id}" ${l.id===curNode?'selected':''}>${esc(g.title)} — ${l.label ? esc(l.label) : "Lv " + l.difficulty}</option>`).join("") + `</optgroup>`).join("")).join("");
-  nodeOption(curNode); if(/^cu:|^hs:.+:s[1-3]$|^ea:.+:ac=|^nd:.+:m=|^(?:gr|gh):.+:b=/.test(curNode)) $("#node").value = curNode;
+  nodeOption(curNode);
+  if(curNode) setNodeValue(curNode);
   stageLabel();
   renderSlots();
 }
@@ -5303,7 +5315,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.1"), import("./rigby-adapter.mjs?v=0.3.1")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.2"), import("./rigby-adapter.mjs?v=0.3.2")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");
@@ -5320,8 +5332,8 @@ function bootNotify(phase, detail, ratio){
     const c = st.replay.config, same = !saved || (JSON.stringify(c.team) === JSON.stringify(saved.team) && c.node === saved.node);
     $("#fixseed").checked = !!lsGet("czn.fixseed");
     team = JSON.parse(JSON.stringify(c.team));
-    $("#node").innerHTML = `<option value="${esc(c.node)}" selected>${esc(c.node)}</option>`
-      + (saved && saved.node && saved.node !== c.node ? `<option value="${esc(saved.node)}">${esc(saved.node)}</option>` : "");
+    setNodeValue(c.node);
+    if(saved && saved.node) META_NODE_IDS.add(saved.node);
     stageLabel();
     $("#seed").value = c.seed; $("#crit").value = c.crit_mode; $("#dummy").checked = c.dummy; $("#stress").checked = c.stress !== false; $("#rage").checked = !!c.rage; $("#preset").checked = !!c.preset;
     const metaP = ensureMeta();
@@ -5333,7 +5345,7 @@ function bootNotify(phase, detail, ratio){
     };
     bootNotify("scene", "Loading battle arena & stage assets…");
     if(saved && !same){
-      if(saved.node && ![...$("#node").options].some(x => x.value === saved.node)) await metaP;
+      if(saved.node && !isNodeKnown(saved.node)) await metaP;
       setupApply(saved);
       await newBattle(true, {deferIntro: true});
       if(!S){

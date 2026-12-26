@@ -125,6 +125,7 @@ const HAND = (() => {
     if(H.ext){ if(!H.dirty) H.last = now(); H.dirty = true; return; }
     if(!H.raf){ H.last = now(); H.raf = requestAnimationFrame(frame); }
   }
+  const SNAP_PROPS = [["x", .35], ["y", .35], ["s", .002], ["r", .02]];
   function step(t){
     const B = $("#board"); if(!B) return false;
     const g = geo();
@@ -149,7 +150,8 @@ const HAND = (() => {
         moving = true; updated = true;
       } else if(o.st !== ST.GONE){
         const sp = o.speed * o.boost, alpha = dt > 0 ? 1 - Math.exp(-sp * dt) : 0;
-        for(const [p, th] of [["x", .35], ["y", .35], ["s", .002], ["r", .02]]){
+        for(let pi = 0; pi < 4; pi++){
+          const p = SNAP_PROPS[pi][0], th = SNAP_PROPS[pi][1];
           const d = o.tgt[p] - o.cur[p];
           if(Math.abs(d) > th){ const dv = d * alpha; o.cur[p] = Math.abs(dv) >= Math.abs(d) ? o.tgt[p] : o.cur[p] + dv; moving = true; updated = true; }
           else if(o.cur[p] !== o.tgt[p]){ o.cur[p] = o.tgt[p]; updated = true; }
@@ -175,8 +177,10 @@ const HAND = (() => {
     if(big !== o.big){ o.big = big; o.el.classList.toggle("big", big); }
     const base = big ? BIG : SMALL, f = 436 * o.cur.s * g.k / base;
     const X = g.X(o.cur.x), Y = g.Y(o.cur.y);
-    o.el.style.transform = `translate(${(X - base / 2).toFixed(1)}px,${(Y - base * 0.76).toFixed(1)}px) rotate(${o.cur.r.toFixed(2)}deg) scale(${f.toFixed(4)})`;
-    o.el.style.zIndex = o.tw && o.tw.z != null ? o.tw.z : o.tgt.z;
+    const tf = `translate(${(X - base / 2).toFixed(1)}px,${(Y - base * 0.76).toFixed(1)}px) rotate(${o.cur.r.toFixed(2)}deg) scale(${f.toFixed(4)})`;
+    if(tf !== o._lastTf){ o._lastTf = tf; o.el.style.transform = tf; }
+    const z = o.tw && o.tw.z != null ? o.tw.z : o.tgt.z;
+    if(z !== o._lastZ){ o._lastZ = z; o.el.style.zIndex = z; }
   }
   function snapAll(){ for(const o of H.cards.values()){ if(o.tw || o.wait) continue; Object.assign(o.cur, {x: o.tgt.x, y: o.tgt.y, s: o.tgt.s, r: o.tgt.r}); apply(o, geo()); } }
 

@@ -135,9 +135,10 @@ const PIECEUI = (() => {
     if(advOpen) ensureAdvSeeded();
     if(impOpen) refreshSheet();
     host = board; board.className = "sx bx"; board.innerHTML = `<div class="sx-nav bx-navcol"></div><div class="sx-mid"></div><div class="sx-det"></div>`;
+    BX.clearOnClose(board, () => { if(host === board) host = null; });
     if(!txt.ui_piece_category_1) try{ txt = await CSB.text(["ui_piece_category_1", "ui_piece_category_2", "ui_piece_category_3", "ui_piece_category_4",
       "ui_piece_category_5", "ui_piece_category_6", "ui_piece_reinforce_option", "ui_piece_making_set", "ui_stat"]); } catch(e){ txt = {}; }
-    render();
+    if(host === board) render();
   }
   function pick(k){ if(sel === k) sel = 0; else { sel = k; subSel = 0; } log("select slot", sel); render(); }
   function setCounts(){ const cnt = {}; (member().fragments || []).forEach(f => { if(f.set) cnt[f.set] = (cnt[f.set] || 0) + 1; }); return cnt; }

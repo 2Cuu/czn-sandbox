@@ -1,9 +1,9 @@
 // Playable roster and stage menu builders (playable combatants, story stages,
 // simulation menu, challenge menu: Tower, Hyperspace, Arena, Trials, FSO, ND, Great Rift).
 
-import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.3.1';
-import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.3.1';
-import * as S from './stages.mjs?v=0.3.1';
+import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.3.2';
+import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.3.2';
+import * as S from './stages.mjs?v=0.3.2';
 
 const T_BASE = 'char_base@char_base';
 const T_COMBATANT = 'char_base@char_combatant';
@@ -138,6 +138,15 @@ function battleMissionStages(cat) {
   );
   const keyed = chapters.filter(r => r.link_story_map_node_key).map(r => [r.link_story_map_node_key, r]);
   keyed.sort((a, b) => b[0].length - a[0].length);
+  const keyedByHead = new Map();
+  for (const pair of keyed) {
+    const k = pair[0];
+    const ui = k.indexOf('_');
+    const head = ui >= 0 ? k.slice(0, ui) : k;
+    let arr = keyedByHead.get(head);
+    if (!arr) { arr = []; keyedByHead.set(head, arr); }
+    arr.push(pair);
+  }
   const monNames = new Map(), fightCache = new Map(), tierCache = new Map();
   const out = [];
   for (const n of cat.rows(T_NODE)) {
@@ -146,7 +155,9 @@ function battleMissionStages(cat) {
     const sim = cat.row('story_map_simulation', link);
     if (!sim) continue;
     const nid = n.id;
-    const ch = keyed.find(([k]) => nid.startsWith(k + '_'))?.[1] || null;
+    const ui = nid.indexOf('_');
+    const head = ui >= 0 ? nid.slice(0, ui) : nid;
+    const ch = (keyedByHead.get(head) || []).find(([k]) => nid.startsWith(k + '_'))?.[1] || null;
     const diff = nid.includes('_abyss_') ? 'Abyss' : nid.includes('_hard_') ? 'Hard' : 'Normal';
     const chName = ch ? (cat.text(ch.name || '') || '') : '';
     const code = cat.text(n.code_title || '') || '';
@@ -381,9 +392,38 @@ function simMonsters(cat, listRow) {
   return out;
 }
 
+function leadMeta(cat, stageType, compId, monsters) {
+  if (!monsters || !monsters.length) return {};
+  const isBossStage = stageType === 'STAGE_TYPE_BOSS';
+  const comp = cat.row(isBossStage ? S.T_BOSS : S.T_WAVE, compId || '') || {};
+  const leadId = isBossStage ? (comp.target_link_monster_id || '') : (comp.link_monster_id || '');
+  let idx = (leadId && leadId !== 'none') ? monsters.findIndex(m => m.id === leadId) : -1;
+  if (idx < 0) {
+    for (let i = monsters.length - 1; i >= 0; i--) {
+      if (monsters[i].grade === 'GRADE_BOSS') { idx = i; break; }
+    }
+  }
+  if (idx < 0) idx = 0;
+  const lead = monsters[idx];
+  const out = {};
+  if (idx > 0) out.lead_idx = idx;
+  if ((isBossStage || lead.grade === 'GRADE_BOSS') && lead.model) {
+    const crop = `face/mob/portrait_boss_crop_${lead.portrait || lead.model}.sct`;
+    if (cat.exists(crop)) out.boss_art = crop;
+  }
+  return out;
+}
+
 export function simulationMenu(cat) {
   if (cat.extras._simMenu) return cat.extras._simMenu;
-  const rows = cat.rows(S.T_SIM_LIST);
+  const rowsByKey = new Map();
+  for (const r of cat.rows(S.T_SIM_LIST)) {
+    const ui = r.id.lastIndexOf('_');
+    const k = ui >= 0 ? r.id.slice(0, ui) : r.id;
+    let a = rowsByKey.get(k);
+    if (!a) { a = []; rowsByKey.set(k, a); }
+    a.push(r);
+  }
   const cats = cat.rows(S.T_SIM_CAT);
   const defs = cat.rows(S.T_SIM_DEF).slice().sort((a, b) => intNum(a.sort) - intNum(b.sort));
   const out = [];
@@ -393,17 +433,17 @@ export function simulationMenu(cat) {
     const groups = [];
     for (const c of cands) {
       const lk = c.link_simulation_content_list_key || '';
-      const ents = rows.filter(r => {
-        const ui = r.id.lastIndexOf('_');
-        return (ui >= 0 ? r.id.slice(0, ui) : r.id) === lk;
-      }).sort((a, b) => intNum(a.difficulty) - intNum(b.difficulty));
-      if (!ents.length) continue;
+      const rawEnts = rowsByKey.get(lk);
+      if (!rawEnts || !rawEnts.length) continue;
+      const ents = rawEnts.slice().sort((a, b) => intNum(a.difficulty) - intNum(b.difficulty));
       const title = cat.text(ents[0].title || '') || lk;
+      const monsters = simMonsters(cat, ents[0]);
       groups.push({
         id: c.id, key: lk, title,
         icon: ents[0].btn_icon_name || '',
         stage_type: ents[0].stage_type,
-        monsters: simMonsters(cat, ents[0]),
+        monsters,
+        ...leadMeta(cat, ents[0].stage_type, ents[0].stage_1_multiple_link, monsters),
         levels: ents.map(r => ({
           id: S.SIM_PREFIX + r.id,
           difficulty: intNum(r.difficulty),
@@ -457,10 +497,13 @@ export function challengeMenu(cat) {
     id: key, difficulty: n, label, tier,
     lv: tierLv(cat, tier, false, tierCache), ps: null,
   });
-  const grp = (gid, title, section, stageType, comp, levels, { sub = '', rule = '', desc = '', ...rest } = {}) => ({
-    id: gid, key: gid, title, section, icon: '', stage_type: stageType,
-    monsters: mons(stageType, comp), levels, sub, rule, desc, ...rest,
-  });
+  const grp = (gid, title, section, stageType, comp, levels, { sub = '', rule = '', desc = '', ...rest } = {}) => {
+    const monsters = mons(stageType, comp);
+    return {
+      id: gid, key: gid, title, section, icon: '', stage_type: stageType,
+      monsters, ...leadMeta(cat, stageType, comp, monsters), levels, sub, rule, desc, ...rest,
+    };
+  };
   const content = (cid, title, subTitle, lvName, groups) => ({
     id: cid, title, sub_title: subTitle, banner: '', thumb: '', sec: 'Game Modes',
     lv_name: lvName, groups,
@@ -513,6 +556,12 @@ export function challengeMenu(cat) {
     keys.push(...extra);
     const sea = new Map();
     for (const s of seasons) { const k = clk(s); if (k) sea.set(k, s); }
+    const rowsByGroup = new Map();
+    for (const r of rows) {
+      let a = rowsByGroup.get(r.group);
+      if (!a) { a = []; rowsByGroup.set(r.group, a); }
+      a.push(r);
+    }
     const gs = [];
     for (const k of keys) {
       const s = sea.get(k) || {};
@@ -525,8 +574,7 @@ export function challengeMenu(cat) {
         title = m1 ? `Twilight ${Number(m1[1])}` : m2 ? `Twilight Season ${Number(m2[1])}` : (sid || k);
       }
       const rule = [1, 2, 3].map(i => plain(cat.text(s[`singularity_${i}_desc`] || '') || '')).filter(Boolean).join(' / ');
-      for (const r of rows) {
-        if (r.group !== k) continue;
+      for (const r of rowsByGroup.get(k) || []) {
         const lv = [1, 2]
           .filter(n => r[`team_${n}_stage_multiple_link`] && r[`team_${n}_stage_multiple_link`] !== 'none')
           .map(n => lvl(`${S.HS_PREFIX}${r.id}:${n}`, `Team ${n}`, r[`team_${n}_link_tier_monster_stat_id`], n));
@@ -618,14 +666,19 @@ export function challengeMenu(cat) {
   if (cat.hasTable(S.T_FSO_LIST) && cat.hasTable(S.T_FSO_DEF)) {
     const egoNm = { RED: 'love', GREEN: 'norms', BLUE: 'narcissism', ORANGE: 'instinct', PURPLE: 'creed' };
     const defs = cat.rows(S.T_FSO_DEF).slice().sort((a, b) => cmpStr(b.id, a.id));
-    const rows = cat.rows(S.T_FSO_LIST);
+    const fsoByDef = new Map();
+    for (const r of cat.rows(S.T_FSO_LIST)) {
+      const k = r.link_remnants_boss_penalty_define_id || '';
+      let a = fsoByDef.get(k); if (!a) { a = []; fsoByDef.set(k, a); }
+      a.push(r);
+    }
     const gs = [];
     for (let i = 0; i < defs.length; i++) {
       const d = defs[i];
       const n = Number(d.id.slice(-3).replace(/\D/g, '') || 0);
       const mt = d.max_turn;
       const sec = `Season ${n - 1}` + (i === 0 ? ' · current' : '') + (mt ? ` · ${mt} turns` : '');
-      const dr = rows.filter(r => r.link_remnants_boss_penalty_define_id === d.id).sort((a, b) => intNum(a.sort) - intNum(b.sort));
+      const dr = (fsoByDef.get(d.id) || []).slice().sort((a, b) => intNum(a.sort) - intNum(b.sort));
       for (const r of dr) {
         let info;
         try { info = S.fsoInfo(cat, r); } catch (_) { continue; }

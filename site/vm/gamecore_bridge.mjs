@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.1";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.1";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.1";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.1";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.1";
-import { runReplaySummary } from "./replay.mjs?v=0.3.1";
-import { enrichLiveCardNumbersNative, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.1";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.1";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.2";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.2";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.2";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.2";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.2";
+import { runReplaySummary } from "./replay.mjs?v=0.3.2";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.2";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.2";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -190,7 +190,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.1";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.2";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -384,6 +384,7 @@ export class GamecoreBridge {
       loadIR,
       roTable,
       roOffset: this.jbinArch === "arm64" ? 8 : 0,
+      eagerJit: true,
       globals: { ContentError, ResourceError, GameResDB: gameResDB, GameConstants: null, logger, console: vmConsole, structuredClone: fastClone },
       virtualModules: {
         "data/resdb.js": { GameResDB: gameResDB, default: gameResDB },
@@ -726,6 +727,21 @@ export class GamecoreBridge {
       STAT_TYPE, CARD_PLACE, TALENT: battleEnums.TALENT || null, LogicState, SEED_TYPE,
       CS_ORIGIN, MATHSIGN, BATTLE_STEP_TYPE,
     };
+    // Pre-warm core combat DB tables and native ToolTip module at boot so the first
+    // battle and mid-combat turns never pay lazy DB-parse or bytecode-compile stalls.
+    const WARM_DB_TABLES = [
+      "card", "monster_card", "skill_eff", "cs", "condition", "condition_control",
+      "cond_card", "cond_unit", "tooltip", "battle", "monster", "monster_pattern_set",
+      "monster_pattern", "monster_pattern_card", "char_base", "char_combatant",
+      "powerstep_define", "model_define", "stage_component", "wave_mode_stage_component",
+      "boss_mode_stage_component", "battle_custom_finish", "keyword_list",
+      "r_spark", "card_r_spark",
+    ];
+    for (const t of WARM_DB_TABLES) gameResDB._ensure(t);
+    try { ensureToolTip(this); } catch (_) { /* optional tooltip module */ }
+    // Eagerly JIT-compile all loaded gamecore + tooltip functions during startup so mid-battle turns
+    // never suffer first-use compile spikes, and release decoded bytecode IR arrays immediately.
+    if (typeof vm.precompile === "function") vm.precompile();
     this.ready = true;
     emitProgress("gamecore_done", `Build ${this.build} local engine ready (${this.irCache.size} modules loaded)`);
     return this.info();
@@ -3237,6 +3253,8 @@ export class GamecoreBridge {
       try { simInst = this._cloneSimInst(this._CardProc.captureSimInstanceState(wt)); }
       catch (err) { simInst = null; this._recordWarning("snap_capture", err?.message || err); }
     }
+    const monVisualByVm = new Map();
+    for (const [k, v] of this._monVisualByVm) monVisualByVm.set(k, { ...v });
     return {
       battle: fastClone(wt.battle),
       stage: bsw?.battle_stage ? fastClone(bsw.battle_stage) : null,
@@ -3295,7 +3313,7 @@ export class GamecoreBridge {
         monVmToUi: new Map(this.monVmToUi),
         monUiToVm: new Map(this.monUiToVm),
         monSpecByVm: new Map(this.monSpecByVm),
-        monVisualByVm: new Map([...this._monVisualByVm.entries()].map(([k, v]) => [k, { ...v }])),
+        monVisualByVm,
         warnLen: this._diag?.warnings?.length ?? 0,
       },
     };
@@ -3400,7 +3418,11 @@ export class GamecoreBridge {
     this.monVmToUi = new Map(br.monVmToUi);
     this.monUiToVm = new Map(br.monUiToVm);
     this.monSpecByVm = new Map(br.monSpecByVm);
-    this._monVisualByVm = new Map([...(br.monVisualByVm || new Map()).entries()].map(([k, v]) => [k, { ...v }]));
+    const mv = new Map();
+    if (br.monVisualByVm) {
+      for (const [k, v] of br.monVisualByVm) mv.set(k, { ...v });
+    }
+    this._monVisualByVm = mv;
     if (restoreWarnings && this._diag?.warnings && this._diag.warnings.length > br.warnLen) {
       this._diag.warnings.length = br.warnLen;
     }
@@ -3522,7 +3544,7 @@ export class GamecoreBridge {
       } else {
         try {
           wt.turnEndHpPreviewing = true;
-          await this.performAction({ type: "end" }, { _replaying: true });
+          await this.performAction({ type: "end" }, { _replaying: true, _skipState: true });
           const hpEnd = readPartyHp();
           out.party_damage = Math.max(0, hp0 - hpEnd);
         } catch (_) {}
@@ -4434,7 +4456,7 @@ export class GamecoreBridge {
     return base;
   }
 
-  _cardView(cardId) {
+  _cardView(cardId, viewCtx = null) {
     const b = this.wt.battle;
     const c = b.cardMap[cardId];
     if (!c) return null;
@@ -4447,8 +4469,10 @@ export class GamecoreBridge {
     const baseCost = this._cardBaseCost(c, row, cost);
     // CRITICAL: card.db uses `target_for_ui` (e.g. TARGET_SELECTED_MONSTER vs TARGET_NONE)
     const tgtType = String(row.target_for_ui || "TARGET_NONE");
-    const aliveMons = b.monsters.filter((m) => this._isMonAlive(m)).map((m) => this.monVmToUi.get(Number(m.id)));
     const needsTarget = this._needsMonsterTarget(tgtType);
+    const aliveMons = needsTarget
+      ? (viewCtx?.aliveMons ? viewCtx.aliveMons.slice() : b.monsters.filter((m) => this._isMonAlive(m)).map((m) => this.monVmToUi.get(Number(m.id))))
+      : [];
     const liveTalents = this._cardTalents(c, row);
 
     const hasUnplayable = liveTalents.includes("TALENT_UNPLAYABLE");
@@ -4457,7 +4481,9 @@ export class GamecoreBridge {
       : !Boolean(c.unusable || c.banned);
     const isPlayable = Boolean(isAvailable && !hasUnplayable && !c.unusable && !c.banned);
     const unplayable = !isPlayable;
-    const inHand = Array.isArray(b.deck_info?.hand) && b.deck_info.hand.includes(Number(c.id));
+    const inHand = viewCtx?.handSet
+      ? viewCtx.handSet.has(Number(c.id))
+      : (Array.isArray(b.deck_info?.hand) && b.deck_info.hand.includes(Number(c.id)));
     // Native wt.checkCards() sets c.available = false on hand cards that cannot be played (including AP checks),
     // while leaving it unset/true for cards with native under-energy cast rules (e.g. Haru E2+ Anchor Shot).
     const costOk = inHand ? (c.available !== false) : (cost <= Number(b.energy ?? 0) || baseCost < 0);
@@ -4503,7 +4529,7 @@ export class GamecoreBridge {
     let valueAdds = null;
     let countAdds = null;
     let condStacks = null;
-    const mergedStatuses = this._extractStatuses(c);
+    const mergedStatuses = this._extractStatuses(c, viewCtx?.csBuckets ?? null);
     if (Array.isArray(c.continueSkill) && c.continueSkill.length && b.csMap) {
       const haveCs = new Set(mergedStatuses.map((s) => s.cs_id));
       for (const csKey of c.continueSkill) {
@@ -4641,7 +4667,11 @@ export class GamecoreBridge {
       cook: di.cook || [],
       removed: this._removedCardIds(),
     };
-    const cards = (map[name] || []).map((id) => this._cardView(id)).filter(Boolean);
+    const b = this.wt.battle;
+    const aliveMons = b.monsters.filter((m) => this._isMonAlive(m)).map((m) => this.monVmToUi.get(Number(m.id)));
+    const handSet = new Set(Array.isArray(b.deck_info?.hand) ? b.deck_info.hand.map(Number) : []);
+    const viewCtx = { aliveMons, handSet, csBuckets: this._buildCsBuckets() };
+    const cards = (map[name] || []).map((id) => this._cardView(id, viewCtx)).filter(Boolean);
     if (name === "draw") cards.sort((a, b) => (a.cost - b.cost) || String(a.name || "").localeCompare(String(b.name || "")));
     return cards;
   }
@@ -4788,7 +4818,10 @@ export class GamecoreBridge {
       };
     });
 
-    const hand = b.deck_info.hand.map((id) => this._cardView(id)).filter(Boolean);
+    const aliveMons = b.monsters.filter((m) => this._isMonAlive(m)).map((m) => this.monVmToUi.get(Number(m.id)));
+    const handSet = new Set((b.deck_info.hand || []).map(Number));
+    const cardViewCtx = { aliveMons, handSet, csBuckets };
+    const hand = b.deck_info.hand.map((id) => this._cardView(id, cardViewCtx)).filter(Boolean);
     const fullLog = this.log;
     const k = (logFrom != null && Number(logGen) === this.logGen)
       ? Math.max(0, Math.min(Number(logFrom), fullLog.length))

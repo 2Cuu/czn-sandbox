@@ -385,6 +385,16 @@ const STAGEUI = (() => {
 
   async function open(b, meta, current, pick){
     M = meta; onPick = pick; board = b; cur = keyFrom(current || "");
+    const dlg = b && b.closest && b.closest("dialog");
+    if(dlg && !dlg._sxCleanBound){
+      dlg._sxCleanBound = true;
+      dlg.addEventListener("close", () => {
+        stopCuFaces();
+        if(board) board.innerHTML = "";
+        E = null;
+        flat = [];
+      });
+    }
     build();
     const at = locate(cur) || {group: "story:Normal", key: ""};
     if(/^gh:/.test(at.key) && grModeFilter === "challenge") grModeFilter = "all";
@@ -434,16 +444,17 @@ const STAGEUI = (() => {
     return r;
   }
   function simRow(parent, c, g, G, opts = {}){
-    const boss = g.stage_type === "STAGE_TYPE_BOSS", m0 = g.monsters[0] || {};
+    const boss = g.stage_type === "STAGE_TYPE_BOSS", m0 = g.monsters[g.lead_idx ?? 0] || g.monsters[0] || {};
+    const bossArt = g.boss_art || (boss && m0.model ? `face/mob/portrait_boss_crop_${m0.portrait || m0.model}.sct` : "");
     const on = g.levels.some(l => l.id === sel.key);
     const r = add(parent, "div", "sx-row sx-simrow" + (on ? " on" : ""));
     const key = on ? sel.key : g.levels[c.sec ? 0 : g.levels.length - 1].id;
     r.dataset.key = key; r.dataset.group = g.id; r.tabIndex = -1;
-    const face = !(boss && m0.model) && !iconPath(g.icon) && !G.icon && m0.face;
-    const art = boss && m0.model ? `face/mob/portrait_boss_crop_${m0.portrait || m0.model}.sct` : iconPath(g.icon) || G.icon || (face || "");
+    const face = !bossArt && !iconPath(g.icon) && !G.icon && m0.face;
+    const art = bossArt || iconPath(g.icon) || G.icon || (face || "");
     const enemies = g.monsters.map(m => m.name).filter((x, i, a) => a.indexOf(x) === i).join(", ");
-    r.innerHTML = `<span class="sx-art${boss ? " boss" : face ? " face" : ""}" data-src="${esc(img(art))}"></span>` +
-      `<span class="sx-name">${esc(g.title)}${boss ? ' <em class="t-boss">Boss</em>' : ""}${g.sub ? ` <em class="t-sub">${esc(g.sub)}</em>` : ""}${g.rule && !opts.secRule ? ' <em class="t-rule" title="' + esc(g.rule) + '">rule</em>' : ""}` +
+    r.innerHTML = `<span class="sx-art${bossArt ? " boss" : face ? " face" : ""}" data-src="${esc(img(art))}"></span>` +
+      `<span class="sx-name">${esc(g.title)}${boss || (c.id === "ch_nd" && bossArt) ? ' <em class="t-boss">Boss</em>' : ""}${g.sub ? ` <em class="t-sub">${esc(g.sub)}</em>` : ""}${g.rule && !opts.secRule ? ' <em class="t-rule" title="' + esc(g.rule) + '">rule</em>' : ""}` +
       `<small>${esc(opts.where ? opts.where + " · " : "")}${esc(enemies)}</small></span>` +
       `<span class="sx-chips"></span>` + (g.levels.length === 1 ? `<span class="sx-lv">${g.levels[0].lv ? "LV " + g.levels[0].lv : ""}</span>` : "");
     const chips = r.querySelector(".sx-chips");
@@ -644,8 +655,8 @@ const STAGEUI = (() => {
       const grid = add(box, "div", "sx-grgrid");
       for(const p of pairs){
         const ref = p.p1 || p.p2;
-        const m0 = (ref && ref.monsters && ref.monsters[0]) || {};
-        const art = m0.model ? `face/mob/portrait_boss_crop_${m0.portrait || m0.model}.sct` : (ref?.icon ? iconPath(ref.icon) : G.icon || "");
+        const m0 = (ref && ref.monsters && (ref.monsters[ref.lead_idx ?? 0] || ref.monsters[0])) || {};
+        const art = (ref && ref.boss_art) || (m0.model ? `face/mob/portrait_boss_crop_${m0.portrait || m0.model}.sct` : (ref?.icon ? iconPath(ref.icon) : G.icon || ""));
         const hasSel = [p.p1, p.p2].some(g => g && g.levels.some(l => l.id === sel.key));
         const card = add(grid, "div", "sx-grcard" + (p.mode === "hunt" ? " is-hunt" : "") + (hasSel ? " has-on" : ""));
         const top = add(card, "div", "sx-grtop");
@@ -762,7 +773,7 @@ const STAGEUI = (() => {
       const [c, g] = simGroupOf(key); SC = c; SG = g; levels = g.levels.length > 1 ? g.levels : null; lvRow = g.levels.find(l => l.id === key);
       title = g.title; art = sct(c.thumb) || art;
       crumb = c.sec ? `${c.sec} · ${c.title}${g.section ? " · " + g.section : ""}` : `Simulation · ${c.title}${c.sub_title ? " · " + c.sub_title : ""}`;
-      if(g.stage_type === "STAGE_TYPE_BOSS") tags.push("Boss");
+      if(g.stage_type === "STAGE_TYPE_BOSS" || (c.id === "ch_nd" && g.boss_art)) tags.push("Boss");
       if(c.sec && g.sub) tags.push(g.sub);
     } else {
       const n = M.nodes.find(x => x.id === key) || {};

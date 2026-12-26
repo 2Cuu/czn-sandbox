@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.1';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.2';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.3.1';
+} from './domain_core.mjs?v=0.3.2';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.3.1';
-import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.1';
+} from './stages.mjs?v=0.3.2';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.2';
 import {
   activeSynergies, allSparks, applySparks, cardGrades, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId, dishCourseNo,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   limitBreakCsChanges, luxUmbra, markup, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.3.1';
+} from './describe.mjs?v=0.3.2';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -1552,6 +1552,21 @@ function isHiddenUnitCard(cat, cardId) {
   return false;
 }
 
+function visibleCardIds(cat) {
+  let ids = cat.extras._visibleCardIds;
+  if (ids) return ids;
+  const seen = new Set();
+  const out = [];
+  for (const r of cat.rows('card')) {
+    const id = r.id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (!isHiddenUnitCard(cat, id)) out.push(id);
+  }
+  out.sort();
+  return (cat.extras._visibleCardIds = out);
+}
+
 export function poolCards(cat, cid, other = false) {
   const data = gameDataFor(cat), [m] = buildMember(cat, { char_id: String(cid), level: 60 }, 0, []), klass = m._class_id || '';
   const offered = new Set();
@@ -1560,10 +1575,17 @@ export function poolCards(cat, cid, other = false) {
     const cls = lst(r.ownable_link_base_class_define_id);
     if (!cls.length || cls.includes(klass)) offered.add(cardId);
   }
-  const remaining = Array.from(new Set(cat.rows('card').map(r => r.id).filter(Boolean)))
-    .filter(id => !offered.has(id) && !isHiddenUnitCard(cat, id))
-    .sort();
-  const pick = other ? remaining : Array.from(offered).sort(), groups = new Map();
+  const allVis = visibleCardIds(cat);
+  let pick, remainingCount = 0;
+  if (other) {
+    pick = [];
+    for (let i = 0; i < allVis.length; i++) if (!offered.has(allVis[i])) pick.push(allVis[i]);
+    remainingCount = pick.length;
+  } else {
+    for (let i = 0; i < allVis.length; i++) if (!offered.has(allVis[i])) remainingCount++;
+    pick = Array.from(offered).sort();
+  }
+  const groups = new Map();
   for (const cardId of pick) {
     const r = cat.row('card', cardId); if (!r) continue;
     const rawSort = other ? 'OTHER' : (r.sort || '');
@@ -1593,7 +1615,7 @@ export function poolCards(cat, cid, other = false) {
         ? (a, b) => cmpStr(a.sort || '', b.sort || '') || dishCourseNum(a) - dishCourseNum(b) || (DISH_RARITY_ORDER[a.rarity] ?? 9) - (DISH_RARITY_ORDER[b.rarity] ?? 9) || cmpStr(a.name || '', b.name || '')
         : (a, b) => cmpStr(a.rarity || '', b.rarity || '') || (a.cost || 0) - (b.cost || 0) || cmpStr(a.name || '', b.name || '')),
     }));
-  if (!other && remaining.length) out.push({ sort: 'OTHER', label: 'Other', count: remaining.length, lazy: true, cards: [] });
+  if (!other && remainingCount) out.push({ sort: 'OTHER', label: 'Other', count: remainingCount, lazy: true, cards: [] });
   return { char_id: String(cid), class: klass, groups: out };
 }
 

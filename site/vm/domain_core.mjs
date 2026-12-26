@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.3.1';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.3.2';
 
 const _td = new TextDecoder('utf-8');
 
@@ -339,7 +339,18 @@ function enactDirs(cat) {
     if (parts.length >= 3) {
       let arr = out.get(parts[1]);
       if (!arr) { arr = []; out.set(parts[1], arr); }
-      arr.push(k);
+      if (k.endsWith('.sract')) arr.push(k);
+    }
+  }
+  for (const arr of out.values()) {
+    if (arr.length > 1) {
+      arr.sort((a, b) => {
+        const na = a.slice(a.lastIndexOf('/') + 1);
+        const nb = b.slice(b.lastIndexOf('/') + 1);
+        const oa = na === 'enter.sract' ? 0 : 1;
+        const ob = nb === 'enter.sract' ? 0 : 1;
+        return oa - ob || cmpStr(na, nb);
+      });
     }
   }
   cat.extras._enactDirs = out;
@@ -351,9 +362,11 @@ function loadEnactJson(cat, path) {
   if (!bytes) return null;
   if (path.endsWith('.sract') && bytes.length >= 2 &&
       !((bytes[0] === 0xFF && bytes[1] === 0xFE) || (bytes[0] === 0xFE && bytes[1] === 0xFF))) {
-    // Fast ASCII substring scan before JSON.parse
+    // Fast pre-filter before JSON.parse: only parse files that can contain battle/encounter actions
     const txt = _td.decode(bytes);
-    if (!txt.includes('battle') && !txt.includes('encounter')) return null;
+    if (!txt.includes('"battle"') && !txt.includes('"simulate_battle"') && !txt.includes('"encounter"') && !txt.includes('\\u')) {
+      return null;
+    }
     try { return JSON.parse(txt.charCodeAt(0) === 0xFEFF ? txt.slice(1) : txt); } catch (_) { return null; }
   }
   return cat.json(path);
@@ -376,19 +389,20 @@ export function encounterFights(cat, encounter, simulationsById = null) {
   const walk = (enc) => {
     if (seen.has(enc) || !dirs.has(enc)) return;
     seen.add(enc);
-    const setting = loadEnactJson(cat, `enact/${enc}/${enc}.setting`) || {};
-    const bgRaw = String(setting.background || '');
-    const bg = (bgRaw.includes('/') ? bgRaw.slice(bgRaw.lastIndexOf('/') + 1) : bgRaw) || null;
-    const files = dirs.get(enc).filter(p => p.endsWith('.sract')).sort((a, b) => {
-      const na = a.slice(a.lastIndexOf('/') + 1);
-      const nb = b.slice(b.lastIndexOf('/') + 1);
-      const oa = na === 'enter.sract' ? 0 : 1;
-      const ob = nb === 'enter.sract' ? 0 : 1;
-      return oa - ob || cmpStr(na, nb);
-    });
+    let bg;
+    const getBg = () => {
+      if (bg === undefined) {
+        const setting = loadEnactJson(cat, `enact/${enc}/${enc}.setting`) || {};
+        const bgRaw = String(setting.background || '');
+        bg = (bgRaw.includes('/') ? bgRaw.slice(bgRaw.lastIndexOf('/') + 1) : bgRaw) || null;
+      }
+      return bg;
+    };
+    const files = dirs.get(enc);
     for (const path of files) {
       const doc = loadEnactJson(cat, path);
-      const acts = Array.isArray(doc?.actions) ? doc.actions.filter(a => a && typeof a === 'object') : [];
+      if (!doc || !Array.isArray(doc.actions) || !doc.actions.length) continue;
+      const acts = doc.actions.filter(a => a && typeof a === 'object');
       acts.sort((a, b) => {
         const ia = /^-?\d+$/.test(String(a.idx ?? '0')) ? Number(a.idx ?? 0) : 0;
         const ib = /^-?\d+$/.test(String(b.idx ?? '0')) ? Number(b.idx ?? 0) : 0;
@@ -397,10 +411,10 @@ export function encounterFights(cat, encounter, simulationsById = null) {
       for (const a of acts) {
         const t = a.type, opt = a.option;
         if (t === 'battle' && opt) {
-          out.push({ battle: opt, encounter: enc, file: path, smb: null, background: bg });
+          out.push({ battle: opt, encounter: enc, file: path, smb: null, background: getBg() });
         } else if (t === 'simulate_battle' && opt) {
           const bid = (smb instanceof Map ? smb.get(opt) : smb[opt])?.link_battle_id;
-          if (bid) out.push({ battle: bid, encounter: enc, file: path, smb: opt, background: bg });
+          if (bid) out.push({ battle: bid, encounter: enc, file: path, smb: opt, background: getBg() });
         } else if (t === 'encounter' && opt) {
           walk(opt);
         }
@@ -431,10 +445,20 @@ const NB_RUN_ONLY = {
 const RARITY_ORDER = { RARITY_UNIQUE: 0, RARITY_LEGEND: 1, RARITY_RARE: 2, RARITY_UNCOMMON: 3, RARITY_COMMON: 4 };
 
 function constMeta(cat, key, defVal) {
+  const cache = (cat.extras._constMetaCache ||= new Map());
+  if (cache.has(key)) {
+    const v = cache.get(key);
+    return v === null ? defVal : v;
+  }
   for (const t of ['constant_metagame@constant_meta', 'constant_meta']) {
     const r = cat.row(t, key);
-    if (r && r.value !== undefined && r.value !== null && r.value !== '') return num(r.value, defVal);
+    if (r && r.value !== undefined && r.value !== null && r.value !== '') {
+      const v = num(r.value, defVal);
+      cache.set(key, v);
+      return v;
+    }
   }
+  cache.set(key, null);
   return defVal;
 }
 
@@ -442,15 +466,18 @@ function isEquipment(r) {
   return r && r.relic_category === 'EQUIPMENT' && (r.relic_type in SLOT_STAT) && !String(r.id || '').includes('test');
 }
 
-export function gearMainStat(cat, relicId, star) {
-  const r = cat.row(T_RELIC, relicId);
+function _gearMainStatForRow(cat, r, star, eqRow = null) {
   if (!r || !(r.relic_type in SLOT_STAT)) return null;
-  const d = cat.row(T_EQ_STAT, String(star));
+  const d = eqRow || cat.row(T_EQ_STAT, String(star));
   if (!d) return null;
   const s = SLOT_STAT[r.relic_type];
   const rar = (r.rarity || 'RARITY_LEGEND').replace('RARITY_', '').toLowerCase();
   const rate = constMeta(cat, `equ_stat_rarity_${rar}_rate`, 1.0);
   return [s, jsRound(num(d[`s_${s}`]) * rate)];
+}
+
+export function gearMainStat(cat, relicId, star) {
+  return _gearMainStatForRow(cat, cat.row(T_RELIC, relicId), star);
 }
 
 function gearDesc(cat, r, star) {
@@ -509,12 +536,14 @@ function gearNbParts(cat, r, star) {
 
 export function gearList(cat) {
   if (cat.extras._gearList) return cat.extras._gearList;
+  const eqRows = [null];
+  for (let s = 1; s <= 5; s++) eqRows[s] = cat.row(T_EQ_STAT, String(s));
   const out = [];
   for (const r of cat.rows(T_RELIC)) {
     if (!isEquipment(r)) continue;
     const stars = [];
     for (let s = 1; s <= 5; s++) {
-      const ms = gearMainStat(cat, r.id, s);
+      const ms = _gearMainStatForRow(cat, r, s, eqRows[s]);
       stars.push({
         star: s,
         text: gearDesc(cat, r, s),

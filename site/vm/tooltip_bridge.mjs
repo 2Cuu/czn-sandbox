@@ -8,8 +8,79 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.3.1";
-import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.1";
+import { round2 } from "./catalog.mjs?v=0.3.2";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.2";
+import { fastClone } from "./vm.mjs?v=0.3.2";
+
+const _hasOwn = Object.prototype.hasOwnProperty;
+
+/**
+ * Lightweight Copy-on-Write tracking proxy for `wt.battle.skillMap` during
+ * native `ToolTip` evaluation. Mirrors `game/tooltip.js::runSimEstimate`
+ * skill-restore semantics 1:1 (including `skill.randValues`), but only records
+ * and rolls back properties that are actually written instead of cloning and
+ * restoring every `SkillEff` in `skillMap` on each nested query.
+ */
+function createCowSkillMap(origMap) {
+  const dirty = [];
+  const skillProxies = new WeakMap();
+  const randProxies = new WeakMap();
+
+  const record = (obj, prop) => {
+    dirty.push(obj, prop, _hasOwn.call(obj, prop), obj[prop]);
+  };
+
+  const randHandler = {
+    set(t, p, v, r) { record(t, p); return Reflect.set(t, p, v, r); },
+    deleteProperty(t, p) { record(t, p); return Reflect.deleteProperty(t, p); },
+    defineProperty(t, p, d) { record(t, p); return Reflect.defineProperty(t, p, d); },
+  };
+
+  const wrapRand = (rv) => {
+    if (!rv || typeof rv !== "object") return rv;
+    let p = randProxies.get(rv);
+    if (!p) { p = new Proxy(rv, randHandler); randProxies.set(rv, p); }
+    return p;
+  };
+
+  const skillHandler = {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r);
+      return p === "randValues" && v && typeof v === "object" ? wrapRand(v) : v;
+    },
+    set(t, p, v, r) { record(t, p); return Reflect.set(t, p, v, r); },
+    deleteProperty(t, p) { record(t, p); return Reflect.deleteProperty(t, p); },
+    defineProperty(t, p, d) { record(t, p); return Reflect.defineProperty(t, p, d); },
+  };
+
+  const wrapSkill = (sk) => {
+    if (!sk || typeof sk !== "object") return sk;
+    let p = skillProxies.get(sk);
+    if (!p) { p = new Proxy(sk, skillHandler); skillProxies.set(sk, p); }
+    return p;
+  };
+
+  const mapProxy = new Proxy(origMap, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r);
+      return (v && typeof v === "object" && _hasOwn.call(t, p)) ? wrapSkill(v) : v;
+    },
+    set(t, p, v, r) { record(t, p); return Reflect.set(t, p, v, r); },
+    deleteProperty(t, p) { record(t, p); return Reflect.deleteProperty(t, p); },
+    defineProperty(t, p, d) { record(t, p); return Reflect.defineProperty(t, p, d); },
+  });
+
+  const rollbackTo = (mark) => {
+    for (let i = dirty.length - 4; i >= mark; i -= 4) {
+      const obj = dirty[i], prop = dirty[i + 1], had = dirty[i + 2], prev = dirty[i + 3];
+      if (had) obj[prop] = prev;
+      else delete obj[prop];
+    }
+    dirty.length = mark;
+  };
+
+  return { mapProxy, dirty, rollbackTo };
+}
 
 export const TOOLTIP_VIRTUAL_STUBS = Object.freeze([
   "game/game_user.js",
@@ -294,8 +365,56 @@ export function ensureToolTip(bridge) {
 
   const { ToolTip } = vm.importModule("game/tooltip.js");
   const { DescType } = vm.importModule("game/game_define.js");
-  bridge._tooltipCtx = { vm, ToolTip, DescType };
-  return bridge._tooltipCtx;
+  const ctx = { vm, ToolTip, DescType, activeCow: null, hasCowSim: false };
+
+  // Install fast Copy-on-Write `ToolTip.runSimEstimate` when CardProc sim hooks exist.
+  // Falls back seamlessly to native `origRunSimEstimate` outside active `enrichLiveCardNumbersNative` sessions.
+  try {
+    const CardProc = vm.importModule("gamecore/battle/card_proc.js")?.CardProc;
+    const origRunSim = ToolTip?.runSimEstimate;
+    if (
+      typeof origRunSim === "function" &&
+      typeof CardProc?.captureSimInstanceState === "function" &&
+      typeof CardProc?.restoreSimInstanceState === "function"
+    ) {
+      ToolTip.runSimEstimate = function runSimEstimateCow(fn) {
+        const sess = ctx.activeCow;
+        const wt = bridge.wt;
+        if (!sess || !wt) return origRunSim.call(this, fn);
+        if (ToolTip.sim_estimate_depth > 0) return fn();
+        const b = wt.battle;
+        const mark = sess.dirty.length;
+        const hadCur = "cur_card_dmg_targets" in b;
+        const savedCur = b.cur_card_dmg_targets;
+        const savedSim = CardProc.captureSimInstanceState(wt);
+        const savedTrig = fastClone(wt.triggeredList);
+        const rng = wt.uctx?.random;
+        const savedSeeds = rng ? rng.getSeeds() : null;
+        wt.resetTempData();
+        ToolTip.sim_estimate_depth++;
+        wt.estimateDepth++;
+        try {
+          return fn();
+        } finally {
+          wt.estimateDepth--;
+          ToolTip.sim_estimate_depth--;
+          sess.rollbackTo(mark);
+          if (hadCur) b.cur_card_dmg_targets = savedCur;
+          else delete b.cur_card_dmg_targets;
+          CardProc.restoreSimInstanceState(wt, savedSim);
+          wt.triggeredList = savedTrig;
+          if (rng && savedSeeds) {
+            rng.clear();
+            rng.initializeSeeds(savedSeeds);
+          }
+        }
+      };
+      ctx.hasCowSim = true;
+    }
+  } catch (_) {}
+
+  bridge._tooltipCtx = ctx;
+  return ctx;
 }
 
 function wrapBattleCard(bridge, b, rawBc, charResByVmId) {
@@ -330,9 +449,23 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
 
   ToolTip.setBattleWorktable(b);
 
+  const origSkillMap = b.skillMap;
+  const useCow = Boolean(ctx.hasCowSim && origSkillMap && typeof origSkillMap === "object");
+  const cowSess = useCow ? createCowSkillMap(origSkillMap) : null;
+  if (useCow) {
+    ctx.activeCow = cowSess;
+    b.skillMap = cowSess.mapProxy;
+  }
+
+  try {
   const charResByVmId = new Map();
   for (const ch of b.chars || []) {
     if (ch && ch.id != null) charResByVmId.set(Number(ch.id), ch.res_id);
+  }
+
+  const monByVmId = new Map();
+  for (const x of b.monsters || []) {
+    if (x && x.id != null) monByVmId.set(Number(x.id), x);
   }
 
   // Deduplicate identical living monsters (same res_id, hp%, shield flag, broken, egos, CS map).
@@ -341,7 +474,7 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
     if (!mv || !mv.alive) continue;
     const mVmId = bridge.monUiToVm.get(mv.uid);
     if (mVmId == null) continue;
-    const mObj = (b.monsters || []).find((x) => x && Number(x.id) === Number(mVmId));
+    const mObj = monByVmId.get(Number(mVmId));
     if (!mObj) continue;
     const csSig = (mv.statuses || []).map((x) => `${x.cs_id}=${x.value}`).sort().join(",");
     const hpPct = mv.max_hp > 0 ? Math.round((Number(mv.hp || 0) / Number(mv.max_hp)) * 100) : 100;
@@ -418,11 +551,11 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
     const xCost = isXCost ? Math.max(0, Number(ToolTip.getXValueForDisplay(vmCard) ?? 0)) : 0;
 
     for (const sid of sids) {
-      const sk = b.skillMap?.[sid];
+      const sk = origSkillMap?.[sid];
       if (!sk) continue;
       if (Array.isArray(sk.duringPassives)) {
         for (const dpId of sk.duringPassives) {
-          const dp = b.skillMap?.[dpId];
+          const dp = origSkillMap?.[dpId];
           if (!dp) continue;
           savedDuring.push([dp, Object.prototype.hasOwnProperty.call(dp, "usable"), dp.usable]);
           dp.usable = dp.stack_trigger === -1;
@@ -612,5 +745,11 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
     const vmCard = entry?.skill || entry?.card || b.cardMap?.[entry?.card_id] || b.cardMap?.[entry?.id]
       || Object.values(b.cardMap || {}).find((c) => c && c.ep_skill && String(c.res_id) === String(es.card_id));
     if (vmCard) enrichOne(es, vmCard, true);
+  }
+  } finally {
+    if (useCow) {
+      b.skillMap = origSkillMap;
+      ctx.activeCow = null;
+    }
   }
 }

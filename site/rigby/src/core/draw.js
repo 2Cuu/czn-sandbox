@@ -10,10 +10,13 @@
 //     // light: [r, g, b, a] tint; dark: [r, g, b] dark tint or null; blend: normal / additive / multiply / screen
 //   });
 
-import { regionPlacement } from './atlas.js?v=0.3.1';
-import { Clipper } from './clipping.js?v=0.3.1';
+import { regionPlacement } from './atlas.js?v=0.3.2';
+import { Clipper } from './clipping.js?v=0.3.2';
+import { Affine } from './math.js?v=0.3.2';
 
 export const QUAD = [0, 1, 2, 0, 2, 3];
+const DEFAULT_TINT = Object.freeze([1, 1, 1, 1]);
+const _tmpAff = new Affine();
 const identity = (u, v, out) => ((out[0] = u), (out[1] = v), out);
 
 /**
@@ -74,19 +77,21 @@ export function imageLookup(textures) {
  * `tint` multiplies every color; `skip(slot, attachment)` leaves attachments out; `between(slot)` is
  * called as each slot's turn comes, before its attachment (a scene draws its actors there).
  */
-export function drawSkeletonGeometry(sk, pose, lookup, emit, { tint = [1, 1, 1, 1], skip = null, between = null } = {}) {
+export function drawSkeletonGeometry(sk, pose, lookup, emit, { tint = DEFAULT_TINT, skip = null, between = null } = {}) {
   let clipper = null;
   let clipEnd = null;
   const uv = [0, 0];
-  for (const i of pose.drawOrder) {
+  const order = pose.drawOrder;
+  for (let oi = 0; oi < order.length; oi++) {
+    const i = order[oi];
     const slot = sk.slots[i];
-    between?.(i);
+    if (between) between(i);
     const att = slot ? pose.slotAttachment(sk, i) : null;
     const type = att ? (att.type ?? 'region') : null;
-    if (att && type === 'clipping' && !skip?.(i, att)) {
+    if (att && type === 'clipping' && (!skip || !skip(i, att))) {
       clipper = new Clipper(pose.worldVertices(sk, i, att));
       clipEnd = att.end === i ? null : (att.end ?? null); // ending at its own slot means: to the end
-    } else if (att && (type === 'region' || type === 'mesh' || type === 'linkedmesh') && !skip?.(i, att)) {
+    } else if (att && (type === 'region' || type === 'mesh' || type === 'linkedmesh') && (!skip || !skip(i, att))) {
       attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, emit);
     }
     if (clipper && clipEnd === i) clipper = null;
@@ -99,7 +104,7 @@ function attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, e
   const entry = lookup(pose.imageOf(i, type === 'mesh' ? source : att));
   if (!entry) return;
   const c = pose.color[i];
-  const ac = att.color ?? [1, 1, 1, 1];
+  const ac = att.color ?? DEFAULT_TINT;
   const light = [c[0] * ac[0] * tint[0], c[1] * ac[1] * tint[1], c[2] * ac[2] * tint[2], c[3] * ac[3] * tint[3]];
   const dark = pose.dark[i];
   const blend = sk.slots[i].blend ?? 'normal';
@@ -113,25 +118,28 @@ function attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, e
       positions = hit.positions; uvs = hit.uvs;
     } else {
       // The packed (trimmed) part of the image, as corners of the attachment quad.
-      const m = pose.attachmentWorld(sk, i, att);
-      const [u0, v0, u1, v1] = entry.trim;
-      const hw = att.width / 2;
-      const hh = att.height / 2;
-      positions = [];
-      uvs = [];
-      for (const [u, v] of [
-        [u0, v0],
-        [u1, v0],
-        [u1, v1],
-        [u0, v1],
-      ]) {
-        const lx = -hw + u * att.width;
-        const ly = hh - v * att.height;
-        positions.push(m.a * lx + m.c * ly + m.tx, m.b * lx + m.d * ly + m.ty);
-        entry.map(u, v, uv);
-        uvs.push(uv[0], uv[1]);
+      const m = pose.attachmentWorld(sk, i, att, _tmpAff);
+      const tr = entry.trim;
+      const u0 = tr[0], v0 = tr[1], u1 = tr[2], v1 = tr[3];
+      const w = att.width, h = att.height;
+      const hw = w * 0.5, hh = h * 0.5;
+      const lx0 = -hw + u0 * w, lx1 = -hw + u1 * w;
+      const ly0 = hh - v0 * h, ly1 = hh - v1 * h;
+      const ma = m.a, mb = m.b, mc = m.c, md = m.d, mtx = m.tx, mty = m.ty;
+      positions = (hit && hit.positions) ? hit.positions : new Array(8);
+      uvs = (hit && hit.uvs) ? hit.uvs : new Array(8);
+      positions[0] = ma * lx0 + mc * ly0 + mtx; positions[1] = mb * lx0 + md * ly0 + mty;
+      positions[2] = ma * lx1 + mc * ly0 + mtx; positions[3] = mb * lx1 + md * ly0 + mty;
+      positions[4] = ma * lx1 + mc * ly1 + mtx; positions[5] = mb * lx1 + md * ly1 + mty;
+      positions[6] = ma * lx0 + mc * ly1 + mtx; positions[7] = mb * lx0 + md * ly1 + mty;
+      entry.map(u0, v0, uv); uvs[0] = uv[0]; uvs[1] = uv[1];
+      entry.map(u1, v0, uv); uvs[2] = uv[0]; uvs[3] = uv[1];
+      entry.map(u1, v1, uv); uvs[4] = uv[0]; uvs[5] = uv[1];
+      entry.map(u0, v1, uv); uvs[6] = uv[0]; uvs[7] = uv[1];
+      if (cache) {
+        if (hit) { hit.epoch = pose.regionFrameEpoch; hit.att = att; hit.entry = entry; }
+        else cache[i] = { epoch: pose.regionFrameEpoch, att, entry, positions, uvs };
       }
-      if (cache) cache[i] = {epoch:pose.regionFrameEpoch, att, entry, positions, uvs};
     }
     triangles = QUAD;
   } else {

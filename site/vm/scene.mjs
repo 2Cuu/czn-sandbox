@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.3.1';
+import { lst, num } from './catalog.mjs?v=0.3.2';
 import {
   battleRow,
   challengeSource,
@@ -11,12 +11,14 @@ import {
   customLayout,
   encounterFight,
   isChallengeKey,
+  ND_PREFIX,
+  ndBattleOverrides,
   parseCustom,
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.3.1';
-import { storyStages } from './roster.mjs?v=0.3.1';
+} from './stages.mjs?v=0.3.2';
+import { storyStages } from './roster.mjs?v=0.3.2';
 
 const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',
@@ -107,6 +109,13 @@ function stageComponent(cat, node) {
     const t = src.stage_type === 'STAGE_TYPE_BOSS' ? 'boss_mode_stage_component' : 'wave_mode_stage_component';
     const comp = { ...(cat.row(`${t}@${t}`, firstTok(src.comp) || '') || {}) };
     if (src.bg && src.bg !== 'none') comp.link_battle_bg_id = src.bg;
+    if (node.startsWith(ND_PREFIX) && src.nd_mods?.length) {
+      const { battleOverrides } = ndBattleOverrides(cat, src.row, src.nd_mods);
+      if (battleOverrides && battleOverrides.size) {
+        const bids = idsTok(comp.link_battle_id).map((b, i) => battleOverrides.get(i) || b);
+        comp.link_battle_id = '[' + bids.join(',') + ']';
+      }
+    }
     return comp;
   }
   if (node.startsWith('sc:')) {

@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { deriveKey, isAlias, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.3.1";
+import { deriveKey, isAlias, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.3.2";
 
 const dec = new TextDecoder();
 
@@ -64,14 +64,49 @@ function _deriveCardDefaults(card) {
 
 const NUM_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
+function _coerceCell(v) {
+  if (typeof v === "string" && v.length > 0) {
+    const c0 = v.charCodeAt(0);
+    if (((c0 >= 48 && c0 <= 57) || c0 === 45) && NUM_RE.test(v)) return Number(v);
+  }
+  return v;
+}
+
+const _rowFactoryCache = new Map();
+function _getRowFactory(cols) {
+  if (cols.length > 256) return null;
+  const sig = cols.join("\0");
+  let fn = _rowFactoryCache.get(sig);
+  if (fn !== undefined) return fn;
+  // Deduplicate keeping last index to match sequential loop semantics
+  const lastIdx = new Map();
+  for (let i = 0; i < cols.length; i++) lastIdx.set(cols[i], i);
+  const parts = ["return {"];
+  for (let i = 0; i < cols.length; i++) {
+    const k = cols[i];
+    if (lastIdx.get(k) !== i) continue;
+    const keyExpr = k === "__proto__" ? '["__proto__"]' : JSON.stringify(k);
+    if (k === "id") parts.push(`${keyExpr}:typeof v[${i}]==="string"?v[${i}]:String(v[${i}]??""),`);
+    else parts.push(`${keyExpr}:c(v[${i}]??""),`);
+  }
+  parts.push("};");
+  try {
+    fn = new Function("v", "c", parts.join(""));
+  } catch {
+    fn = null;
+  }
+  _rowFactoryCache.set(sig, fn);
+  return fn;
+}
+
 export function coerceRow(cols, vals) {
+  const mk = _getRowFactory(cols);
+  if (mk) return mk(vals, _coerceCell);
   const out = {};
   for (let i = 0; i < cols.length; i++) {
     const k = cols[i];
     const v = vals[i] ?? "";
-    if (k === "id") out[k] = String(v);
-    else if (NUM_RE.test(v)) out[k] = Number(v);
-    else out[k] = v;
+    out[k] = k === "id" ? (typeof v === "string" ? v : String(v)) : _coerceCell(v);
   }
   return out;
 }
@@ -85,6 +120,11 @@ export class BrowserGameResDB {
     this._missing = new Set();
     this._mergedMonsterCards = false;
     this._appliedOriginCards = false;
+    this._arrCache = new Map();
+    this._numArrCache = new Map();
+    this._byKeyCache = new Map();
+    this._allRowsCache = new Map();
+    this._cardNameCache = new Map();
     this.gFloor = (x) => Math.floor(x + 1e-8);
     if (this.tables.has("card")) {
       this._applyOriginCards(this.tables.get("card"));
@@ -166,51 +206,63 @@ export class BrowserGameResDB {
   }
 
   get(table, id) {
-    const t = this._ensure(table);
-    return t ? t[String(id)] : undefined;
+    let t = this.tables.get(table);
+    if (t === undefined) t = this._ensure(table);
+    return t ? t[id] : undefined;
+  }
+
+  _rows(table) {
+    let rows = this._allRowsCache.get(table);
+    if (rows !== undefined) return rows;
+    let t = this.tables.get(table);
+    if (t === undefined) t = this._ensure(table);
+    if (!t) return null;
+    rows = Object.values(t);
+    this._allRowsCache.set(table, rows);
+    return rows;
   }
 
   forEachRow(table, cb) {
-    const t = this._ensure(table);
-    if (!t) return;
-    for (const row of Object.values(t)) cb(row);
+    const rows = this._rows(table);
+    if (!rows) return;
+    for (let i = 0; i < rows.length; i++) cb(rows[i]);
   }
 
   getAll(table) {
-    return this._ensure(table) || {};
+    let t = this.tables.get(table);
+    if (t === undefined) t = this._ensure(table);
+    return t || {};
   }
 
   getAllRows(table) {
-    const t = this._ensure(table);
-    return t ? Object.values(t) : [];
+    const rows = this._rows(table);
+    return rows ? rows.slice() : [];
   }
 
   toArray(s) {
     if (s === null || s === undefined || s === "") return [];
-    const key = String(s);
-    let c = this._arrCache;
-    if (!c) c = this._arrCache = new Map();
+    const key = typeof s === "string" ? s : String(s);
+    const c = this._arrCache;
     let hit = c.get(key);
-    if (hit !== undefined) return hit.slice();
+    if (hit !== undefined) return hit.length ? hit.slice() : [];
     const cleaned = key.replace(/[\[\]]/g, "");
     const parts = cleaned.split(",");
     hit = (parts.length === 1 && parts[0] === "") ? [] : parts.map((x) => x.trim());
     if (c.size < 4096) c.set(key, hit);
-    return hit.slice();
+    return hit.length ? hit.slice() : [];
   }
 
   toArrayNumber(s) {
     if (s === null || s === undefined || s === "") return [];
-    const key = String(s);
-    let c = this._numArrCache;
-    if (!c) c = this._numArrCache = new Map();
+    const key = typeof s === "string" ? s : String(s);
+    const c = this._numArrCache;
     let hit = c.get(key);
-    if (hit !== undefined) return hit.slice();
+    if (hit !== undefined) return hit.length ? hit.slice() : [];
     const cleaned = key.replace(/[\[\]]/g, "");
     const parts = cleaned.split(",");
     hit = (parts.length === 1 && parts[0] === "") ? [] : parts.map((x) => Number(x.trim()));
     if (c.size < 4096) c.set(key, hit);
-    return hit.slice();
+    return hit.length ? hit.slice() : [];
   }
 
   shuffle(battleOrRng, key, arr) {
@@ -224,58 +276,90 @@ export class BrowserGameResDB {
     return arr;
   }
 
-  loadGameDBbyKey(table, prefix) {
-    const res = {};
-    if (!prefix || prefix === "none") return res;
-    let pad = 0;
-    while (pad <= 10) {
-      if (this.get(table, `${prefix}_${String(1).padStart(pad, "0")}`)) break;
-      pad++;
+  _lookupByKey(table, prefix) {
+    let tc = this._byKeyCache.get(table);
+    if (!tc) {
+      tc = new Map();
+      this._byKeyCache.set(table, tc);
     }
-    if (pad > 10) return res;
+    const pKey = typeof prefix === "string" ? prefix : String(prefix);
+    let hit = tc.get(pKey);
+    if (hit !== undefined) return hit;
+    let t = this.tables.get(table);
+    if (t === undefined) t = this._ensure(table);
+    if (!t) {
+      tc.set(pKey, null);
+      return null;
+    }
+    let pad = -1;
+    if (t[`${pKey}_1`]) {
+      pad = 0;
+    } else {
+      for (let p = 2; p <= 10; p++) {
+        if (t[`${pKey}_${"1".padStart(p, "0")}`]) {
+          pad = p;
+          break;
+        }
+      }
+    }
+    if (pad < 0) {
+      tc.set(pKey, null);
+      return null;
+    }
+    const obj = {};
+    const rows = [];
     for (let n = 1; ; n++) {
-      const k = `${prefix}_${String(n).padStart(pad, "0")}`;
-      const row = this.get(table, k);
+      const k = pad === 0 ? `${pKey}_${n}` : `${pKey}_${String(n).padStart(pad, "0")}`;
+      const row = t[k];
       if (!row) break;
-      res[k] = row;
+      obj[k] = row;
+      rows.push(row);
     }
-    return res;
+    hit = { obj, rows };
+    tc.set(pKey, hit);
+    return hit;
+  }
+
+  loadGameDBbyKey(table, prefix) {
+    if (!prefix || prefix === "none") return {};
+    const hit = this._lookupByKey(table, prefix);
+    return hit ? { ...hit.obj } : {};
   }
 
   loadGameDBArraybyKey(table, prefix, allowMissing = false) {
-    const res = [];
-    if (!prefix || prefix === "none") return res;
-    let pad = 0;
-    while (pad <= 10) {
-      if (this.get(table, `${prefix}_${String(1).padStart(pad, "0")}`)) break;
-      pad++;
-    }
-    if (pad > 10) {
-      if (allowMissing) return res;
+    if (!prefix || prefix === "none") return [];
+    const hit = this._lookupByKey(table, prefix);
+    if (!hit) {
+      if (allowMissing) return [];
       throw new Error(`err:first_res_not_found_with_key:${prefix}:in_${table}`);
     }
-    for (let n = 1; ; n++) {
-      const row = this.get(table, `${prefix}_${String(n).padStart(pad, "0")}`);
-      if (!row) break;
-      res.push(row);
-    }
-    return res;
+    return hit.rows.slice();
   }
 
   getCardNameText(id) {
-    const sid = String(id || "");
+    const sid = typeof id === "string" ? id : String(id || "");
     if (!sid || sid === "none") return sid;
+    const hit = this._cardNameCache.get(sid);
+    if (hit !== undefined) return hit;
+    let out = sid;
     const direct = this.text.get(sid);
-    if (direct && direct !== "None") return direct.replaceAll("\u200b", "");
-    const stripped = sid.startsWith("card@name@") ? sid.slice("card@name@".length) : sid;
-    const base = stripped.replace(/(_rsp\d+|_pot)?(_lbk)?$/, "");
-    const keys = (base && base !== stripped) ? [stripped, base] : [stripped];
-    for (const k of keys) {
-      const row = this.get("card", k);
-      const nm = row && row.name && row.name !== "none" ? this.text.get(row.name) : "";
-      if (nm && nm !== "None") return nm.replaceAll("\u200b", "");
+    if (direct && direct !== "None") {
+      out = direct.replaceAll("\u200b", "");
+    } else {
+      const stripped = sid.startsWith("card@name@") ? sid.slice("card@name@".length) : sid;
+      const base = stripped.replace(/(_rsp\d+|_pot)?(_lbk)?$/, "");
+      const keys = (base && base !== stripped) ? [stripped, base] : [stripped];
+      for (const k of keys) {
+        const row = this.get("card", k);
+        const nm = row && row.name && row.name !== "none" ? this.text.get(row.name) : "";
+        if (nm && nm !== "None") {
+          out = nm.replaceAll("\u200b", "");
+          break;
+        }
+      }
     }
-    return sid;
+    if (this._cardNameCache.size < 8192) this._cardNameCache.set(sid, out);
+    return out;
   }
 
   getKrText(key) {
@@ -412,14 +496,15 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
     rawStore._entries.set(probedEntry[0], { kind: "table", columns: probedEntry[1].columns, rows: probedEntry[1].rows });
   }
   const parsedTableCache = new Map();
-  const coerceTable = ({ columns, rows }) => {
+  const coerceTableInto = ({ columns, rows }, obj) => {
     const idIdx = columns.indexOf("id");
     const noUseIdx = columns.indexOf("no_use");
-    const obj = {};
+    const mk = _getRowFactory(columns);
     for (let i = 0; i < rows.length; i++) {
-      if (noUseIdx >= 0 && rows[i][noUseIdx] === "YES") continue;
-      const r = coerceRow(columns, rows[i]);
-      const key = idIdx >= 0 ? String(rows[i][idIdx]) : String(i);
+      const rowVals = rows[i];
+      if (noUseIdx >= 0 && rowVals[noUseIdx] === "YES") continue;
+      const r = mk ? mk(rowVals, _coerceCell) : coerceRow(columns, rowVals);
+      const key = idIdx >= 0 ? String(rowVals[idIdx]) : String(i);
       obj[key] = r;
     }
     return obj;
@@ -437,6 +522,20 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
   let loadTableSync = null;
 
   if (archive.canReadSync) {
+    const mergeIntoSync = (name, dst) => {
+      const cached = parsedTableCache.get(name);
+      if (cached !== undefined) {
+        if (cached) Object.assign(dst, cached);
+        return;
+      }
+      const rec = rawStore.getSync(name);
+      if (!rec || rec.kind === "error") return;
+      if (rec.kind === "alias") {
+        for (const [mName] of rec.members) mergeIntoSync(mName, dst);
+      } else {
+        coerceTableInto(rec, dst);
+      }
+    };
     loadTableSync = (name) => {
       if (parsedTableCache.has(name)) return parsedTableCache.get(name);
       const rec = rawStore.getSync(name);
@@ -444,21 +543,31 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
         parsedTableCache.set(name, null);
         return null;
       }
+      const obj = {};
       if (rec.kind === "alias") {
-        const merged = {};
-        for (const [mName] of rec.members) {
-          const sub = loadTableSync(mName);
-          if (sub) Object.assign(merged, sub);
-        }
-        parsedTableCache.set(name, merged);
-        return merged;
+        for (const [mName] of rec.members) mergeIntoSync(mName, obj);
+      } else {
+        coerceTableInto(rec, obj);
       }
-      const obj = coerceTable(rec);
       parsedTableCache.set(name, obj);
       return obj;
     };
     emitProgress("gamecore_db", `Indexed ${topNames.length} gamecore DB tables (on-demand sync)…`);
   } else {
+    async function mergeIntoAsync(name, dst) {
+      const cached = parsedTableCache.get(name);
+      if (cached !== undefined) {
+        if (cached) Object.assign(dst, cached);
+        return;
+      }
+      const rec = await rawStore.getAsync(name);
+      if (!rec || rec.kind === "error") return;
+      if (rec.kind === "alias") {
+        for (const [mName] of rec.members) await mergeIntoAsync(mName, dst);
+      } else {
+        coerceTableInto(rec, dst);
+      }
+    }
     async function loadSingle(name) {
       if (parsedTableCache.has(name)) return parsedTableCache.get(name);
       const rec = await rawStore.getAsync(name);
@@ -466,16 +575,12 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
         parsedTableCache.set(name, null);
         return null;
       }
+      const obj = {};
       if (rec.kind === "alias") {
-        const merged = {};
-        for (const [mName] of rec.members) {
-          const sub = await loadSingle(mName);
-          if (sub) Object.assign(merged, sub);
-        }
-        parsedTableCache.set(name, merged);
-        return merged;
+        for (const [mName] of rec.members) await mergeIntoAsync(mName, obj);
+      } else {
+        coerceTableInto(rec, obj);
       }
-      const obj = coerceTable(rec);
       parsedTableCache.set(name, obj);
       return obj;
     }

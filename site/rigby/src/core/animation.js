@@ -4,8 +4,8 @@
 // Bone timeline values are relative to the setup pose: rotation, translation and shear are added,
 // scale is multiplied. A key is { time, value, curve }; vector values are arrays.
 
-import { LINEAR, ease } from './curve.js?v=0.3.1';
-import { lerp } from './math.js?v=0.3.1';
+import { LINEAR, ease } from './curve.js?v=0.3.2';
+import { lerp } from './math.js?v=0.3.2';
 
 /** Bone channels edited with the transform tools. Each is also the timeline property holding its keys. */
 export const CHANNELS = ['rotate', 'translate', 'scale', 'shear'];
@@ -30,11 +30,22 @@ function interpolate(a, b, t, curve) {
   return a; // names and other discrete values hold until the next key
 }
 
+function upperBoundTime(keys, time) {
+  let lo = 0;
+  let hi = keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (keys[mid].time <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** Samples a sorted key list at `time`. Returns `undefined` for an empty list. */
 export function sample(keys, time) {
   if (!keys || keys.length === 0) return undefined;
   if (time <= keys[0].time) return copyValue(keys[0].value);
-  const next = partitionPoint(keys, (k) => k.time <= time);
+  const next = upperBoundTime(keys, time);
   if (next >= keys.length) return copyValue(keys[keys.length - 1].value);
   const a = keys[next - 1];
   const b = keys[next];
@@ -43,23 +54,29 @@ export function sample(keys, time) {
   return interpolate(a.value, b.value, t, a.curve);
 }
 
-const componentOf = (k, c) => (Array.isArray(k.value) ? k.value[c] : k.value);
-
 /** Samples component `c` of numeric keys at `time` (keys must not be empty). */
 export function sampleComponent(keys, time, c = 0) {
-  if (time <= keys[0].time) return componentOf(keys[0], c);
-  const next = partitionPoint(keys, (k) => k.time <= time);
-  if (next >= keys.length) return componentOf(keys[keys.length - 1], c);
+  const k0 = keys[0];
+  if (time <= k0.time) {
+    const v0 = k0.value;
+    return Array.isArray(v0) ? v0[c] : v0;
+  }
+  const next = upperBoundTime(keys, time);
+  if (next >= keys.length) {
+    const vl = keys[keys.length - 1].value;
+    return Array.isArray(vl) ? vl[c] : vl;
+  }
   const a = keys[next - 1];
   const b = keys[next];
   const span = b.time - a.time;
-  const va = componentOf(a, c);
-  return va + (componentOf(b, c) - va) * ease(a.curve, span > 0 ? (time - a.time) / span : 1, c);
+  const va = Array.isArray(a.value) ? a.value[c] : a.value;
+  const vb = Array.isArray(b.value) ? b.value[c] : b.value;
+  return va + (vb - va) * ease(a.curve, span > 0 ? (time - a.time) / span : 1, c);
 }
 
 /** Index of the last key at or before `time`, or -1. */
 export function keyIndexAt(keys, time) {
-  return partitionPoint(keys, (k) => k.time <= time) - 1;
+  return upperBoundTime(keys, time) - 1;
 }
 
 function partitionPoint(keys, pred) {

@@ -35,6 +35,7 @@ const DECKUI = (() => {
   async function open(board, current = () => true){
     selIdx = null; mode = null; tab = "card"; gst = {open: ""}; corOpen = false; corQ = ""; corScroll = 0;
     host = board; board.className = "sx bx"; board.innerHTML = `<div class="sx-nav bx-navcol"></div><div class="sx-mid"></div><div class="sx-det"></div>`;
+    BX.clearOnClose(board, () => { if(host === board) host = null; });
     await Promise.all([ensureGear(current), SEA.load()]); if(current()) render();
   }
   async function ensureGear(current){

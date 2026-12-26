@@ -53,6 +53,15 @@ const PICKUI = (() => {
     d.classList.add("pkdlg");
     d.innerHTML = `<div class="bar pk-bar"><h3 id="epiTitle">Epiphany</h3><button onclick="epiDlg.close()">Close</button></div>
       <div id="${id}" class="sx bx pk"><div class="sx-nav bx-navcol"></div><div class="sx-mid"><div class="sx-midhead"></div><div id="epiOpts" class="sx-list pk-list"></div></div><div class="sx-det"></div></div>`;
+    if(!d._pkCleanBound){
+      d._pkCleanBound = true;
+      d.addEventListener("close", () => {
+        E.seq++; E.hov = null;
+        const tip = document.getElementById("tip");
+        if(tip && d.contains(tip)) document.body.appendChild(tip);
+        d.innerHTML = "";
+      });
+    }
     return d.querySelector("#" + id);
   }
   async function epi(i, k){
@@ -170,6 +179,16 @@ const PICKUI = (() => {
         <div class="sx-sec">Card pool</div><div id="pkGroups"></div><div id="pkFilters"></div><div class="pk-deck"></div></div></div>
         <div class="sx-mid"><div class="sx-midhead"></div><div id="poolOpts" class="sx-list pgrid"></div></div><div class="sx-det"></div></div>`;
     d.querySelector("#poolQ").oninput = () => { P.poolPage = 0; paintPool(); };
+    if(!d._pkCleanBound){
+      d._pkCleanBound = true;
+      d.addEventListener("close", () => {
+        clearTimeout(P._fmTimer);
+        P.hov = null;
+        const tip = document.getElementById("tip");
+        if(tip && d.contains(tip)) document.body.appendChild(tip);
+        d.innerHTML = "";
+      });
+    }
   }
   function poolMessage(message){
     const B = $("#poolBoard"); if(!B) return;

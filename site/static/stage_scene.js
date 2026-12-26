@@ -63,8 +63,13 @@ async function buildScene(){
     if(canReuse && !hasOverlap){
       $("#loading").textContent = "loading art…";
       v.clear(); if(STAGE.over.clear) STAGE.over.clear();
-      if(v.pruneBattleAssets) v.pruneBattleAssets((v.useGen || 0) - 4);
-      if(STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets((STAGE.over.useGen || 0) - 4, 256 * 1024 * 1024);
+      if(STAGE.face && STAGE.face.clear) STAGE.face.clear();
+      // Immediately release old-battle textures when switching to an unrelated team/stage
+      // so peak VRAM never holds two full battles simultaneously (zero mid-battle fetches).
+      if(v.pruneBattleAssets) v.pruneBattleAssets((v.useGen || 0) + 1, 0);
+      if(STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets((STAGE.over.useGen || 0) + 1, 0);
+      if(STAGE.face && STAGE.face.pruneBattleAssets) STAGE.face.pruneBattleAssets((STAGE.face.useGen || 0) + 1, 0);
+      PREFETCH_PRESET = false;
     }
     if(v.useGen != null) v.useGen++;
     if(STAGE.over && STAGE.over.useGen != null) STAGE.over.useGen++;
@@ -195,15 +200,14 @@ async function buildScene(){
     const blockWarm = !_bootReadySent;
     const bgYield = () => new Promise(r => setTimeout(r, 16));
     const warmPreset = () => {
-      if(typeof PRESET === "undefined" || !PRESET || typeof FX === "undefined" || !FX.preload || PREFETCH_PRESET) return Promise.resolve();
+      if(typeof PRESET === "undefined" || !PRESET || typeof FX === "undefined" || !FX.preload) return Promise.resolve();
       const anyUnit = Array.isArray(loadedUnits) ? loadedUnits.find(a => a && a.dir && !a.removed) : null;
       if(!anyUnit) return Promise.resolve();
-      PREFETCH_PRESET = true;
       const pNames = ["system_eff_buff", "system_eff_debuff", "system_eff_heal", "system_eff_damaged"]
         .filter(nm => PRESET.command && PRESET.command[nm]);
-      return pNames.length
-        ? FX.preload(anyUnit, pNames, {overView:() => STAGE.over || null, camView:STAGE.view, srmd:PRESET, preloadCap:false, quiet:true}).catch(() => {})
-        : Promise.resolve();
+      if(!pNames.length) return Promise.resolve();
+      PREFETCH_PRESET = true;
+      return FX.preload(anyUnit, pNames, {overView:() => STAGE.over || null, camView:STAGE.view, srmd:PRESET, preloadCap:false, quiet:true}).catch(() => {});
     };
     STAGE.bgPreloadP = (async () => {
       try {
@@ -257,8 +261,11 @@ async function buildScene(){
         }
         if(Array.isArray(loadedUnits)) loadedUnits.forEach(a => { if(a) a._prefetched = true; });
         if(v.pruneBattleAssets){
-          v.pruneBattleAssets(v.useGen);
-          if(STAGE.over && STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets(STAGE.over.useGen, 256 * 1024 * 1024);
+          // Evict only stale assets from previous unloaded battles (usedGen < current useGen);
+          // 100% of current-battle actors, motions, presets, cut-ins & standby stay hot in VRAM.
+          v.pruneBattleAssets(v.useGen, 0);
+          if(STAGE.over && STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets(STAGE.over.useGen, 0);
+          if(STAGE.face && STAGE.face.pruneBattleAssets) STAGE.face.pruneBattleAssets(STAGE.face.useGen || 0, 0);
         }
       } catch (_) {}
     })();

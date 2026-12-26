@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.1';
-import { gearStats } from './domain_core.mjs?v=0.3.1';
-import { gFloor, gRound } from './stages.mjs?v=0.3.1';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.2';
+import { gearStats } from './domain_core.mjs?v=0.3.2';
+import { gFloor, gRound } from './stages.mjs?v=0.3.2';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -730,82 +730,146 @@ function pickFailSparkId(d) {
 export function sparkRow(data, sid) { return sid ? gameDataFor(data).row('r_spark', sid) : null; }
 export function isDivine(row) { const g = row?.god_type || 'none'; return g !== 'none' && g !== 'NONE' && g !== ''; }
 export function allSparks(data, { divine = false } = {}) {
-  const d = gameDataFor(data), supIds = partnerSupportSparkIds(d), failId = pickFailSparkId(d);
-  return d.rows('r_spark').filter(r => {
+  const d = gameDataFor(data);
+  const extras = d.src?.extras;
+  if (extras?._allSparks) return divine ? extras._allSparks.divine : extras._allSparks.normal;
+  const supIds = partnerSupportSparkIds(d), failId = pickFailSparkId(d);
+  const normal = [], div = [];
+  for (const r of d.rows('r_spark')) {
     const id = String(r.id || '');
-    if (!id || id.startsWith(SORTIE_PREFIX) || id.startsWith(MULTI_PREFIX)) return false;
-    if (lst(r.link_extra_tag_id).length) return false;
-    if (id === failId || supIds.has(id)) return false;
-    return isDivine(r) === Boolean(divine);
-  });
+    if (!id || id.startsWith(SORTIE_PREFIX) || id.startsWith(MULTI_PREFIX)) continue;
+    if (lst(r.link_extra_tag_id).length) continue;
+    if (id === failId || supIds.has(id)) continue;
+    if (isDivine(r)) div.push(r); else normal.push(r);
+  }
+  if (extras) extras._allSparks = { normal, divine: div };
+  return divine ? div : normal;
 }
 export function sparkCost(cost, row) {
   return cost < 0 ? cost : Math.max(0, Math.min(9, Math.trunc(mathSign(row.add_cost_mathsign, cost, num(row.add_cost_value, 0)))));
 }
 export function isSignatureVersion(data, baseId, versionId) {
   if (!versionId || versionId === baseId) return false;
-  return gameDataFor(data).rows('card_r_spark', { link_card_id: baseId })
-    .some(r => r.change_link_card_id === versionId && String(r.id || '').startsWith('rsp'));
-}
-function matchCosts(data, baseRow, versionRow, main, { divine = false } = {}) {
-  if (!divine) {
-    const rep = lst(baseRow.r_spark_replace_cost).filter(x => /^-?\d+$/.test(String(x))).map(x => intNum(x)).filter(x => x >= 0);
-    return rep.length ? rep : [intNum(baseRow.cost, 0)];
+  const d = gameDataFor(data), extras = d.src?.extras;
+  let byCard = extras?._sigVersionsByCard;
+  if (!byCard) {
+    byCard = new Map();
+    for (const r of d.rows('card_r_spark')) {
+      if (!String(r.id || '').startsWith('rsp') || !r.link_card_id || !r.change_link_card_id) continue;
+      let set = byCard.get(r.link_card_id);
+      if (!set) { set = new Set(); byCard.set(r.link_card_id, set); }
+      set.add(r.change_link_card_id);
+    }
+    if (extras) extras._sigVersionsByCard = byCard;
   }
-  let c = intNum(versionRow.cost, 0);
-  if (main) c = sparkCost(c, main);
-  return [c];
+  return Boolean(byCard.get(baseId)?.has(versionId));
 }
-export function eligible(data, baseId, sid, { versionId = null, klass = null, main = null } = {}) {
-  const d = gameDataFor(data), row = sparkRow(d, sid);
-  if (!row) return [`unknown Epiphany ${sid}`];
+function _sparkEligInfo(d, sid) {
+  const extras = d.src?.extras;
+  let map = extras?._sparkEligMap;
+  if (!map) { map = new Map(); if (extras) extras._sparkEligMap = map; }
+  const key = String(sid || '');
+  let info = map.get(key);
+  if (info !== undefined) return info;
+  const row = sparkRow(d, sid);
+  if (!row) { map.set(key, null); return null; }
   const extraTags = lst(row.link_extra_tag_id);
-  if (String(sid).startsWith(SORTIE_PREFIX) || extraTags.includes('ca01')) {
-    return [`Sortie/Assault-only Epiphany ${sid} (not offered in Savedata)`];
-  }
-  if (String(sid).startsWith(MULTI_PREFIX) || extraTags.includes('multi')) {
-    return [`Multiplayer-only Epiphany ${sid} (not offered in Savedata)`];
-  }
-  if (partnerSupportSparkIds(d).has(String(sid))) {
-    return [`Partner Support Epiphany ${sid} (set in Partner Epiphanies, not Neutral)`];
-  }
-  const base = d.row('card', baseId);
-  if (!base) return [`unknown card ${baseId}`];
-  const divine = isDivine(row), ver = (versionId ? d.row('card', versionId) : null) || base, why = [];
-  if (divine && !main && !isSignatureVersion(d, baseId, versionId)) why.push('needs an Epiphany first (a Signature or Neutral Epiphany)');
-  if (num(row.r_spark_ratio, 0) === 0) why.push('never offered (ratio 0)');
-  if (divine && extraTags.length) why.push(`extra tags [${extraTags.join(', ')}]`);
-  if ((base.battle_r_spark_enable_flag || 'NO') !== 'YES') why.push('this card takes no Epiphany');
-  else if (isCardRestricted(base.sort, lst(base.talent), 'RESTRICT_SPARK') || base.card_category === 'CARD_ABNORM' || base.card_category === 'CARD_CURSE') {
-    why.push('this card type takes no Epiphany');
-  }
-  const lo = num(row.target_card_cost_min, -99), hi = num(row.target_card_cost_max, 99);
-  const mrow = (divine && main) ? sparkRow(d, main) : null;
-  const costs = matchCosts(d, base, ver, mrow, { divine });
-  if (!costs.some(c => lo <= c && c <= hi)) why.push(`cost ${costs.join('/')} not in ${fmtNum(lo)}..${fmtNum(hi)}`);
-  const card = divine ? ver : base;
-  const cats = lst(row.target_card_category);
-  if (cats.length && !cats.includes(card.card_category)) why.push(`category ${card.card_category} not in [${cats.join(', ')}]`);
+  info = {
+    row,
+    extraTags,
+    isSortie: key.startsWith(SORTIE_PREFIX) || extraTags.includes('ca01'),
+    isMulti: key.startsWith(MULTI_PREFIX) || extraTags.includes('multi'),
+    isSup: partnerSupportSparkIds(d).has(key),
+    divine: isDivine(row),
+    zeroRatio: num(row.r_spark_ratio, 0) === 0,
+    lo: num(row.target_card_cost_min, -99),
+    hi: num(row.target_card_cost_max, 99),
+    cats: lst(row.target_card_category),
+    inc: lst(row.target_card_include_talent),
+    exc: lst(row.target_card_exclude_talent),
+    reqTags: lst(row.r_spark_tag),
+    badTags: lst(row.r_spark_exclude_tag),
+    exclTarget: lst(row.target_card_exclude_target_info),
+    cls: lst(row.target_link_base_class_define_id),
+  };
+  map.set(key, info);
+  return info;
+}
+function _cardEligInfo(d, cardId) {
+  const extras = d.src?.extras;
+  let map = extras?._cardEligMap;
+  if (!map) { map = new Map(); if (extras) extras._cardEligMap = map; }
+  const key = String(cardId || '');
+  let info = map.get(key);
+  if (info !== undefined) return info;
+  const row = d.row('card', key);
+  if (!row) { map.set(key, null); return null; }
+  const rawTal = lst(row.talent);
   const tal = new Set();
-  for (const t of lst(card.talent)) {
+  for (const t of rawTal) {
     tal.add(t);
     // Match native BattleCardProc.getTalentByInfo(info, { skip_exhaust_n: true }):
     // numbered Exhaust (TALENT_EXHAUST_2/3/...) counts as TALENT_EXHAUST_N, not TALENT_EXHAUST.
     if (t.startsWith('TALENT_EXHAUST_')) tal.add('TALENT_EXHAUST_N');
     else tal.add(talentBase(t)[0]);
   }
-  const inc = lst(row.target_card_include_talent);
-  if (inc.length && !inc.some(t => tal.has(t))) why.push(`needs a keyword of [${inc.join(', ')}]`);
-  const exc = lst(row.target_card_exclude_talent).filter(t => tal.has(t));
-  if (exc.length) why.push(`excluded keyword [${exc.join(', ')}]`);
-  const tags = new Set(lst(card.r_spark_tag_default));
-  const need = lst(row.r_spark_tag).filter(t => !tags.has(t));
-  if (need.length) why.push(`card lacks tag [${need.join(', ')}]`);
-  const bad = lst(row.r_spark_exclude_tag).filter(t => tags.has(t));
-  if (bad.length) why.push(`excluded tag [${bad.join(', ')}]`);
-  if (lst(row.target_card_exclude_target_info).includes(card.target_for_ui || '')) why.push('excluded target type');
-  const cls = lst(row.target_link_base_class_define_id);
-  if (cls.length && klass && !cls.includes(klass)) why.push(`class ${klass} not in [${cls.join(', ')}]`);
+  const rep = lst(row.r_spark_replace_cost).filter(x => /^-?\d+$/.test(String(x))).map(x => intNum(x)).filter(x => x >= 0);
+  const nonDivineCosts = rep.length ? rep : [intNum(row.cost, 0)];
+  const restricted = isCardRestricted(row.sort, rawTal, 'RESTRICT_SPARK')
+    || row.card_category === 'CARD_ABNORM' || row.card_category === 'CARD_CURSE';
+  info = {
+    row,
+    enableFlag: (row.battle_r_spark_enable_flag || 'NO') === 'YES',
+    restricted,
+    tal,
+    tags: new Set(lst(row.r_spark_tag_default)),
+    nonDivineCosts,
+    cost: intNum(row.cost, 0),
+  };
+  map.set(key, info);
+  return info;
+}
+export function eligible(data, baseId, sid, { versionId = null, klass = null, main = null } = {}) {
+  const d = gameDataFor(data), si = _sparkEligInfo(d, sid);
+  if (!si) return [`unknown Epiphany ${sid}`];
+  if (si.isSortie) return [`Sortie/Assault-only Epiphany ${sid} (not offered in Savedata)`];
+  if (si.isMulti) return [`Multiplayer-only Epiphany ${sid} (not offered in Savedata)`];
+  if (si.isSup) return [`Partner Support Epiphany ${sid} (set in Partner Epiphanies, not Neutral)`];
+  const bi = _cardEligInfo(d, baseId);
+  if (!bi) return [`unknown card ${baseId}`];
+  const divine = si.divine;
+  const vi = (versionId && versionId !== baseId ? _cardEligInfo(d, versionId) : null) || bi;
+  const why = [];
+  if (divine && !main && !isSignatureVersion(d, baseId, versionId)) why.push('needs an Epiphany first (a Signature or Neutral Epiphany)');
+  if (si.zeroRatio) why.push('never offered (ratio 0)');
+  if (divine && si.extraTags.length) why.push(`extra tags [${si.extraTags.join(', ')}]`);
+  if (!bi.enableFlag) why.push('this card takes no Epiphany');
+  else if (bi.restricted) why.push('this card type takes no Epiphany');
+  let costs;
+  if (!divine) {
+    costs = bi.nonDivineCosts;
+  } else {
+    const mrow = main ? sparkRow(d, main) : null;
+    costs = [mrow ? sparkCost(vi.cost, mrow) : vi.cost];
+  }
+  if (!costs.some(c => si.lo <= c && c <= si.hi)) why.push(`cost ${costs.join('/')} not in ${fmtNum(si.lo)}..${fmtNum(si.hi)}`);
+  const ci = divine ? vi : bi, card = ci.row;
+  if (si.cats.length && !si.cats.includes(card.card_category)) why.push(`category ${card.card_category} not in [${si.cats.join(', ')}]`);
+  if (si.inc.length && !si.inc.some(t => ci.tal.has(t))) why.push(`needs a keyword of [${si.inc.join(', ')}]`);
+  if (si.exc.length) {
+    const exc = si.exc.filter(t => ci.tal.has(t));
+    if (exc.length) why.push(`excluded keyword [${exc.join(', ')}]`);
+  }
+  if (si.reqTags.length) {
+    const need = si.reqTags.filter(t => !ci.tags.has(t));
+    if (need.length) why.push(`card lacks tag [${need.join(', ')}]`);
+  }
+  if (si.badTags.length) {
+    const bad = si.badTags.filter(t => ci.tags.has(t));
+    if (bad.length) why.push(`excluded tag [${bad.join(', ')}]`);
+  }
+  if (si.exclTarget.length && si.exclTarget.includes(card.target_for_ui || '')) why.push('excluded target type');
+  if (si.cls.length && klass && !si.cls.includes(klass)) why.push(`class ${klass} not in [${si.cls.join(', ')}]`);
   return why;
 }
 function addTalent(card, t) {
@@ -922,7 +986,11 @@ function sparkText(data, sid) {
   return t;
 }
 export function resolveSparkText(data, sid) {
-  const d = gameDataFor(data);
+  const d = gameDataFor(data), extras = d.src?.extras;
+  let cache = extras?._sparkTextCache;
+  if (!cache) { cache = new Map(); if (extras) extras._sparkTextCache = cache; }
+  const key = String(sid ?? '');
+  if (cache.has(key)) return cache.get(key);
   let raw = sparkText(d, sid);
   if (raw.includes('#result_coeff_ev_')) {
     const eids = lst((sparkRow(d, sid) || {}).add_link_skill_eff_id);
@@ -944,6 +1012,7 @@ export function resolveSparkText(data, sid) {
       return v !== null && v !== undefined && Number.isFinite(Number(v)) ? fmtNum(Number(v)) : m;
     });
   }
+  cache.set(key, raw);
   return raw;
 }
 const GOD_KNOWN = new Set(['vitor', 'diallos', 'circen', 'secred', 'nihilum', 'caligo']);
@@ -1059,28 +1128,37 @@ export function tiperaDesc(data, card) {
 export function markup(text, data, calc = null) {
   const d = gameDataFor(data);
   let t = String(text || '');
-  if (calc) t = t.replace(/\{(cal(?:_wop|_nrd)?)\}([\s\S]*?)\{\/\}/g, calc);
-  t = t.replace(/#[A-Za-z0-9_]+#/g, 'X');
-  t = t.replace(/\^card@([A-Za-z0-9_]+)\^/g, (_, cid) => `<u>${d.cardName(cid)}</u>`);
-  t = t.replace(/\^([A-Z0-9_]+)\^/g, (_, key) => {
-    const r = d.row('tooltip@tooltip', key);
-    let title = (r ? d.text(r.title) : '') || d.text(`tooltip@title@${key}`) || '';
-    if (!title) title = titleCase(key.replace('TRIGGER_', '').replace(/_/g, ' ')) + ':';
-    return `\x01${title}\x02`;
-  });
-  t = escapeHtml(t).replaceAll('&lt;br&gt;', '<br>');
-  t = t.replace(/&lt;cc&gt;([\s\S]*?)&lt;\/&gt;/g, '<span class="cc">$1</span>');
-  t = t.replace(/&lt;stack_cond_card(\d+)_(\d+)&gt;([\s\S]*?)&lt;\/&gt;/g, '<span class="scond" data-sc="$1_$2">$3</span>');
-  t = t.replace(/&lt;color_[a-z_]+&gt;([\s\S]*?)&lt;(?:\/|\/color_[a-z_]+)&gt;/g, '<span class="hl">$1</span>');
-  t = t.replace(/&lt;i&gt;([\s\S]*?)&lt;(?:\/i|\/)&gt;/g, '<i>$1</i>');
-  t = t.replace(/&lt;#([0-9A-Fa-f]{3,8})&gt;([\s\S]*?)&lt;\/&gt;/g, '<span style="color:#$1">$2</span>');
-  t = t.replace(/&lt;u&gt;([\s\S]*?)&lt;(?:\/u|\/)&gt;/g, '<u>$1</u>');
-  t = t.replace(/&lt;\/?(?:#[0-9A-Za-z]+|\$?[a-z_][a-z0-9_]*)?&gt;/g, '');
-  t = t.replace(/\[(?:fc|nfc|cfc)\]([\s\S]*?)\[\/\]/g, '<span class="fc">$1</span>');
-  t = t.replace(/\[reverse_color\]([\s\S]*?)\[\/\]/g, '<span class="rc">$1</span>');
-  t = t.replace(/\[\/?(?:fc|nfc|cfc|reverse_color)?\]/g, '');
-  t = t.replace(/\$([^$#]+?)(?:#\d+)?\$/g, '<b class="kw">$1</b>');
-  return t.replaceAll('\x01', '<b class="trig">').replaceAll('\x02', '</b>').replaceAll('\u200b', '').trim();
+  if (!t) return '';
+  if (calc && t.includes('{cal')) t = t.replace(/\{(cal(?:_wop|_nrd)?)\}([\s\S]*?)\{\/\}/g, calc);
+  if (t.includes('#')) t = t.replace(/#[A-Za-z0-9_]+#/g, 'X');
+  if (t.includes('^')) {
+    t = t.replace(/\^card@([A-Za-z0-9_]+)\^/g, (_, cid) => `<u>${d.cardName(cid)}</u>`);
+    t = t.replace(/\^([A-Z0-9_]+)\^/g, (_, key) => {
+      const r = d.row('tooltip@tooltip', key);
+      let title = (r ? d.text(r.title) : '') || d.text(`tooltip@title@${key}`) || '';
+      if (!title) title = titleCase(key.replace('TRIGGER_', '').replace(/_/g, ' ')) + ':';
+      return `\x01${title}\x02`;
+    });
+  }
+  t = escapeHtml(t);
+  if (t.includes('&lt;')) {
+    t = t.replaceAll('&lt;br&gt;', '<br>');
+    t = t.replace(/&lt;cc&gt;([\s\S]*?)&lt;\/&gt;/g, '<span class="cc">$1</span>');
+    t = t.replace(/&lt;stack_cond_card(\d+)_(\d+)&gt;([\s\S]*?)&lt;\/&gt;/g, '<span class="scond" data-sc="$1_$2">$3</span>');
+    t = t.replace(/&lt;color_[a-z_]+&gt;([\s\S]*?)&lt;(?:\/|\/color_[a-z_]+)&gt;/g, '<span class="hl">$1</span>');
+    t = t.replace(/&lt;i&gt;([\s\S]*?)&lt;(?:\/i|\/)&gt;/g, '<i>$1</i>');
+    t = t.replace(/&lt;#([0-9A-Fa-f]{3,8})&gt;([\s\S]*?)&lt;\/&gt;/g, '<span style="color:#$1">$2</span>');
+    t = t.replace(/&lt;u&gt;([\s\S]*?)&lt;(?:\/u|\/)&gt;/g, '<u>$1</u>');
+    t = t.replace(/&lt;\/?(?:#[0-9A-Za-z]+|\$?[a-z_][a-z0-9_]*)?&gt;/g, '');
+  }
+  if (t.includes('[')) {
+    t = t.replace(/\[(?:fc|nfc|cfc)\]([\s\S]*?)\[\/\]/g, '<span class="fc">$1</span>');
+    t = t.replace(/\[reverse_color\]([\s\S]*?)\[\/\]/g, '<span class="rc">$1</span>');
+    t = t.replace(/\[\/?(?:fc|nfc|cfc|reverse_color)?\]/g, '');
+  }
+  if (t.includes('$')) t = t.replace(/\$([^$#]+?)(?:#\d+)?\$/g, '<b class="kw">$1</b>');
+  if (t.includes('\x01')) t = t.replaceAll('\x01', '<b class="trig">').replaceAll('\x02', '</b>');
+  return t.replaceAll('\u200b', '').trim();
 }
 
 export function describeCard(ctx, card, { live = false, raw = null } = {}) {
@@ -1414,7 +1492,13 @@ export class Tips {
     r = resolved.row;
     const cid = resolved.cid;
     if (!r) return null;
-    const ckey = `${r.id || ''}|${cid || ''}|${monster ? 1 : 0}|${live ? JSON.stringify(lv) : ''}`;
+    let liveKey = '';
+    if (live) {
+      let nKeys = 0;
+      for (const _ in lv) if (++nKeys > 1) break;
+      liveKey = (nKeys === 1 && Object.prototype.hasOwnProperty.call(lv, 'tv')) ? `tv:${lv.tv}` : `j:${JSON.stringify(lv)}`;
+    }
+    const ckey = `${r.id || ''}|${cid || ''}|${monster ? 1 : 0}|${liveKey}`;
     if (this._cache.has(ckey)) return this._cache.get(ckey);
     const d = this.data, title = (r.title && r.title !== 'none') ? d.text(r.title) : '';
     let raw = '';

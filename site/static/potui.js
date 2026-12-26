@@ -20,6 +20,7 @@ const POTUI = (() => {
 
   async function open(board){
     host = board; board.className = "sx bx"; board.innerHTML = `<div class="sx-nav bx-navcol"></div><div class="sx-mid"></div><div class="sx-det"></div>`;
+    BX.clearOnClose(board, () => { if(host === board) host = null; });
     if(!POT.sel){ const p = team[POT.i].potential || {}; POT.sel = (POT.t.nodes.find(n => !p[n.num] && potOpen(n.num, p) && potMaxBuy(n) > 0) || POT.t.nodes[0] || {}).num || null; }
     render();
   }

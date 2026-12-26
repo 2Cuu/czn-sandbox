@@ -42,7 +42,7 @@ function linkGlProgram(gl, vsSrc, fsSrc, label){
 const GPU_TEX_EXTS = (() => {
   try {
     const c = document.createElement("canvas");
-    const gl = c.getContext("webgl", {alpha:true}) || c.getContext("experimental-webgl");
+    const gl = c.getContext("webgl2", {alpha:true}) || c.getContext("webgl", {alpha:true}) || c.getContext("experimental-webgl");
     if (!gl) return "";
     const ex = [];
     if (gl.getExtension("WEBGL_compressed_texture_astc")) ex.push("astc");
@@ -117,13 +117,19 @@ function loadTex(path){
 class SpineView {
   constructor(canvas){
     this.canvas = canvas;
-    const gl = canvas.getContext("webgl", {alpha:true, premultipliedAlpha:true, antialias:true, stencil:true});
+    const glOpts = {alpha:true, premultipliedAlpha:true, antialias:true, stencil:true};
+    const gl = canvas.getContext("webgl2", glOpts) || canvas.getContext("webgl", glOpts) || canvas.getContext("experimental-webgl", glOpts);
     if(!gl) throw new Error("WebGL is not available");
     if(GPU_TEX_EXTS){
       try { gl.getExtension("WEBGL_compressed_texture_astc"); } catch (_) {}
       try { gl.getExtension("WEBGL_compressed_texture_etc"); } catch (_) {}
     }
     this.gl = gl; this.ctx = new spine.webgl.ManagedWebGLRenderingContext(gl);
+    this._drawList = []; this._scrList = []; this._casters = [];
+    this._rotMat = new spine.webgl.Matrix4(); this._shadowMat = new spine.webgl.Matrix4();
+    this._shadowS = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    this._shadowMul = new Float32Array(16); this._shadowHid = [];
+    this._clipPts = new Float32Array(12); this._savedMvp = new Float32Array(16);
     this.shader = spine.webgl.Shader.newTwoColoredTextured(this.ctx);
     // COLOR_BLEND shader (EV-147, game u_blendColor): the final pixel moves toward the blend colour by its alpha, so a
     // full-alpha White / Black / red stop turns the unit into a flat silhouette of that colour (hit flashes)
@@ -259,10 +265,12 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     this.touchDoc(a.path);
     (a.parts || []).forEach(pa => this.touchDoc(pa.path));
   }
-  pruneBattleAssets(minGen, maxBytes = 192 * 1024 * 1024){
-    let total = 0;
-    for(const b of this.texBytes.values()) total += b;
-    if(total <= maxBytes) return false;
+  pruneBattleAssets(minGen, maxBytes = 96 * 1024 * 1024){
+    if(maxBytes > 0){
+      let total = 0;
+      for(const b of this.texBytes.values()) total += b;
+      if(total <= maxBytes) return false;
+    }
     this.actors.forEach(a => this.touchActorAssets(a));
     for(const k of Object.keys(this.data)){
       if((this.dataUsed.get(k) || 0) < minGen){ delete this.data[k]; this.dataUsed.delete(k); this.dataPages.delete(k); }
@@ -328,7 +336,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     const pr = scam && typeof FX !== "undefined" && FX.cam ? (FX.cam.pr || 0) : 0;
     if(pr){
       const a = pr * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2;
-      const R = new spine.webgl.Matrix4(), v = R.values;   // column-major: v[col * 4 + row]
+      const R = this._rotMat.identity(), v = R.values;
       v[0] = c; v[1] = sn; v[4] = -sn; v[5] = c; v[12] = cx - c * cx + sn * cy; v[13] = cy - sn * cx - c * cy;
       this.mvp.multiply(R);
     }
@@ -338,7 +346,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     if(cr){
       const a = -cr * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
       const cx = scam.x + scam.w / 2 - 640, cy = scam.y + scam.h / 2 - 360;
-      const R = new spine.webgl.Matrix4(), v = R.values;
+      const R = this._rotMat.identity(), v = R.values;
       v[0] = c; v[1] = sn; v[4] = -sn; v[5] = c; v[12] = cx - c * cx + sn * cy; v[13] = cy - sn * cx - c * cy;
       this.mvp.multiply(R);
     }
@@ -346,17 +354,22 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
     // B85 (U107) srmd parts (createSubPart): follow their unit -- place, scale, tint, flashes, visibility; drawn just
     // above / below it by part_info.zorder (inside the unit, so other units never come between)
-    for(const a of this.actors){
-      const M = a.master; if(!M) continue;
-      a.visible = M.visible !== false && !M.removed; a.ccHidden = M.ccHidden; a.bl = M.bl; a.stopUntil = M.stopUntil;
-      a.z = M.z + (a.partZ || 0) * 1e-4; a.shadowK = M.shadowK;
-      const s = a.skel, m = M.skel; s.x = m.x; s.y = m.y; s.scaleX = m.scaleX; s.scaleY = m.scaleY;
-      const mr = m.getRootBone && m.getRootBone(), sr = s.getRootBone && s.getRootBone();
-      if(mr && sr) sr.rotation = mr.rotation;
-      if(m.skin && s.skin !== m.skin){ const sk2 = a.data && a.data.findSkin && a.data.findSkin(m.skin); if(sk2){ s.setSkin(sk2); s.setSlotsToSetupPose(); } }
-      s.color.set(m.color.r, m.color.g, m.color.b, m.color.a);
+    const list = this._drawList; list.length = 0;
+    for(let i = 0; i < this.actors.length; i++){
+      const a = this.actors[i];
+      const M = a.master;
+      if(M){
+        a.visible = M.visible !== false && !M.removed; a.ccHidden = M.ccHidden; a.bl = M.bl; a.stopUntil = M.stopUntil;
+        a.z = M.z + (a.partZ || 0) * 1e-4; a.shadowK = M.shadowK;
+        const s = a.skel, m = M.skel; s.x = m.x; s.y = m.y; s.scaleX = m.scaleX; s.scaleY = m.scaleY;
+        const mr = m.getRootBone && m.getRootBone(), sr = s.getRootBone && s.getRootBone();
+        if(mr && sr) sr.rotation = mr.rotation;
+        if(m.skin && s.skin !== m.skin){ const sk2 = a.data && a.data.findSkin && a.data.findSkin(m.skin); if(sk2){ s.setSkin(sk2); s.setSlotsToSetupPose(); } }
+        s.color.set(m.color.r, m.color.g, m.color.b, m.color.a);
+      }
+      if(a.visible !== false) list.push(a);
     }
-    const list = this.actors.filter(a => a.visible !== false).sort((a, b) => a.z - b.z);
+    list.sort((a, b) => a.z - b.z);
     // pose everything first: unit shadows are drawn from the current pose before any unit (EV-145)
     for(const a of list){
       if(a.custom || a.master) continue;
@@ -438,12 +451,20 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
               "attribute vec2 a_p; uniform mat4 u_m; void main(){ gl_Position = u_m * vec4(a_p, 0.0, 1.0); }",
               "precision mediump float; void main(){ gl_FragColor = vec4(1.0); }",
               "stencil clip");
-            this._clipProg = { pg, loc: gl.getAttribLocation(pg, "a_p"), uM: gl.getUniformLocation(pg, "u_m"), buf: gl.createBuffer() };
+            const buf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.bufferData(gl.ARRAY_BUFFER, 48, gl.STREAM_DRAW);
+            this._clipProg = { pg, loc: gl.getAttribLocation(pg, "a_p"), uM: gl.getUniformLocation(pg, "u_m"), buf };
           }
           const cp = this._clipProg, rad = -rot * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
           const hw = r.w / 2, hh = r.h / 2;
-          const pt = (lx, ly) => [r.cx + lx * cs - ly * sn, r.cy + lx * sn + ly * cs];
-          const [x0,y0] = pt(-hw,-hh), [x1,y1] = pt(hw,-hh), [x2,y2] = pt(hw,hh), [x3,y3] = pt(-hw,hh);
+          const x0 = r.cx - hw * cs + hh * sn, y0 = r.cy - hw * sn - hh * cs;
+          const x1 = r.cx + hw * cs + hh * sn, y1 = r.cy + hw * sn - hh * cs;
+          const x2 = r.cx + hw * cs - hh * sn, y2 = r.cy + hw * sn + hh * cs;
+          const x3 = r.cx - hw * cs - hh * sn, y3 = r.cy - hw * sn + hh * cs;
+          const pts = this._clipPts;
+          pts[0]=x0; pts[1]=y0; pts[2]=x1; pts[3]=y1; pts[4]=x2; pts[5]=y2;
+          pts[6]=x0; pts[7]=y0; pts[8]=x2; pts[9]=y2; pts[10]=x3; pts[11]=y3;
           gl.enable(gl.STENCIL_TEST);
           gl.stencilMask(0xff); gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
           gl.colorMask(false, false, false, false);
@@ -451,15 +472,15 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
           gl.useProgram(cp.pg);
           gl.uniformMatrix4fv(cp.uM, false, this.mvp.values);
           gl.bindBuffer(gl.ARRAY_BUFFER, cp.buf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([x0,y0, x1,y1, x2,y2, x0,y0, x2,y2, x3,y3]), gl.STREAM_DRAW);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, pts);
           gl.enableVertexAttribArray(cp.loc);
           gl.vertexAttribPointer(cp.loc, 2, gl.FLOAT, false, 0, 0);
           gl.drawArrays(gl.TRIANGLES, 0, 6);
           gl.disableVertexAttribArray(cp.loc);
           gl.colorMask(true, true, true, true);
           gl.stencilFunc(gl.EQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-          savedMvp = new Float32Array(this.mvp.values);
-          const R = new spine.webgl.Matrix4(), mv = R.values;
+          savedMvp = this._savedMvp; savedMvp.set(this.mvp.values);
+          const R = this._rotMat.identity(), mv = R.values;
           mv[0] = cs; mv[1] = sn; mv[4] = -sn; mv[5] = cs;
           mv[12] = r.cx - cs * r.cx + sn * r.cy; mv[13] = r.cy - sn * r.cx - cs * r.cy;
           this.mvp.multiply(R);
@@ -495,7 +516,8 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     }
     endStencil();
     if(!shadowDone) this.compositeShadows();
-    const scr = list.filter(a => a.screen);
+    const scr = this._scrList; scr.length = 0;
+    for(let i = 0; i < list.length; i++) if(list[i].screen) scr.push(list[i]);
     if(scr.length && scam){
       this.batcher.end(); this.mvp.ortho2d(scam.x, scam.y, scam.w, scam.h);
       this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); this.batcher.begin(this.shader);
@@ -554,26 +576,38 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
       }
     }
     if(!this.shadows || !this._shadowEnabled) return false;
-    const casters = list.filter(a => (a.kind === "member" || a.kind === "monster" || a.kind === "part") && !a.custom && a.skel.color.a > 0.01
-                                    && (a.shadowK ?? 1) > 0.01 && !a.ccHidden && !webpHidden(a) && !hasBuiltinShadow(a));
+    const casters = this._casters; casters.length = 0;
+    for(let i = 0; i < list.length; i++){
+      const a = list[i];
+      if((a.kind === "member" || a.kind === "monster" || a.kind === "part") && !a.custom && a.skel.color.a > 0.01
+         && (a.shadowK ?? 1) > 0.01 && !a.ccHidden && !webpHidden(a) && !hasBuiltinShadow(a)) casters.push(a);
+    }
     if(!casters.length) return false;
     const gl = this.gl, F = this.shadowFbo(), len = this.shadows.length, ang = this.shadows.angle * Math.PI / 180;
     gl.bindFramebuffer(gl.FRAMEBUFFER, F.fb); gl.viewport(0, 0, F.w, F.h);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     // cocos skew is applied in the renderer's own space before its scale: x' = x + tan(skewX) * y with skewX = -angle
     // on the unsquashed body height, so the shadow leans left by tan(angle) x height (light from the upper right)
-    const sY = -0.47 * 1.5 * len, kx = Math.tan(-ang), M = new spine.webgl.Matrix4();
-    for(const a of casters){
-      const sk = a.skel, fx = sk.x, fy = sk.y;
+    const sY = -0.47 * 1.5 * len, kx = Math.tan(-ang), S = this._shadowS, R = this._shadowMul, hid = this._shadowHid;
+    S[4] = kx; S[5] = sY;
+    for(let ci = 0; ci < casters.length; ci++){
+      const a = casters[ci], sk = a.skel, fy = sk.y;
       // world -> world: x' = x + kx (y - fy), y' = fy + sY (y - fy)  (column-major 4x4)
-      const S = [1, 0, 0, 0,  kx, sY, 0, 0,  0, 0, 1, 0,  -kx * fy, fy - sY * fy, 0, 1];
-      M.set(mul4(this.mvp.values, S));
-      this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, M.values);
-      const c = sk.color, keep = [c.r, c.g, c.b, c.a], hid = [];
-      sk.slots.forEach(sl => { if(sl.data.blendMode !== spine.BlendMode.Normal && sl.color.a > 0){ hid.push([sl, sl.color.a]); sl.color.a = 0; } });
-      c.set(0, 0, 0, keep[3] * (a.shadowK ?? 1) * (a.bl ? blendNow(a).o : 1));
+      S[12] = -kx * fy; S[13] = fy - sY * fy;
+      mul4Into(this.mvp.values, S, R);
+      this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, R);
+      const c = sk.color, kr = c.r, kg = c.g, kb = c.b, ka = c.a;
+      hid.length = 0;
+      const slots = sk.slots;
+      for(let si = 0; si < slots.length; si++){
+        const sl = slots[si];
+        if(sl.data.blendMode !== spine.BlendMode.Normal && sl.color.a > 0){ hid.push(sl, sl.color.a); sl.color.a = 0; }
+      }
+      c.set(0, 0, 0, ka * (a.shadowK ?? 1) * (a.bl ? blendNow(a).o : 1));
       this.batcher.begin(this.shader); this.renderer.draw(this.batcher, sk); this.batcher.end();
-      c.set(...keep); hid.forEach(([sl, al]) => sl.color.a = al);
+      c.set(kr, kg, kb, ka);
+      for(let hi = 0; hi < hid.length; hi += 2) hid[hi].color.a = hid[hi + 1];
+      hid.length = 0;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
@@ -698,10 +732,15 @@ function hasBuiltinShadow(a){
   if(a.builtinShadow === undefined) a.builtinShadow = a.kind === "monster" && !!a.skel.findSlot("shadow") && !!a.skel.getAttachmentByName("shadow", "shadow");
   return a.builtinShadow;
 }
-function mul4(A, B){   // column-major 4x4: A * B
-  const R = new Array(16);
-  for(let c = 0; c < 4; c++) for(let r = 0; r < 4; r++){ let v = 0; for(let k = 0; k < 4; k++) v += A[r + k * 4] * B[k + c * 4]; R[r + c * 4] = v; }
+function mul4Into(A, B, R){   // column-major 4x4: A * B -> R
+  for(let c = 0; c < 4; c++){
+    const c4 = c * 4, b0 = B[c4], b1 = B[c4 + 1], b2 = B[c4 + 2], b3 = B[c4 + 3];
+    for(let r = 0; r < 4; r++) R[c4 + r] = A[r] * b0 + A[4 + r] * b1 + A[8 + r] * b2 + A[12 + r] * b3;
+  }
   return R;
+}
+function mul4(A, B){   // column-major 4x4: A * B
+  return mul4Into(A, B, new Array(16));
 }
 function hasAnim(a, n){ return !!(a && n && a.data.findAnimation(n)); }
 function playSeq(a, names, idle){
