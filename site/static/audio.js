@@ -25,11 +25,6 @@ const SND = (() => {
   const MAX_PCM_BYTES = 48 * 1024 * 1024, TARGET_PCM_BYTES = 36 * 1024 * 1024;
   let totalBufBytes = 0;
   const instant = () => typeof INSTANT === "function" && INSTANT();
-  const speedRate = () => {
-    if(typeof SPEED !== "function") return 1;
-    const s = Number(SPEED());
-    return Number.isFinite(s) && s > 0 ? s : 1;
-  };
   const liveSrc = new Set();
   let effectsSet = null, unitEvents = null;
 
@@ -166,7 +161,6 @@ const SND = (() => {
     const voice = (buf, when, off, dur, loopLen) => {
       if(h.stopped) return;
       const s = ctx.createBufferSource(); s.buffer = buf; s.connect(dst);
-      if(s.playbackRate) s.playbackRate.value = music ? 1 : speedRate();
       if(loopLen){ s.loop = true; s.loopStart = off; s.loopEnd = Math.min(off + loopLen, buf.duration); }
       s.onended = () => { h.nodes.delete(s); liveSrc.delete(s); if(!h.nodes.size){ if(!music) dropGain(); if(q){ const idx = q.indexOf(h); if(idx >= 0) q.splice(idx, 1); } } };
       h.nodes.add(s);
@@ -174,22 +168,22 @@ const SND = (() => {
       if(dur == null) s.start(when, off); else s.start(when, off, dur);
     };
     // one cursor pass over timeline [a, b), starting at audio time `when`
+    // Match the real game: battle speed only scales animations, never FMOD SFX/voice playback rate or clip duration.
     const pass = (a, b, when, tails) => ev.clips.forEach((c, i) => {
       const buf = got[i]; if(!buf) return;
       const len = lenOf(c, i), cEnd = c.start + len;
-      const r = music ? 1 : speedRate();
       const trim = c.offset > 0 ? c.offset : 0;
       if(c.loops){
         if(started.has(i) || c.start < a || c.start >= b) return;
         started.add(i);
         if(music) voice(buf, when + c.start - a, trim, null, len);
-        else voice(buf, when + (c.start - a) / r, trim, Math.min(len, Math.max(0, buf.duration - trim)) / r, 0);
+        else voice(buf, when + c.start - a, trim, Math.min(len, Math.max(0, buf.duration - trim)), 0);
         return;
       }
       if(c.start >= b || cEnd <= a || (tails && a > 0 && c.start < a)) return;
       const s0 = Math.max(c.start, a), e0 = tails ? cEnd : Math.min(cEnd, b), off = trim + (s0 - c.start);
       if(e0 <= s0 || off >= buf.duration) return;
-      voice(buf, when + (s0 - a) / r, off, Math.min(e0 - s0, buf.duration - off) / r, 0);
+      voice(buf, when + (s0 - a), off, Math.min(e0 - s0, buf.duration - off), 0);
     });
     const t0 = ctx.currentTime + .05;
     if(!loop){ pass(0, Math.max(end, .001), t0, false); return h; }
@@ -229,13 +223,7 @@ const SND = (() => {
     return play(path, "sfx");
   }
   function syncSpeed(){
-    if(instant()){
-      liveSrc.forEach(n => { try{ n.stop(); }catch(_){} });
-      liveSrc.clear(); voices.clear();
-      return;
-    }
-    const r = speedRate();
-    liveSrc.forEach(n => { try{ if(n.playbackRate) n.playbackRate.value = r; }catch(_){} });
+    if(instant()) stopBattleSfx();
   }
   function command(a, name){
     if(instant() || !cfg.on) return;
@@ -262,7 +250,7 @@ const SND = (() => {
     const buf = await buffer(url); if(gen !== voiceGen || !buf || !ready()) return;
     voices.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} }); voices.clear();      // stop_other_voice
     if(instant()) return;
-    const src = ctx.createBufferSource(); src.buffer = buf; if(src.playbackRate) src.playbackRate.value = speedRate();
+    const src = ctx.createBufferSource(); src.buffer = buf;
     src.connect(bus.voice); src.start();
     voices.add(src); liveSrc.add(src);
     src.onended = () => { voices.delete(src); liveSrc.delete(src); };
