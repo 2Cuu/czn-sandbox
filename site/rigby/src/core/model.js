@@ -2,12 +2,7 @@
 // Runtime skeleton data model populated from binary SCSP files (see vm/scsp.mjs).
 // Bones, slots and constraints reference each other by array index.
 
-import { identityTransform } from './math.js?v=0.3.4';
-
-/** How a bone inherits its parent's transform. */
-export const INHERIT_MODES = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'];
-export const BLEND_MODES = ['normal', 'additive', 'multiply', 'screen'];
-export const ATTACHMENT_TYPES = ['region', 'mesh', 'linkedmesh', 'boundingbox', 'path', 'point', 'clipping'];
+import { identityTransform } from './math.js?v=0.3.5';
 
 export function makeBone(name, parent, setup, length) {
   return { name, parent, length, setup, inherit: 'normal', skinRequired: false, color: null };
@@ -40,22 +35,8 @@ export class Skeleton {
     this.animations = [];
     /** Skeleton header (hash, version, bounds, fps). */
     this.header = null;
-    /** Extra constraints (transform, path, physics, slider) and unknown fields. */
+    /** Extra constraints (transform, path) and unknown fields. */
     this.extra = {};
-  }
-
-  boneIndex(name) {
-    const i = this.bones.findIndex((b) => b.name === name);
-    return i < 0 ? null : i;
-  }
-
-  slotIndex(name) {
-    const i = this.slots.findIndex((s) => s.name === name);
-    return i < 0 ? null : i;
-  }
-
-  animation(name) {
-    return this.animations.find((a) => a.name === name);
   }
 
   findSkin(name) {

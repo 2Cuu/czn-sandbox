@@ -27,7 +27,7 @@ const LINKFX = (() => {
   const L = {view: null, actor: null, gl: null, p: null, u: {}, buf: null, tex: null, failed: false, loading: null,
              sig: "off", uids: [], active: false, op: MAX_OP, target: MAX_OP, elapsed: 0, clear: false, c2d: false, fx: new Map()};
   const log = (...a) => { if(typeof fxlog === "function") fxlog("LINK", ...a); };
-  const hostCanvas = () => document.getElementById("cardglow") || document.getElementById("cardlink");
+  const hostCanvas = () => document.getElementById("cardglow");
 
   // ---------------- which cards (refreshCardConnectEffect) ----------------
   function wanted(s){
@@ -38,7 +38,9 @@ const LINKFX = (() => {
   function sync(s){
     const uids = wanted(s), sig = uids.length >= 2 ? uids.join(",") : "off";
     if(sig === L.sig){
-      if(L.active && [...L.fx.values()].some(fx => !fx.alive)) syncFx();
+      if(L.active){
+        for(const fx of L.fx.values()){ if(!fx.alive){ syncFx(); break; } }
+      }
       return;
     }
     L.sig = sig;
@@ -238,5 +240,5 @@ const LINKFX = (() => {
     L.c2d = true;
     L.clear = true;
   }
-  return {draw, sync, attachView, needsDraw, get state(){ return L; }, anchor, connections};
+  return {draw, attachView, needsDraw};
 })();

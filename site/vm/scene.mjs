@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.3.4';
+import { lst, num } from './catalog.mjs?v=0.3.5';
 import {
   battleRow,
   challengeSource,
@@ -17,8 +17,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.3.4';
-import { storyStages } from './roster.mjs?v=0.3.4';
+} from './stages.mjs?v=0.3.5';
+import { storyStages } from './roster.mjs?v=0.3.5';
 
 const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',
@@ -405,6 +405,7 @@ export function memberArt(cat, charId) {
   const cache = (cat.extras._memberArt ||= new Map());
   const hit = cache.get(cid);
   if (hit) return hit;
+  const base = cat.row('char_base@char_base', cid) || {};
   const row = cat.row('char_base@char_combatant', cid) || {};
   const res = modelId(cat, cid);
   const have = p => (cat.exists(p) ? p : null);
@@ -420,6 +421,7 @@ export function memberArt(cat, charId) {
   }
   const out = {
     model, scale: scaleOf(cat, mid), id: mid, char_id: cid,
+    rarity: base.rarity || '',
     ready: firstScsp(readyRow.startsWith('model/') ? readyRow : null, `model/${mid}_battle_ready`),
     face: have(`face/character/face_character_${mid}.sct`) || have(`face/character/face_character_${cid}.sct`),
     wide: have(`face/character/face_character_wide_${mid}.sct`),

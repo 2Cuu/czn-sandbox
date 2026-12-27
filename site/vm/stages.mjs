@@ -1,7 +1,7 @@
 // Game rounding math, monster HP scaling, and stage metadata resolver
 // (1,541+ story, simulation, challenge, and custom stages).
 
-import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.4';
+import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.5';
 import {
   applyKeyword,
   encounterFights,
@@ -9,7 +9,7 @@ import {
   MonsterGroupPicker,
   T_KW,
   fmtG, rawList,
-} from './domain_core.mjs?v=0.3.4';
+} from './domain_core.mjs?v=0.3.5';
 
 const EPS = 1e-8;
 export function gFloor(x) { return Math.floor(x + EPS); }
@@ -103,7 +103,7 @@ const CU_MAX_ENEMIES = 5;
 export const CU_DEFAULT_BG = 'b_earth_outdoor_1';
 const CU_EGOS = ['RED', 'GREEN', 'BLUE', 'ORANGE', 'PURPLE'];
 
-const EGO_RES = {
+export const EGO_RES = {
   RED: 'RED', EGO_LOVE: 'RED',
   GREEN: 'GREEN', EGO_NORMS: 'GREEN',
   BLUE: 'BLUE', EGO_NARCISSISM: 'BLUE',

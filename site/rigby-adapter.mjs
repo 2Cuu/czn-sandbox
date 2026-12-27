@@ -6,8 +6,8 @@ import {
   drawSkeletonGeometry,
   Affine,
   AnimationState as RigState,
-} from './rigby/src/core/index.js?v=0.3.4';
-import { readScspBinary } from './vm/scsp.mjs?v=0.3.4';
+} from './rigby/src/core/index.js?v=0.3.5';
+import { readScspBinary } from './vm/scsp.mjs?v=0.3.5';
 
 export function install() {
   const S = window.spine;
@@ -262,7 +262,6 @@ export function install() {
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
         p.attachment[i] = s.attachment;
-        p.sequence[i] = -1;
         const pc = p.color[i], sc = s.color;
         if (pc) { pc[0] = sc[0]; pc[1] = sc[1]; pc[2] = sc[2]; pc[3] = sc[3]; }
         else p.color[i] = sc.slice();

@@ -222,7 +222,7 @@ const updateReady=(async()=>{
         setHidden($('updateNotice'), false);
         return false;
       }
-      const stale=['','index.html','main.js','style.css','app.html','app.html?setup=1','worker.js','asset_worker.js','independent-webgl.mjs','rigby-adapter.mjs','sw.js','browser-setup.js','relay.js','static/stage_gl.js','static/stage_scene.js','vm/gamecore_bridge.mjs','vm/tooltip_bridge.mjs','vm/db.mjs','vm/action_types.mjs','vm/replay.mjs','vm/vm.mjs','vm/ssra.mjs','vm/plpck.mjs','vm/scsp.mjs','vm/plist.mjs','vm/csb.mjs','vm/catalog.mjs','vm/domain_core.mjs','vm/stages.mjs','vm/roster.mjs','vm/scene.mjs','vm/describe.mjs','vm/setup_spec.mjs','vm/deckcode.mjs','vm/api.mjs','vm/audio.mjs','vm/ro_table.json','vm/vorbis_setup.bin','vm/czn_decoder.wasm'];
+      const stale=['','index.html','app.html','sw.js'];
       await Promise.allSettled(stale.map(u=>fetch(u,{cache:'reload'})));
       if(pickerOpen || started) {
         setHidden($('updateNotice'), false);

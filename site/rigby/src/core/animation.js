@@ -4,17 +4,13 @@
 // Bone timeline values are relative to the setup pose: rotation, translation and shear are added,
 // scale is multiplied. A key is { time, value, curve }; vector values are arrays.
 
-import { LINEAR, ease } from './curve.js?v=0.3.4';
-import { lerp } from './math.js?v=0.3.4';
+import { LINEAR, ease } from './curve.js?v=0.3.5';
+import { lerp } from './math.js?v=0.3.5';
 
-/** Bone channels edited with the transform tools. Each is also the timeline property holding its keys. */
-export const CHANNELS = ['rotate', 'translate', 'scale', 'shear'];
-/** Single-axis bone channels (keyed separately from their combined channel). */
-export const SPLIT_CHANNELS = ['translateX', 'translateY', 'scaleX', 'scaleY', 'shearX', 'shearY'];
-/** Every bone timeline channel, in application order. `inherit` keys hold an inherit mode name. */
-export const BONE_CHANNELS = [...CHANNELS, ...SPLIT_CHANNELS, 'inherit'];
-/** Slot timeline channels: attachment name, rgba, rgb, alpha, rgba2 (light rgba + dark rgb), rgb2. */
-export const SLOT_CHANNELS = ['attachment', 'color', 'rgb', 'alpha', 'rgba2', 'rgb2'];
+/** Spine 3.8 bone timeline channels, in application order. */
+export const BONE_CHANNELS = ['rotate', 'translate', 'scale', 'shear'];
+/** Spine 3.8 slot timeline channels: attachment name, rgba, rgba2 (light rgba + dark rgb). */
+export const SLOT_CHANNELS = ['attachment', 'color', 'rgba2'];
 
 export function makeKey(time, value, curve = LINEAR) {
   return { time, value, curve };
@@ -79,66 +75,21 @@ export function keyIndexAt(keys, time) {
   return upperBoundTime(keys, time) - 1;
 }
 
-function partitionPoint(keys, pred) {
-  let lo = 0;
-  let hi = keys.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (pred(keys[mid])) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/**
- * Inserts or replaces the key at `time` (within half a millisecond), keeping keys sorted.
- * Returns the index of the key.
- */
-export function setKey(keys, time, value, curve = LINEAR) {
-  const i = keys.findIndex((k) => Math.abs(k.time - time) < 5e-4);
-  if (i >= 0) {
-    keys[i].value = value;
-    return i;
-  }
-  const at = partitionPoint(keys, (k) => k.time < time);
-  keys.splice(at, 0, makeKey(time, value, curve));
-  return at;
-}
-
-/** Re-sorts keys after a time change, returning the new index of the key formerly at `index`. */
-export function resort(keys, index) {
-  let i = index;
-  const swap = (x, y) => ([keys[x], keys[y]] = [keys[y], keys[x]]);
-  while (i > 0 && keys[i - 1].time > keys[i].time) {
-    swap(i - 1, i);
-    i--;
-  }
-  while (i + 1 < keys.length && keys[i + 1].time < keys[i].time) {
-    swap(i + 1, i);
-    i++;
-  }
-  return i;
-}
-
 export function emptyBoneTimeline(bone) {
-  const tl = { bone };
-  for (const ch of BONE_CHANNELS) tl[ch] = [];
-  return tl;
+  return { bone, rotate: [], translate: [], scale: [], shear: [] };
 }
 
 export function emptySlotTimeline(slot) {
-  const tl = { slot };
-  for (const ch of SLOT_CHANNELS) tl[ch] = [];
-  return tl;
+  return { slot, attachment: [], color: [], rgba2: [] };
 }
 
 export class Animation {
   constructor(name = '', duration = 0) {
     this.name = name;
     this.duration = duration;
-    /** Bone timelines: { bone, rotate, translate, scale, shear, translateX, ..., inherit }. */
+    /** Bone timelines: { bone, rotate, translate, scale, shear }. */
     this.bones = [];
-    /** Slot timelines: { slot, attachment, color, rgb, alpha, rgba2, rgb2 }. */
+    /** Slot timelines: { slot, attachment, color, rgba2 }. */
     this.slots = [];
     /**
      * Mesh deformation: { skin (name or null for the default skin), slot, attachment, keys }.
@@ -151,56 +102,7 @@ export class Animation {
     this.events = [];
     /** IK constraint timelines: { constraint, keys } with values { mix, softness, bendPositive, compress, stretch }. */
     this.ik = [];
-    /** Timelines Rigby2D keeps but does not evaluate yet (transform/path/physics constraints, sequences). */
+    /** Constraint timelines (transform / path). */
     this.extra = {};
-  }
-
-  boneTimeline(bone) {
-    return this.bones.find((t) => t.bone === bone);
-  }
-
-  boneTimelineMut(bone) {
-    let tl = this.boneTimeline(bone);
-    if (!tl) {
-      tl = emptyBoneTimeline(bone);
-      this.bones.push(tl);
-    }
-    return tl;
-  }
-
-  slotTimeline(slot) {
-    return this.slots.find((t) => t.slot === slot);
-  }
-
-  slotTimelineMut(slot) {
-    let tl = this.slotTimeline(slot);
-    if (!tl) {
-      tl = emptySlotTimeline(slot);
-      this.slots.push(tl);
-    }
-    return tl;
-  }
-
-  /** Drops empty timelines. */
-  prune() {
-    this.bones = this.bones.filter((t) => BONE_CHANNELS.some((ch) => t[ch].length));
-    this.slots = this.slots.filter((t) => SLOT_CHANNELS.some((ch) => t[ch].length));
-    this.deform = this.deform.filter((t) => t.keys.length);
-    this.ik = this.ik.filter((t) => t.keys.length);
-  }
-
-  /** Time of the last key, useful to suggest a duration. */
-  lastKeyTime() {
-    let max = 0;
-    const scan = (keys) => {
-      for (const k of keys) max = Math.max(max, k.time);
-    };
-    for (const t of this.bones) for (const ch of BONE_CHANNELS) scan(t[ch]);
-    for (const t of this.slots) for (const ch of SLOT_CHANNELS) scan(t[ch]);
-    for (const t of this.deform) scan(t.keys);
-    for (const t of this.ik) scan(t.keys);
-    scan(this.drawOrder);
-    scan(this.events);
-    return max;
   }
 }

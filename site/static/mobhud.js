@@ -147,10 +147,28 @@ const MOBHUD = (() => {
         if(e.box && e.box.parentNode) e.box.remove();
         cache.delete(uid);
       } else {
-        e.box.style.display = "";
+        if(e.vis !== true){ e.box.style.display = ""; e.vis = true; }
       }
     }
+    if(typeof markHudDirty === "function") markHudDirty();
     place();
+  }
+  function setBoxPos(e, left, top, width){
+    if(e.vis !== true){ e.box.style.display = ""; e.vis = true; }
+    if(width > 0){
+      const sc = (width / e.K.BW).toFixed(4);
+      if(e.sc !== sc){ e.sc = sc; e.box.style.transform = `scale(${sc})`; }
+    }
+    const lx = left.toFixed(1) + "px", ly = top.toFixed(1) + "px";
+    if(e.lx !== lx){ e.lx = lx; e.box.style.left = lx; }
+    if(e.ly !== ly){ e.ly = ly; e.box.style.top = ly; }
+  }
+  function placeFast(posByUid){
+    for(const [uid, e] of cache){
+      const p = posByUid.get(uid);
+      if(!p){ if(e.vis !== false){ e.box.style.display = "none"; e.vis = false; } continue; }
+      setBoxPos(e, p[0], p[1], p[2]);
+    }
   }
   function place(){
     const L = document.getElementById("mobhp"); if(!L) return;
@@ -161,23 +179,14 @@ const MOBHUD = (() => {
       rects.push([e, ph ? ph.getBoundingClientRect() : null]);
     }
     for(const [e, r] of rects){
-      if(!r){ e.box.style.display = "none"; continue; }
-      e.box.style.display = "";
-      if(r.width > 0){ const sc = (r.width / e.K.BW).toFixed(4); if(e.sc !== sc){ e.sc = sc; e.box.style.transform = `scale(${sc})`; } }
-      e.box.style.left = (r.left - lr.left).toFixed(1) + "px"; e.box.style.top = (r.top - lr.top).toFixed(1) + "px";
+      if(!r){ if(e.vis !== false){ e.box.style.display = "none"; e.vis = false; } continue; }
+      setBoxPos(e, r.left - lr.left, r.top - lr.top, r.width);
     }
-  }
-  // the csb origin of an enemy's bars in #board px (from its placeholder), for placeHud (B72)
-  function origin(uid){
-    const ph = document.querySelector(`#hud .mhp[data-uid="${uid}"]`), b = document.getElementById("board"); if(!ph || !b) return null;
-    const r = ph.getBoundingClientRect(), br = b.getBoundingClientRect(), e = cache.get(uid), K = e ? e.K : kindOf(uid);
-    if(!r.width) return null; const sc = r.width / K.BW;
-    return [r.left - br.left + K.OX * sc, r.top - br.top + K.OY * sc];
   }
   function preview(uid, lost){
     const e = cache.get(uid); if(!e) return;
     const v = lost > 0 ? lost : 0; if((e.pv || 0) === v) return;
     e.pv = v; if(e.m) try{ drive(e, e.m, lastCtx); }catch(err){ console.warn("[mobhud] preview", err); }
   }
-  return {sync, place, preview, origin};
+  return {sync, place, placeFast, preview, kindOf: uid => { const e = cache.get(uid); return e ? e.K : kindOf(uid); }};
 })();

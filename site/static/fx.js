@@ -71,15 +71,40 @@ const FX = (() => {
 
   // ---------------- game clock (slow motion aware) ----------------
   const clock = {t:0, unscaled:0, slow:null, frozen:0};   // frozen > 0: a cut-in is playing, the battle stands still (EV-042)
-  let timers = [], abortGen = 0;
+  // AninodeComponentUnited.checkBlockAction (#27): cutscene tokens pause their owning unit command's token timeline
+  const BLOCK_ACTION = new Set(["CUTIN", "WEBP", "MP4", "SECOND_ILLUST", "STORY"]);
+  let timers = [], abortGen = 0, curCmd = null, timerSeq = 0;
   const activeAborts = new Set();
-  const after = (ms, fn) => { timers.push({at:clock.t + Math.max(0, ms), fn}); };
-  const wait = ms => new Promise(r => {
+  const after = (ms, fn, opts) => {
+    const cmd = opts && opts.cmd !== undefined ? opts.cmd : curCmd;
+    const prio = opts && opts.prio != null ? opts.prio : 1;
+    timers.push({at:clock.t + Math.max(0, ms), fn, cmd, prio, seq:++timerSeq});
+  };
+  const wait = (ms, opts) => new Promise(r => {
     let settled = false;
     const done = () => { if(settled) return; settled = true; activeAborts.delete(done); r(); };
     activeAborts.add(done);
-    after(ms, done);
+    after(ms, done, opts);
   });
+  function blockCmd(cmd){
+    if(!cmd) return () => {};
+    let released = false;
+    if(cmd.blocked === 0) cmd.pauseAt = clock.t;
+    cmd.blocked++;
+    return () => {
+      if(released) return;
+      released = true;
+      cmd.blocked = Math.max(0, cmd.blocked - 1);
+      if(cmd.blocked === 0){
+        const delta = Math.max(0, clock.t - cmd.pauseAt);
+        if(delta > 0){
+          for(let i = 0; i < timers.length; i++){
+            if(timers[i].cmd === cmd) timers[i].at += delta;
+          }
+        }
+      }
+    };
+  }
   function bezier(spec){                       // "x1,y1,x2,y2" cubic-bezier easing like CSS
     const v = String(spec || "0,0,1,1").split(",").map(Number);
     if(v.length < 4 || v.some(isNaN)) return t => t;
@@ -96,21 +121,49 @@ const FX = (() => {
     if(e < s.a + s.b + s.c) return s.speed + (1 - s.speed) * s.cc((e - s.a - s.b) / s.c);
     clock.slow = null; return 1;
   }
-  // returns the scaled dt (seconds) every view should use this frame
-  function step(dtReal){
-    const dt = clock.frozen > 0 ? 0 : dtReal * slowFactor();
+  function stepSlice(dtReal){
+    if(clock.frozen > 0) return 0;
+    const dt = dtReal * slowFactor();
     // The slow envelope must advance independently of its own output: at speed 0 a
     // scaled-clock envelope cannot ever leave the zero-speed phase. Cut-ins still pause both.
-    if(clock.frozen <= 0) clock.unscaled += dtReal * 1000;
-    clock.t += dt * 1000;
-    if(timers.length){ const due = timers.filter(x => x.at <= clock.t); if(due.length){ timers = timers.filter(x => x.at > clock.t);
-      due.sort((a, b) => a.at - b.at).forEach(x => { try{ x.fn(); }catch(e){ console.error(e); } }); } }
-    for(const e of effects.slice()) e.tick(dt);
-    camTick(dt);
-    ppTick(dt);
+    clock.unscaled += dtReal * 1000;
+    const startT = clock.t, targetT = startT + dt * 1000;
+    // Fire due timers in exact chronological order (chaining delay=0 children in the same tick without frame-overshoot drift)
+    for(let guard = 0; guard < 256 && timers.length && clock.frozen <= 0; guard++){
+      let best = -1, bt = null;
+      for(let i = 0; i < timers.length; i++){
+        const x = timers[i];
+        if(x.at > targetT || (x.cmd && x.cmd.blocked > 0)) continue;
+        if(!bt || x.at < bt.at || (x.at === bt.at && (x.prio < bt.prio || (x.prio === bt.prio && x.seq < bt.seq)))){
+          bt = x; best = i;
+        }
+      }
+      if(best < 0) break;
+      timers.splice(best, 1);
+      if(bt.at > clock.t) clock.t = bt.at;
+      try{ bt.fn(); }catch(e){ console.error(e); }
+    }
+    if(clock.frozen <= 0) clock.t = targetT;
+    const usedDt = Math.max(0, (clock.t - startT) / 1000);
+    if(effects.length) for(const e of effects.slice()) e.tick(usedDt);
+    camTick(usedDt);
+    ppTick(usedDt);
     moveTick();
-    pathTick(dt);
-    return dt;
+    pathTick(usedDt);
+    return usedDt;
+  }
+  // returns the scaled dt (seconds) every view should use this frame; sub-steps large boosted dt (2x/3x) so short beats don't skip
+  function step(dtReal){
+    if(clock.frozen > 0) return 0;
+    if(!(dtReal > 0.0334)) return stepSlice(dtReal);
+    const slices = Math.min(6, Math.ceil(dtReal / 0.0334));
+    const sub = dtReal / slices;
+    let total = 0;
+    for(let i = 0; i < slices; i++){
+      total += stepSlice(sub);
+      if(clock.frozen > 0) break;
+    }
+    return total;
   }
 
   // ---------------- camera: shakes (spine rigs), zoom, move ----------------
@@ -129,14 +182,17 @@ const FX = (() => {
   function tween(key, from, to, ms, curve){ cam.tweens[key] = {from, to, t0:clock.t, ms:Math.max(1, ms), ease:bezier(curve)}; }
   function camTick(dt){
     let sx = 0, sy = 0;
-    for(const a of cam.shakes.slice()){
-      a.state.update(dt); a.state.apply(a.skel); a.skel.updateWorldTransform();
-      const b = a.skel.findBone("cam"); if(b){ sx += b.worldX; sy += b.worldY; }
-      const e = a.state.getCurrent(0); if(!e || e.isComplete()) cam.shakes = cam.shakes.filter(x => x !== a);
+    if(cam.shakes.length){
+      for(const a of cam.shakes.slice()){
+        a.state.update(dt); a.state.apply(a.skel); a.skel.updateWorldTransform();
+        const b = a.skel.findBone("cam"); if(b){ sx += b.worldX; sy += b.worldY; }
+        const e = a.state.getCurrent(0); if(!e || e.isComplete()) cam.shakes = cam.shakes.filter(x => x !== a);
+      }
     }
     cam.sx = sx; cam.sy = sy;
     camSpineTick(dt);
-    for(const [k, tw] of Object.entries(cam.tweens)){
+    for(const k in cam.tweens){
+      const tw = cam.tweens[k];
       const u = Math.min(1, (clock.t - tw.t0) / tw.ms), v = tw.from + (tw.to - tw.from) * tw.ease(u);
       cam[k] = v; if(u >= 1) delete cam.tweens[k];
     }
@@ -150,25 +206,42 @@ const FX = (() => {
     if(cam.spine){ const r = cam.spine; r.restore = true; r.done(); }
     cam.cx = cam.cy = 0; cam.px = cam.py = 0; cam.ps = 1; cam.pr = 0;
   }
-  // AninodeComponentUnited.playCutin, TRANSPARENT mode (preset use_cutin_cam; in build 126 only Renoa 1041 skill_x /
-  // ux_attack, EV-233): ON_PLAY_CUTIN_BY_COMMAND (UI slides out) and no time freeze; the stage's camera aninode loads
-  // model_data/<id>_camera.srmd and plays its command "cutin" (ABSOLUTE, cutin_mode) -- CAM_SPINE intro, CAM_MOVE /
-  // CAM_ZOOM / CAM_ROTATE, WEBP -- and the CUTIN token waits for it; then camReset()
+  // AninodeComponentUnited.playCutin (#120), TRANSPARENT mode: selected when use_cutin_cam is true OR
+  // (CUTIN.delay == 0 && CUTIN.from_guid == ENTRY.guid). Emits ON_PLAY_CUTIN_BY_COMMAND (UI slides out) and runs
+  // model_data/<id>_camera.srmd:cutin (CAM_SPINE / CAM_MOVE / CAM_ZOOM + WEBP) while the parent unit's command
+  // timeline stays blocked until it finishes; then camReset(). Falls back to CURTAIN cutin if no camera srmd exists.
+  function isTransparentCutin(cmd, n, entryGuids){
+    if(!cmd || !n || n.etty !== "CUTIN") return false;
+    if(cmd.use_cutin_cam === true || cmd.use_cutin_cam === "True" || cmd.use_cutin_cam === "true") return true;
+    return num(n.delay, 0) === 0 && !!(entryGuids && entryGuids.has(n.from_guid));
+  }
   async function cutinCam(a, n, ctx){
     const myAbort = abortGen;
     if(ctx.cutinUi && !ctx.cutinUi(a)) return;
-    const id = a && a.dir && a.dir.id, path = `model_data/${id}_camera.srmd`;
-    const camData = id ? await Promise.resolve(data(path)).catch(() => null) : null;
-    if(myAbort !== abortGen) return;
-    if(!camData || !camData.command || !camData.command.cutin){ unsupported(n, "cut-in camera " + path); return; }
-    const c2 = Object.assign({}, ctx, {srmd:camData});
-    await preload(a, ["cutin"], Object.assign({}, c2, {quiet:true}));
-    if(myAbort !== abortGen) return;
-    fxlog("CUTIN TRANSPARENT", path, "cutin");
-    await run(a, "cutin", c2);
-    if(myAbort !== abortGen) return;
-    camReset();
-    fxlog("CUTIN TRANSPARENT end: camera reset");
+    const releaseUnboost = ctx.unboost ? ctx.unboost() : null;
+    try{
+      const id = a && a.dir && a.dir.id, path = `model_data/${id}_camera.srmd`;
+      const camData = id ? await Promise.resolve(data(path)).catch(() => null) : null;
+      if(myAbort !== abortGen) return;
+      if(!camData || !camData.command || !camData.command.cutin){
+        const p = ctx.cutin ? ctx.cutin(a, n) : null;
+        if(p){
+          clock.frozen++;
+          try{ await p; } finally { if(myAbort === abortGen) clock.frozen = Math.max(0, clock.frozen - 1); }
+        }
+        return;
+      }
+      const c2 = Object.assign({}, ctx, {srmd:camData, isCamCutin:true});
+      await preload(a, ["cutin"], Object.assign({}, c2, {quiet:true}));
+      if(myAbort !== abortGen) return;
+      fxlog("CUTIN TRANSPARENT", path, "cutin");
+      await run(a, "cutin", c2);
+      if(myAbort !== abortGen) return;
+      camReset();
+      fxlog("CUTIN TRANSPARENT end: camera reset");
+    } finally {
+      if(releaseUnboost) releaseUnboost();
+    }
   }
   function camRelax(ms){ ["x", "y", "rot"].forEach(k => cam[k] && tween(k, cam[k], 0, ms || 300)); if(cam.zoom !== 1) tween("zoom", cam.zoom, 1, ms || 300); }
   // apply shakes/zoom/move to a camera rect {x,y,w,h}
@@ -750,7 +823,9 @@ const FX = (() => {
             cfxPaths.add(`effect/${f}.cfx`);
           }
         }
-        for(const n of NODE_LISTS(cmd)){
+        const nodes = NODE_LISTS(cmd);
+        const entryGuids = new Set(nodes.filter(x => x.etty === "ENTRY").map(x => x.guid));
+        for(const n of nodes){
           if((n.etty === "EFFECT" || n.etty === "EFFECT_EVENT") && n.file_name){
             const overlayEffect = n.type === "FRONT" || n.type === "FATAL_SCREEN";
             if(v) assets.push({v:(onStandby || overlayEffect) && over ? over : v, f:n.file_name});
@@ -763,6 +838,14 @@ const FX = (() => {
             if(tv) assets.push({v:tv, rig:"node/" + n.file_name});
           }
           else if(n.etty === "WEBP" && n.file_name) webps.add(String(n.file_name));
+          else if(n.etty === "CUTIN" && isTransparentCutin(cmd, n, entryGuids) && a && a.dir && a.dir.id){
+            const cp = `model_data/${a.dir.id}_camera.srmd`;
+            brmdPaths.add(cp);
+            if(!ctx.shallow){
+              const camData = await data(cp).catch(() => null);
+              if(camData && camData.command && camData.command.cutin) await walk(camData, ["cutin"], false);
+            }
+          }
           else if((n.etty === "RADIAL_RGB_BLUR" || n.etty === "SPEED_BLUR") && n.mask) masks.add("mask/" + n.mask + ".sct");
           else if(n.etty === "PRESET" && n.preset_name){
             const pname = String(n.preset_name);
@@ -854,9 +937,10 @@ const FX = (() => {
       cmd._parts = dmgN.length; }
     const hasHitOrDmg = dmgN.length > 0 || nodes.some(n => n.etty === "HIT" && n.name === "action");
     nodes.forEach(n => { if(n.etty === "HIT") n._split = dmgN.length > 0; else if(n.etty === "HIT_EX") n._hasHitOrDmg = hasHitOrDmg; });
-    // preset use_cutin_cam (B87, EV-233): the command's CUTIN runs in TRANSPARENT mode (the <id>_camera.srmd camera)
-    const camCut = cmd.use_cutin_cam === true || cmd.use_cutin_cam === "True" || cmd.use_cutin_cam === "true";
-    nodes.forEach(n => { if(n.etty === "CUTIN") n._cam = camCut; });
+    // AninodeComponentUnited.playCutin (#120): CUTIN runs in TRANSPARENT mode (<id>_camera.srmd:cutin) when
+    // use_cutin_cam is true OR (delay == 0 && from_guid == ENTRY.guid); otherwise CURTAIN mode.
+    const entryGuids = new Set(nodes.filter(n => n.etty === "ENTRY").map(n => n.guid));
+    nodes.forEach(n => { if(n.etty === "CUTIN") n._cam = isTransparentCutin(cmd, n, entryGuids); });
     // roots: the game starts a command from its ENTRY list (AnimationNode), so an ENTRY is a root even when its
     // from_guid points at a node that is not in the command (20 commands, e.g. Luke ux_attack: nothing used to play);
     // any other node whose parent is missing is never triggered, as in the game (EV-147)
@@ -898,6 +982,8 @@ const FX = (() => {
     const blockOff = n => { if(isBlock(n) && reach.has(n) && !unblocked.has(n)){ unblocked.add(n); if(--blockLeft <= 0) motionDone("motion over"); } };
     const basicDone = why => { if(resBasic){ if(log) console.info(`FX: command ${name} basic events done (${why}) after ${Math.round(clock.t - T0)} ms`);
       const r = resBasic; resBasic = null; r(); } };
+    const cmdState = {blocked:0, pauseAt:0};
+    const inCmd = fn => { const prev = curCmd; curCmd = cmdState; try{ return fn(); } finally { curCmd = prev; } };
     const p = new Promise(resolve => {
       let finished = false, open = 0;
       const aniOn = new Map();          // ANI tokens of this command that are playing (token -> its end())
@@ -907,16 +993,21 @@ const FX = (() => {
         if(log) console.info(`FX: command ${name} done (${why}) after ${Math.round(clock.t - T0)} ms @${Math.round(clock.t)}`);
         if(a.dir.cmdLoops){ a.dir.cmdLoops.filter(x => x.gen === gen).forEach(x => x.fx.stop()); a.dir.cmdLoops = a.dir.cmdLoops.filter(x => x.gen !== gen); }
         resolve(); };
-      const ended = n => {
+      const ended = n => inCmd(() => {
         if(finished || myAbort !== abortGen) return;
         open--;
         if(isBasic(n) && --basicLeft <= 0) basicDone("last action hit ended");
         if(n.etty !== "CONTROL_ANI") blockOff(n);
         if(log) console.info(`FX: ${name} ${n.etty}${n.file_name ? " " + n.file_name : n.animation_name ? " " + n.animation_name : ""} end @${Math.round(clock.t - T0)}`);
         (kids[n.guid] || []).forEach(c => { if(num(c.sequence, 0) === 0) wake(c); });
-        if(open <= 0) finish("all tokens ended"); };
-      const wake = n => { if(finished || myAbort !== abortGen) return; open++; after(num(n.delay, 0), () => begin(n)); };
-      const begin = n => {
+        if(open <= 0) finish("all tokens ended"); });
+      const wake = n => {
+        if(finished || myAbort !== abortGen) return;
+        open++;
+        const prio = (!ctx.isCamCutin && BLOCK_ACTION.has(n.etty)) ? 0 : 1;
+        after(num(n.delay, 0), () => begin(n), {cmd:cmdState, prio});
+      };
+      const begin = n => inCmd(() => {
         if(finished || myAbort !== abortGen){ open--; return; }
         if(n.etty === "END"){ finish("END node"); return; }
         if(log) console.info(`FX: ${name} ${n.etty}${n.file_name ? " " + n.file_name : n.animation_name ? " " + n.animation_name : ""} start @${Math.round(clock.t - T0)}`);
@@ -926,18 +1017,26 @@ const FX = (() => {
         if(n.etty === "ANI"){ [...aniOn.values()].forEach(f => f()); aniOn.set(n, end); }
         const r = (n.etty === "ANI" && a.dir.cmdGen !== gen) ? null : exec(a, n, ctx, kids, gen);
         if(finished || myAbort !== abortGen) return;
+        // AninodeComponentUnited.findBlockActionToken (#28/#29): on a unit command (not a camera cutin), a blocking
+        // token (CUTIN / WEBP / MP4 / SECOND_ILLUST / STORY) pauses this command's remaining timers until it ends.
+        if(!ctx.isCamCutin && BLOCK_ACTION.has(n.etty) && r && typeof r.then === "function"){
+          const unblock = blockCmd(cmdState);
+          r.then(unblock, unblock);
+        }
         if(n.etty === "CONTROL_ANI") blockOff(n);
         (kids[n.guid] || []).forEach(c => { if(num(c.sequence, 0) !== 0) wake(c); });
         const h = nodeEnd(n, r);
-        if(h && typeof h.then === "function") h.then(end, end); else if(h > 0) after(h, end); else end();
-      };
+        if(h && typeof h.then === "function") h.then(end, end); else if(h > 0) after(h, end, {cmd:cmdState}); else end();
+      });
       // an ENTRY ends at once (its children start); any other root runs itself
-      (kids.root || []).forEach(r => { if(r.etty === "ENTRY") (kids[r.guid] || []).forEach(wake); else wake(r); });
+      inCmd(() => {
+        (kids.root || []).forEach(r => { if(r.etty === "ENTRY") (kids[r.guid] || []).forEach(wake); else wake(r); });
+      });
       if(open <= 0) finish("empty");
-      if(basicLeft <= 0) after(0, () => basicDone("no action hit"));
-      if(blockLeft <= 0) after(0, () => motionDone("nothing to wait for"));   // waitForBasicEvents polls from the next frame
+      if(basicLeft <= 0) after(0, () => basicDone("no action hit"), {cmd:cmdState});
+      if(blockLeft <= 0) after(0, () => motionDone("nothing to wait for"), {cmd:cmdState});   // waitForBasicEvents polls from the next frame
       // safety cap: a token whose end never comes (missing art, a promise that never settles) cannot hang the battle
-      after(30000, () => { if(!finished){ console.warn(`FX: command ${name} capped at 30 s with ${open} open token(s)`); finish("cap"); } });
+      after(30000, () => { if(!finished){ console.warn(`FX: command ${name} capped at 30 s with ${open} open token(s)`); finish("cap"); } }, {cmd:null});
     });
     // the returned promise is the command's completion (what the unit's command queue awaits); .all = every token
     // ended (effects included); .basic = its action hits are done (what onUseSkill awaits)
@@ -965,10 +1064,10 @@ const FX = (() => {
       case "EFFECT": {
         const d = num(n.duration, 0); if(d > 0) return d;
         const list = (Array.isArray(r) ? r : [r]).filter(Boolean); if(!list.length) return 0;
-        const myAbort = abortGen;
+        const myAbort = abortGen, myCmd = curCmd;
         return Promise.all(list.map(fx => fx.ready.then(() => fx.length, () => 0))).then(ls => {
           if(myAbort !== abortGen) return 0;
-          const L = Math.max(0, ...ls); return L > 0 ? wait(L) : 0; });
+          const L = Math.max(0, ...ls); return L > 0 ? wait(L, {cmd:myCmd}) : 0; });
       }
       case "CUTIN": case "WEBP": case "PRESET": case "CAM_SPINE": case "STANDBY_ON": case "STANDBY_ACTION": case "STANDBY_OFF":
         return r && typeof r.then === "function" ? r : 0;
@@ -1729,6 +1828,17 @@ const FX = (() => {
     const set = a && a.dir && a.dir.sets && a.dir.sets[motion];
     return !!(set && set.hide_battle_ui);
   }
+  // BattleHelper.isUnboostCommandSet (game/ingame/battle/battle_helper.js #60):
+  // 1) Explicit boolean `unboost` in the .srcs command set overrides rarity (2 boss ults = true; 4 quick 5* ug_* = false)
+  // 2) RARITY_SSR (5*): ug_* and ux_*   3) RARITY_SR (4*): ux_* only   4) everything else: false
+  function isUnboostSet(a, motion, rarity){
+    if(!motion) return false;
+    const set = a && a.dir && a.dir.sets && a.dir.sets[motion];
+    if(set && typeof set.unboost === "boolean") return set.unboost;
+    if(rarity === "RARITY_SSR") return /^(?:ug|ux)_/.test(motion);
+    if(rarity === "RARITY_SR") return /^ux_/.test(motion);
+    return false;
+  }
   function exclusiveSet(a, motion){
     if(hideUiSet(a, motion)) return motion + ": hide_battle_ui";
     const plan = motionPlan(a, motion); if(!plan) return null;
@@ -1883,5 +1993,5 @@ const FX = (() => {
     await preloadEffect(view, name);
     return preloadState[view.canvas.id + ":" + name] === "ok";
   }
-  return {data, preloadDataBatch, collectCommandDeps, run, perform, camLoop, preload, preloadNamedEffect, touchPreload: touchKey, prefetch, resetViewPreloads, pruneViewPreloads, motionPlan, exclusiveSet, hideUiSet, attach, Effect, effects, stopEffectById, step, clock, wait, after, cam, camApply, boneAnchor, abortAll, restoreUnits};
+  return {data, preloadDataBatch, collectCommandDeps, run, perform, camLoop, preload, preloadNamedEffect, touchPreload: touchKey, prefetch, resetViewPreloads, pruneViewPreloads, motionPlan, exclusiveSet, hideUiSet, isUnboostSet, isTransparentCutin, attach, Effect, effects, stopEffectById, step, clock, wait, after, cam, camApply, boneAnchor, abortAll, restoreUnits};
 })();

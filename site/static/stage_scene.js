@@ -5,7 +5,19 @@
 const STAGE = { view:null, over:null, face:null, cam:{x:-650, y:-500, w:1300, h:730}, units:{}, center:[0,0], field:null,
                 busy:0, ready:null, readyFor:null, cardActor:null, cardFor:null, last:performance.now(),
                 _stageEl:null, _boardEl:null, _stageDlg:null, _dialogs:null,
-                warmedMotions:new Map(), warmedDeath:new Map(), warmedEpoch:-1, warmedOverEpoch:-1, dmPending:null, dmCache:null, earlyScene:null, earlyDm:null, sceneSig:null, deckSig:null, bgPreloadP:null, sceneBuilt:false, builtArt:false, cardFxWarmed:false };
+                warmedMotions:new Map(), warmedDeath:new Map(), warmedEpoch:-1, warmedOverEpoch:-1, dmPending:null, dmCache:null, earlyScene:null, earlyDm:null, sceneSig:null, deckSig:null, bgPreloadP:null, sceneBuilt:false, builtArt:false, cardFxWarmed:false,
+                resetBgActor(a){
+                  a.bl = null; a.visible = true; a.stopUntil = 0;
+                  const t = a.baseTint;
+                  if(t) a.skel.color.set(t[0], t[1], t[2], 1); else a.skel.color.set(1, 1, 1, 1);
+                  if(a.baseAnim){
+                    const cur = a.state.getCurrent(0);
+                    if(!cur || !cur.animation || cur.animation.name !== a.baseAnim || cur.loop !== a.baseLoop){
+                      a.skel.setToSetupPose();
+                      a.state.setAnimation(0, a.baseAnim, a.baseLoop);
+                    }
+                  }
+                } };
 
 async function initArt(){
   try{
@@ -55,7 +67,7 @@ async function buildScene(){
     }
     if(gen !== STAGE.gen) return;
     if(!scene || !scene.members) throw new Error((scene && (scene.error || scene.detail)) || "no scene data");
-    const prevScene = ART.scene, prevField = STAGE.field, f = scene.field;
+    const prevField = STAGE.field, f = scene.field;
     const fieldKey = x => x ? JSON.stringify([x.ground, x.props, x.slots, x.camera_scale, x.player_center, x.enemy_center, x.tones, x.shadow_length, x.shadow_angle]) : "";
     const sameField = !!(canReuse && prevField && fieldKey(prevField) === fieldKey(f)
       && (!f || !f.ground || v.actors.some(a => a.kind === "bg" && a.path === f.ground && !a.removed)));
@@ -89,16 +101,7 @@ async function buildScene(){
     if(sameField){
       v.actors.forEach(a => {
         if(a.kind === "bg" && !a.removed){
-          a.bl = null; a.visible = true; a.stopUntil = 0;
-          const t = a.baseTint;
-          if(t) a.skel.color.set(t[0], t[1], t[2], 1); else a.skel.color.set(1, 1, 1, 1);
-          if(a.baseAnim){
-            const cur = a.state.getCurrent(0);
-            if(!cur || !cur.animation || cur.animation.name !== a.baseAnim || cur.loop !== a.baseLoop){
-              a.skel.setToSetupPose();
-              a.state.setAnimation(0, a.baseAnim, a.baseLoop);
-            }
-          }
+          STAGE.resetBgActor(a);
           if(v.touchActorAssets) v.touchActorAssets(a);
         }
       });
@@ -668,7 +671,6 @@ function frame(now){
     const pfxStaged = typeof PFX !== "undefined" && PFX.beginStage && PFX.beginStage(STAGE.view);
     STAGE.view.draw(FX.camApply(STAGE.cam), dt, STAGE.cam);
     if(pfxStaged) PFX.endStage(STAGE.view);
-    else if(typeof PFX !== "undefined") PFX.render(STAGE.view.canvas);   // WebGL1 fallback
     drawOverlay(dt);
     drawCardFace(dt);
     drawEndTurn(dt0 * (INSTANT() ? 1 : SPEED()));

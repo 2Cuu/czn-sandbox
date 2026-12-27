@@ -44,18 +44,6 @@ export function cloneTransform(t) {
   };
 }
 
-export function transformEquals(a, b) {
-  return (
-    a.x === b.x &&
-    a.y === b.y &&
-    a.rotation === b.rotation &&
-    a.scale_x === b.scale_x &&
-    a.scale_y === b.scale_y &&
-    (a.shear_x ?? 0) === (b.shear_x ?? 0) &&
-    (a.shear_y ?? 0) === (b.shear_y ?? 0)
-  );
-}
-
 /**
  * The X axis points along rotation + shear_x; the Y axis along rotation + 90 + shear_y. Writes
  * into `out` when given.
@@ -73,19 +61,6 @@ export function toAffine(t, out = new Affine()) {
   );
 }
 
-/** Linear interpolation between two transforms (rotation is not wrapped). */
-export function lerpTransform(a, b, t) {
-  return {
-    x: lerp(a.x, b.x, t),
-    y: lerp(a.y, b.y, t),
-    rotation: lerp(a.rotation, b.rotation, t),
-    scale_x: lerp(a.scale_x, b.scale_x, t),
-    scale_y: lerp(a.scale_y, b.scale_y, t),
-    shear_x: lerp(a.shear_x ?? 0, b.shear_x ?? 0, t),
-    shear_y: lerp(a.shear_y ?? 0, b.shear_y ?? 0, t),
-  };
-}
-
 /** Wraps an angle in degrees to (-180, 180]. */
 export function wrapDegrees(d) {
   d = ((((d + 180) % 360) + 360) % 360) - 180;
@@ -101,10 +76,6 @@ export class Affine {
     this.d = d;
     this.tx = tx;
     this.ty = ty;
-  }
-
-  static identity() {
-    return new Affine();
   }
 
   clone() {
@@ -162,11 +133,6 @@ export class Affine {
 
   apply(p) {
     return [this.a * p[0] + this.c * p[1] + this.tx, this.b * p[0] + this.d * p[1] + this.ty];
-  }
-
-  /** Applies only the linear part (no translation), for direction vectors. */
-  applyVector(v) {
-    return [this.a * v[0] + this.c * v[1], this.b * v[0] + this.d * v[1]];
   }
 
   /** World rotation of the X axis, in degrees. */

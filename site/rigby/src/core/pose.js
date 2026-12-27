@@ -2,8 +2,8 @@
 // Evaluated skeleton state: local and world transforms of every bone, slot state, mesh
 // deformation, draw order and constraints (IK, transform and path).
 
-import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.3.4';
-import { ease } from './curve.js?v=0.3.4';
+import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.3.5';
+import { ease } from './curve.js?v=0.3.5';
 import {
   applyConstraintTimelines,
   compileConstraints,
@@ -11,13 +11,10 @@ import {
   constraintSetupState,
   resetConstraintState,
   solvePath,
-  solvePhysics,
-  solveSlider,
   solveTransform,
-} from './constraints.js?v=0.3.4';
-import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.3.4';
-import { sequenceFrameName, sequenceIndexAt, sequenceSetupIndex } from './sequence.js?v=0.3.4';
-import { vertexCount } from './model.js?v=0.3.4';
+} from './constraints.js?v=0.3.5';
+import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.3.5';
+import { vertexCount } from './model.js?v=0.3.5';
 
 // U180 experimental compatibility patch: interpolate shortest rotation path.
 function sampleAngle(keys, time) {
@@ -28,18 +25,6 @@ function sampleAngle(keys, time) {
   const span = b.time - a.time;
   const t = span > 0 ? (time - a.time) / span : 1;
   return a.value + (((((b.value - a.value) + 180) % 360) + 360) % 360 - 180) * ease(a.curve, t);
-}
-
-const _slotIdxCache = new WeakMap();
-function _slotIndexOf(sk, name) {
-  let map = _slotIdxCache.get(sk);
-  if (!map || map.size !== sk.slots.length) {
-    map = new Map();
-    for (let i = 0; i < sk.slots.length; i++) map.set(sk.slots[i].name, i);
-    _slotIdxCache.set(sk, map);
-  }
-  const idx = map.get(name);
-  return idx === undefined ? -1 : idx;
 }
 
 const DEG = Math.PI / 180;
@@ -59,18 +44,6 @@ export class Pose {
     this.applied = [];
     this.world = [];
     this.constraintList = null;
-    /**
-     * Physics simulation state by constraint name. It survives `reset`: keep the pose (or share
-     * this map between poses) to simulate over time, and clear it with `resetPhysics`.
-     */
-    this.physics = new Map();
-    /** Seconds of physics to simulate in the next `updateWorld` (0 = only apply offsets). */
-    this.physicsDelta = 0;
-    /**
-     * Where the whole skeleton sits in a larger space (an Affine applied above its root bones), as
-     * when a character is an actor in a scene; null = at the origin. Constraints and physics work in
-     * the placed space, so an actor walking across a scene swings its hair.
-     */
     this.placement = null;
     this._tmpColor = [0, 0, 0, 0];
     this._tmpDark = [0, 0, 0];
@@ -105,12 +78,10 @@ export class Pose {
       this.color = slots.map((s) => s.color.slice());
       this.dark = slots.map((s) => (s.dark ? s.dark.slice() : null));
       this.drawOrder = slots.map((_, i) => i);
-      this.sequence = slots.map(() => -1);
     } else {
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
         this.attachment[i] = s.attachment;
-        this.sequence[i] = -1;
         const color = this.color[i];
         for (let k = 0; k < 4; k++) color[k] = s.color[k];
         if (s.dark) {
@@ -166,21 +137,14 @@ export class Pose {
         x = setup.x + sampleComponent(keys, time, 0);
         y = setup.y + sampleComponent(keys, time, 1);
       }
-      if ((keys = t.translateX) !== undefined && keys.length > 0 && time >= keys[0].time) x = setup.x + sampleComponent(keys, time, 0);
-      if ((keys = t.translateY) !== undefined && keys.length > 0 && time >= keys[0].time) y = setup.y + sampleComponent(keys, time, 0);
       if ((keys = t.scale) !== undefined && keys.length > 0 && time >= keys[0].time) {
         sx = setup.scale_x * sampleComponent(keys, time, 0);
         sy = setup.scale_y * sampleComponent(keys, time, 1);
       }
-      if ((keys = t.scaleX) !== undefined && keys.length > 0 && time >= keys[0].time) sx = setup.scale_x * sampleComponent(keys, time, 0);
-      if ((keys = t.scaleY) !== undefined && keys.length > 0 && time >= keys[0].time) sy = setup.scale_y * sampleComponent(keys, time, 0);
       if ((keys = t.shear) !== undefined && keys.length > 0 && time >= keys[0].time) {
         hx = (setup.shear_x ?? 0) + sampleComponent(keys, time, 0);
         hy = (setup.shear_y ?? 0) + sampleComponent(keys, time, 1);
       }
-      if ((keys = t.shearX) !== undefined && keys.length > 0 && time >= keys[0].time) hx = (setup.shear_x ?? 0) + sampleComponent(keys, time, 0);
-      if ((keys = t.shearY) !== undefined && keys.length > 0 && time >= keys[0].time) hy = (setup.shear_y ?? 0) + sampleComponent(keys, time, 0);
-      if (hold && (keys = t.inherit) !== undefined && keys.length > 0 && time >= keys[0].time) this.inherit[t.bone] = sample(keys, time);
       if (alpha >= 1) {
         L.x = x;
         L.y = y;
@@ -212,7 +176,7 @@ export class Pose {
         if (s !== undefined) this.attachment[i] = s;
       }
       // Attachment-only timelines leave color targets unchanged.
-      if (!t.color?.length && !t.rgb?.length && !t.alpha?.length && !t.rgba2?.length && !t.rgb2?.length) {
+      if (!t.color?.length && !t.rgba2?.length) {
         continue;
       }
       const curC = this.color[i];
@@ -223,19 +187,9 @@ export class Pose {
       if ((keys = t.color)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
         tmpC[0] = s[0]; tmpC[1] = s[1]; tmpC[2] = s[2]; tmpC[3] = s[3];
       }
-      if ((keys = t.rgb)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
-        tmpC[0] = s[0]; tmpC[1] = s[1]; tmpC[2] = s[2];
-      }
-      if ((keys = t.alpha)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
-        tmpC[3] = s;
-      }
       if ((keys = t.rgba2)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
         tmpC[0] = s[0]; tmpC[1] = s[1]; tmpC[2] = s[2]; tmpC[3] = s[3];
         tmpD[0] = s[4]; tmpD[1] = s[5]; tmpD[2] = s[6]; hasDark = true;
-      }
-      if ((keys = t.rgb2)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
-        tmpC[0] = s[0]; tmpC[1] = s[1]; tmpC[2] = s[2];
-        tmpD[0] = s[3]; tmpD[1] = s[4]; tmpD[2] = s[5]; hasDark = true;
       }
       if (alpha >= 1) {
         curC[0] = tmpC[0]; curC[1] = tmpC[1]; curC[2] = tmpC[2]; curC[3] = tmpC[3];
@@ -266,22 +220,6 @@ export class Pose {
       const key = `${t.slot}/${t.attachment}`;
       const prev = this.deform.get(key);
       this.deform.set(key, prev && alpha < 1 ? prev.map((p, j) => lerp(p, deltas[j], alpha)) : deltas);
-    }
-    // Sequence keys: the frame of the image sequence a slot's attachment shows.
-    if (hold && anim.extra?.attachments) {
-      for (const [skin, slots] of Object.entries(anim.extra.attachments)) {
-        for (const [slotName, atts] of Object.entries(slots)) {
-          const slot = _slotIndexOf(sk, slotName);
-          if (slot < 0) continue;
-          for (const [name, timelines] of Object.entries(atts)) {
-            if (!Array.isArray(timelines.sequence) || this.attachment[slot] !== name) continue;
-            const att = sk.attachment(slot, name, skin === 'default' ? null : skin) ?? sk.attachment(slot, name);
-            if (!att?.sequence) continue;
-            const index = sequenceIndexAt(timelines.sequence, time, att.sequence.count ?? 1);
-            if (index !== null) this.sequence[slot] = index;
-          }
-        }
-      }
     }
     if (hold && anim.drawOrder.length) {
       const i = keyIndexAt(anim.drawOrder, time);
@@ -318,8 +256,6 @@ export class Pose {
     this.applied.length = n;
     this.computeWorld(sk);
     const list = this.ensureConstraints(sk);
-    const delta = this.physicsDelta;
-    this.physicsDelta = 0;
     let steps = this._sortedSteps;
     if (!steps || this._sortedStepsSk !== sk || this._sortedStepsLen !== (sk.ik.length + list.length)) {
       steps = [...sk.ik.map((c, i) => ({ order: c.order, ik: i })), ...list.map((c, i) => ({ order: c.order, other: i }))];
@@ -338,24 +274,10 @@ export class Pose {
       const c = list[step.other];
       if (!constraintActive(sk, c)) continue;
       const state = this.constraintState[step.other];
-      let result;
-      if (c.type === 'transform') result = solveTransform(this, c, state);
-      else if (c.type === 'path') result = solvePath(sk, this, c, state);
-      else if (c.type === 'slider') result = solveSlider(sk, this, c, state);
-      else {
-        let sim = this.physics.get(c.name);
-        if (!sim) this.physics.set(c.name, (sim = {}));
-        result = solvePhysics(sk, this, c, state, sim, delta);
-      }
-      if (result?.all) this.computeWorld(sk);
-      else if (result?.world) this.setWorlds(sk, result.world);
+      const result = c.type === 'transform' ? solveTransform(this, c, state) : solvePath(sk, this, c, state);
+      if (result?.world) this.setWorlds(sk, result.world);
       else if (result?.local) for (const b of result.local) this.updateBranch(sk, b);
     }
-  }
-
-  /** Clears physics so every simulated bone starts again from its animated pose. */
-  resetPhysics() {
-    this.physics.clear();
   }
 
   /**
@@ -575,21 +497,6 @@ export class Pose {
     this.updateBranch(sk, ch);
   }
 
-  finishTwoBone(sk, p, ch, target, mix, state, parentSign) {
-    const C = this.world[ch].apply([0, 0]);
-    const tip = this.world[ch].apply([Math.max(sk.bones[ch].length, 1e-3), 0]);
-    const delta = wrapDegrees(angleOf(sub(target, C)) - angleOf(sub(tip, C)));
-    this.applied[ch].rotation += delta * mix * parentSign(ch);
-    this.updateBranch(sk, ch);
-  }
-
-  /** Image an attachment shows in a slot: its image, or the current frame of its sequence. */
-  imageOf(slot, att) {
-    if (!att.sequence) return att.image ?? att.name;
-    const index = this.sequence?.[slot] ?? -1;
-    return sequenceFrameName(att, index >= 0 ? index : sequenceSetupIndex(att));
-  }
-
   /** World transform of a region or point attachment. */
   attachmentWorld(sk, slot, att, out = null) {
     const off = toAffine(att.offset, this._tmpAtt);
@@ -670,47 +577,6 @@ export class Pose {
     }
     return out;
   }
-
-  /**
-   * Visible drawables in draw order. Regions: { kind: 'region', slot, attachment, positions,
-   * uvs, color, blend } with positions/UVs in TL, TR, BR, BL order. Meshes: { kind: 'mesh', ...,
-   * positions (world vertex pairs), uvs (normalized, per vertex), triangles }.
-   */
-  quads(sk) {
-    const out = [];
-    for (const i of this.drawOrder) {
-      const slot = sk.slots[i];
-      if (!slot) continue;
-      const att = this.slotAttachment(sk, i);
-      if (!att) continue;
-      const tint = this.color[i];
-      const color = att.color ? tint.map((c, k) => c * att.color[k]) : tint;
-      const blend = slot.blend ?? 'normal';
-      if (att.type === 'region' || att.type === undefined) {
-        const m = this.attachmentWorld(sk, i, att);
-        const hw = att.width * 0.5;
-        const hh = att.height * 0.5;
-        out.push({
-          kind: 'region',
-          image: this.imageOf(i, att),
-          slot: i,
-          attachment: att,
-          positions: [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]].map((p) => m.apply(p)),
-          uvs: [[0, 0], [1, 0], [1, 1], [0, 1]],
-          color,
-          blend,
-        });
-      } else if (att.type === 'mesh' || att.type === 'linkedmesh') {
-        const source = sk.meshSource(i, att);
-        if (!source) continue;
-        const flat = this.worldVertices(sk, i, att);
-        const positions = [];
-        for (let k = 0; k + 1 < flat.length; k += 2) positions.push([flat[k], flat[k + 1]]);
-        out.push({ kind: 'mesh', slot: i, attachment: att, image: this.imageOf(i, att.type === 'linkedmesh' ? att : source), positions, uvs: uvPairs(source), triangles: source.triangles, color, blend });
-      }
-    }
-    return out;
-  }
 }
 
 /** Deform deltas at `time`: each key's sparse values expanded, interpolated along its curve. */
@@ -751,18 +617,6 @@ function localFromWorld(parent, world, mode) {
   linear.tx = x;
   linear.ty = y;
   return linear.decompose();
-}
-
-const uvCache = new WeakMap();
-
-/** A mesh's UVs as [u, v] pairs, cached per attachment (rebuilt if the UV array is replaced). */
-function uvPairs(source) {
-  const hit = uvCache.get(source);
-  if (hit && hit.uvs === source.uvs) return hit.pairs;
-  const pairs = [];
-  for (let k = 0; k + 1 < source.uvs.length; k += 2) pairs.push([source.uvs[k], source.uvs[k + 1]]);
-  uvCache.set(source, { uvs: source.uvs, pairs });
-  return pairs;
 }
 
 /**

@@ -1,8 +1,8 @@
 // B86 (EV-228): screen filters like the game's y2d.PostProcess passes on the ROOT node
 // (framework/aninode_component_shader.js ShaderComponent + framework/node_effects.js PostProcessEffects).
 // The game's own GLSL (system/program/<name>.frag, read live from the install through api/art/shader -- nothing is
-// copied into the repo) runs directly inside #stage's WebGL2 context (zero cross-context canvas readback), with
-// fallback to #pfx if #stage is WebGL1. While no pass is active it costs 0 VRAM and 0 draw calls.
+// copied into the repo) runs directly inside #stage's WebGL2 context (zero cross-context canvas readback).
+// While no pass is active it costs 0 VRAM and 0 draw calls.
 const PFX = (() => {
   const VS = `#version 300 es
 in vec2 a_pos; out highp vec2 v_texCoord; out vec4 v_fragmentColor;
@@ -10,7 +10,7 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
   const MAX_MASKS = 8;
   const passes = [];            // {name, prog, u:{uniform: number | [x, y]}, mask: "mask/<x>.sct" | null}
   const progs = {}, srcs = {}, masks = new Map();
-  let cv = null, gl = null, stageView = null, buf = null, vso = null, scene = null, black = null;
+  let gl = null, stageView = null, buf = null, vso = null, black = null;
   let sceneFb = null, fb = [], fbW = 0, fbH = 0, failed = false, ctxLost = false;
   const bq = () => (typeof ART !== "undefined" && ART.build) ? "&b=" + encodeURIComponent(ART.build) : "";
 
@@ -26,7 +26,7 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     sceneFb = null; fb = []; fbW = fbH = 0;
   }
   function dropGpuState(){
-    gl = null; vso = null; buf = null; scene = null; black = null;
+    gl = null; vso = null; buf = null; black = null;
     sceneFb = null; fb = []; fbW = fbH = 0;
     for(const k of Object.keys(progs)) delete progs[k];
     masks.clear();
@@ -37,7 +37,6 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     vso = shader(gl.VERTEX_SHADER, VS, "vertex");
-    if(!stageView) scene = texture();
     // RADIAL_RGB_BLUR takes its alpha from u_texture2 (the mask). Without a mask the game never sets that sampler: it
     // then reads unit 0 (the opaque screen) or an empty unit ((0, 0, 0, 1) in GL ES) -- alpha 1 either way, so the
     // blur covers the whole screen. Stand-in: opaque black (UNK-141)
@@ -60,8 +59,6 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
       ctxLost = false; failed = false;
       if(init()){ for(const p of passes){ program(p.prog); if(p.mask) mask(p.mask); } }
     };
-    cv = document.getElementById("pfx");
-    if(cv) cv.style.display = "none";
     return true;
   }
   function init(){
@@ -69,15 +66,8 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     if(stageView && stageView.isGL2 && stageView.gl && !stageView.gpuLost && !stageView.gl.isContextLost()){
       return initResources(stageView.gl);
     }
-    cv = document.getElementById("pfx");
-    if(cv && cv.addEventListener && !cv._pfxCtxBound){
-      cv._pfxCtxBound = true;
-      cv.addEventListener("webglcontextlost", e => { e.preventDefault(); ctxLost = true; dropGpuState(); });
-      cv.addEventListener("webglcontextrestored", () => { ctxLost = false; failed = false; if(init()){ for(const p of passes){ program(p.prog); if(p.mask) mask(p.mask); } } });
-    }
-    const g = cv && cv.getContext("webgl2", {alpha:false, premultipliedAlpha:false, antialias:false, depth:false, stencil:false});
-    if(!g){ failed = true; console.info("PFX: WebGL2 is not available -- screen filters are off"); return false; }
-    return initResources(g);
+    failed = true;
+    return false;
   }
   function texture(){
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -202,7 +192,6 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     passes.length = 0;
     freeTargets();
     if(stageView) stageView._targetFb = null;
-    if(cv) cv.style.display = "none";
   }
 
   function runPasses(live, inputTex, W, H){
@@ -252,21 +241,5 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
     return true;
   }
 
-  // Fallback path when #stage is WebGL1 (uses separate #pfx WebGL2 canvas).
-  function render(src){
-    if(stageView) return false;
-    const live = passes.filter(p => progs[p.prog]);
-    if(!live.length){ if(cv && cv.style.display !== "none") cv.style.display = "none"; return false; }
-    if(!init()) return false;
-    const W = src.width, H = src.height; if(!W || !H) return false;
-    if(cv.width !== W || cv.height !== H){ cv.width = W; cv.height = H; }
-    gl.bindTexture(gl.TEXTURE_2D, scene);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    runPasses(live, scene, W, H);
-    if(cv.style.display !== "block") cv.style.display = "block";
-    return true;
-  }
-  return {set, get, remove, clear, render, attachStage, beginStage, endStage, preloadMask: mask};
+  return {set, get, remove, clear, attachStage, beginStage, endStage, preloadMask: mask};
 })();

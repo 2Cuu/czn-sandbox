@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.3.4">
+<meta name="czn-build" content="0.3.5">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.3.4"></script><script src="relay.js?v=0.3.4"></script>
+<script src="browser-setup.js?v=0.3.5"></script><script src="relay.js?v=0.3.5"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.3.4"></script>
-<script src="static/fx.js?v=0.3.4"></script>
-<script src="static/audio.js?v=0.3.4"></script>
-<script src="static/csbui.js?v=0.3.4"></script>
-<script src="static/hand.js?v=0.3.4"></script>
-<script src="static/linkfx.js?v=0.3.4"></script>
-<script src="static/ghud.js?v=0.3.4"></script>
-<script src="static/bxui.js?v=0.3.4"></script>
-<script src="static/teamui.js?v=0.3.4"></script>
-<script src="static/pieceui.js?v=0.3.4"></script>
-<script src="static/potui.js?v=0.3.4"></script>
-<script src="static/deckui.js?v=0.3.4"></script>
-<script src="static/pickui.js?v=0.3.4"></script>
-<script src="static/mobhud.js?v=0.3.4"></script>
-<script src="static/stageui.js?v=0.3.4"></script>
-<script src="static/compare.js?v=0.3.4"></script>
-<script src="static/labui.js?v=0.3.4"></script>
-<script src="static/stage_gl.js?v=0.3.4"></script>
-<script src="static/stage_scene.js?v=0.3.4"></script>
+<script src="static/postfx.js?v=0.3.5"></script>
+<script src="static/fx.js?v=0.3.5"></script>
+<script src="static/audio.js?v=0.3.5"></script>
+<script src="static/csbui.js?v=0.3.5"></script>
+<script src="static/hand.js?v=0.3.5"></script>
+<script src="static/linkfx.js?v=0.3.5"></script>
+<script src="static/ghud.js?v=0.3.5"></script>
+<script src="static/bxui.js?v=0.3.5"></script>
+<script src="static/teamui.js?v=0.3.5"></script>
+<script src="static/pieceui.js?v=0.3.5"></script>
+<script src="static/potui.js?v=0.3.5"></script>
+<script src="static/deckui.js?v=0.3.5"></script>
+<script src="static/pickui.js?v=0.3.5"></script>
+<script src="static/mobhud.js?v=0.3.5"></script>
+<script src="static/stageui.js?v=0.3.5"></script>
+<script src="static/compare.js?v=0.3.5"></script>
+<script src="static/labui.js?v=0.3.5"></script>
+<script src="static/stage_gl.js?v=0.3.5"></script>
+<script src="static/stage_scene.js?v=0.3.5"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.3.4">
+<link rel="stylesheet" href="static/app.css?v=0.3.5">
 </head>
 <body>
 <div id="app">
@@ -56,7 +56,7 @@
 
   <div id="tip"></div>
   <section id="board"><div id="cutin"></div>
-    <canvas id="stage"></canvas><canvas id="pfx"></canvas>
+    <canvas id="stage"></canvas>
     <div id="dim"></div>
     <div id="hud"></div>
     <div id="phud">
@@ -487,13 +487,31 @@ function lsDel(k){ try{ localStorage.removeItem(k); }catch(_){} }
 const SPEEDS = ["0.5", "1", "2", "3", "instant"];
 const _savedSpeed = lsGet("czn_speed");
 let SPEED_KEY = SPEEDS.includes(_savedSpeed) ? _savedSpeed : "1";
-const SPEED = () => SPEED_KEY === "instant" ? Infinity : +SPEED_KEY;
+// Real-game Boost unboost lock (framework/boost.js): drops 2x/3x back to 1x during Ego/5* ug/cutin/WEBP/boss ults
+// while keeping Instant skipping everything and 0.5x slow-mo intact.
+const UNBOOST = {n:0, gen:0};
+const RAW_SPEED = () => SPEED_KEY === "instant" ? Infinity : +SPEED_KEY;
+const SPEED = () => { const r = RAW_SPEED(); return (UNBOOST.n > 0 && r > 1 && r !== Infinity) ? 1 : r; };
 const INSTANT = () => SPEED_KEY === "instant";
 const TS = ms => INSTANT() ? 0 : ms / SPEED();                 // a page-animation duration at the current speed
+function syncSpeedVar(){ document.documentElement.style.setProperty("--spd", INSTANT() ? 50 : SPEED()); }
+function acquireUnboost(){
+  const g = UNBOOST.gen;
+  let released = false;
+  UNBOOST.n++;
+  if(UNBOOST.n === 1) syncSpeedVar();
+  return () => {
+    if(released || UNBOOST.gen !== g) return;
+    released = true;
+    UNBOOST.n = Math.max(0, UNBOOST.n - 1);
+    if(UNBOOST.n === 0) syncSpeedVar();
+  };
+}
+function resetUnboost(){ UNBOOST.gen++; UNBOOST.n = 0; syncSpeedVar(); }
 function setSpeed(k){
   if(!SPEEDS.includes(k)) k = "1";
   SPEED_KEY = k; lsSet("czn_speed", k);
-  document.documentElement.style.setProperty("--spd", INSTANT() ? 50 : SPEED());
+  syncSpeedVar();
   const el = document.getElementById("speedSel"); if(el && el.value !== k) el.value = k;
   if(typeof SND !== "undefined" && SND.syncSpeed) SND.syncSpeed();
   if(INSTANT() && typeof flushVisualHud === "function") flushVisualHud(true);
@@ -531,12 +549,12 @@ function _canFastSceneSync(prevS, nextS){
   }
   return true;
 }
-async function undo(){
+async function stepHistory(endpoint){
   const rg = ++RESET_GEN;
   sel = null; if(typeof clearAimFx === "function") clearAimFx();
   stopDirecting();
   const prevS = S;
-  const j = await logApi("api/undo", {});
+  const j = await logApi(endpoint, {});
   if(rg !== RESET_GEN) return;
   stopDirecting();
   if(j){
@@ -547,22 +565,8 @@ async function undo(){
     if(!fast){ await buildScene(); if(rg === RESET_GEN && (!prev || ART.scene !== prev)) refreshSceneUI(S); }
   }
 }
-async function redo(){
-  const rg = ++RESET_GEN;
-  sel = null; if(typeof clearAimFx === "function") clearAimFx();
-  stopDirecting();
-  const prevS = S;
-  const j = await logApi("api/redo", {});
-  if(rg !== RESET_GEN) return;
-  stopDirecting();
-  if(j){
-    lastLog = 0;
-    const prev = ART.scene;
-    const fast = _canFastSceneSync(prevS, j);
-    render(j, false, !fast);
-    if(!fast){ await buildScene(); if(rg === RESET_GEN && (!prev || ART.scene !== prev)) refreshSceneUI(S); }
-  }
-}
+const undo = () => stepHistory("api/undo");
+const redo = () => stepHistory("api/redo");
 // B108 (U122): action / undo replies carry only the log entries the page does not have yet (log_from = where they start);
 // they are joined to S.log here. A reply that does not fit (other generation, shorter log) -> the full state.
 async function logApi(path, body){
@@ -897,11 +901,9 @@ function renderHud(){
   const mons = hudMonsters();
   $("#hud").innerHTML = mons.map(m => {
     if(!m.alive) return m.half_dead ? `<div class="mname" id="mn-${m.uid}"><span class="nm">${esc(m.name)}</span> <span class="hid" title="Comatose: at 0 HP but not dead -- an enemy heal wakes it up; it does not act and cannot be targeted">comatose</span></div>` : "";
-    const pct = S.dummy || m.limitless ? 100 : Math.max(0, m.hp / m.max_hp * 100), sh = m.shield ? Math.min(100, m.shield / m.max_hp * 100) : 0;
     const intent = m.intent && m.intent !== "none" && m.intent !== "nothing" ? m.intent : "";   // the engine writes "none" for no intent
     const isBoss = m.grade === "GRADE_BOSS" || !!(STAGE.units[m.uid] && STAGE.units[m.uid] !== "loading" && STAGE.units[m.uid].grade === "GRADE_BOSS");
     const atk = /ATK|ATTACK/i.test(intent), ic = intentIcons(intent, m.intent_multi, isBoss), cd = typeof m.countdown === "number" && m.countdown >= 0;
-    const ten = m.tenacity_max ? Math.max(0, Math.min(100, m.tenacity / m.tenacity_max * 100)) : null;
     const intentTitle = m.intent_name ? `Intent · ${m.intent_name}` : "Intent";
     const nextLine = (m.next_intent_name || m.next_intent_card) ? `<br><span style="opacity:.8">Then: ${esc(m.next_intent_name || m.next_intent_card)}</span>` : "";
     const hitEl = authAliveSet.has(m.uid) ? `<div class="hit ${needT ? (canT(m.uid) ? "targetable" : "blocked") : ""}" data-uid="${m.uid}" id="hit-${m.uid}" title="${esc(m.name)}"></div>` : "";
@@ -922,6 +924,17 @@ function renderHud(){
     if(!sel || !sel.needs_target) return;
     const u = pickTargetAt(ev.clientX, ev.clientY, AIM.uid) || (canT(el.dataset.uid) ? el.dataset.uid : null);
     if(u && canT(u)) playSel(u); }; });
+  HUD_ELS.clear();
+  for(const m of mons){
+    const mh = document.getElementById("mh-" + m.uid);
+    HUD_ELS.set(m.uid, {
+      hit: document.getElementById("hit-" + m.uid),
+      mh,
+      mn: document.getElementById("mn-" + m.uid),
+      ph: mh ? mh.querySelector(".mhp") : null,
+    });
+  }
+  markHudDirty();
   placeHud(); applyPV();
   // B39: the game's enemy bars (static/mobhud.js); the weakness icon lights while a held card's ego matches
   syncMobHpHud();
@@ -1507,15 +1520,17 @@ function placeHeld(){
   cx = Math.max(hw / 2 + 8, Math.min(bw - hw / 2 - 130, cx));
   h.style.left = Math.round(cx - hw / 2) + "px"; h.style.top = Math.round(bh - hw * 1.52 - 16) + "px";
 }
-// B72: the HUD column's anchor so that the game csb's origin (MOBHUD.origin) lands on the hpbar point; the offset between
-// the column's left/top and that origin is measured from the last frame (it changes only when the column's content does)
+// B72: the HUD column's anchor so that the game csb's origin (MOBHUD.origin) lands on the hpbar point; metrics and
+// placeholder offsets are cached and only re-measured when HUD content, previews, --fit, MOBHUD sync, or board size change.
+const HUD_ELS = new Map();
+let HUD_METRICS_DIRTY = true;
+function markHudDirty(){ HUD_METRICS_DIRTY = true; }
+if(typeof document !== "undefined" && document.fonts && document.fonts.ready) document.fonts.ready.then(markHudDirty);
 function hudX(b){ return b.hx != null ? b.hx : b.cx; }
 function hudY(b){ return b.hy != null ? b.hy : b.top; }
-function hudAt(uid, mh, b, up){
+function hudAt(mh, b, up, h){
   if(b.hx == null || typeof MOBHUD === "undefined") return {x:b.cx, y:b.top - 4 - up};
-  const o = MOBHUD.origin(uid), L = parseFloat(mh.style.left), T = parseFloat(mh.style.top);
-  if(o && isFinite(L) && isFinite(T)) mh._off = [o[0] - L, o[1] - T];
-  const off = mh._off || [0, -(mh.offsetHeight || 60) * .45];
+  const off = mh._off || [0, -(h || 60) * .45];
   return {x:b.hx - off[0], y:b.hy - off[1] - up};
 }
 // BattleUnitLayout.isUnitTouched (EV-207): an enemy is touched on its HP bar or within its touch radius of the TARGET
@@ -1572,48 +1587,124 @@ function pickTargetAt(cx, cy, curUid = null){
 }
 function placeHud(){
   if(!S) return;
+  const [W, H] = typeof stageCssSize === "function" ? stageCssSize() : [$("#board").clientWidth, $("#board").clientHeight];
+  if(W !== placeHud._bw || H !== placeHud._bh){ placeHud._bw = W; placeHud._bh = H; HUD_METRICS_DIRTY = true; }
   // B59 (U94, B48): one shared --fit so the widest cluster fits the closest pair of enemies (never below 0.75)
   const hMons = hudMonsters();
-  const cl = hMons.map(m => ({m, b: unitBox(m.uid), mh: document.getElementById("mh-" + m.uid)})).filter(o => o.mh).sort((a, c) => hudX(a.b) - hudX(c.b));
-  // B72: the bars sit where the game puts them (hpbar bone + slot offset); only clusters that would really cover each
-  // other (close in x AND y) shrink (never below 0.75), then every second one of a still-overlapping pair goes a row up
-  // B78: overlap is judged per pair with the two clusters' own sizes (the wider boss bars no longer shrink or lift the
-  // small ones); bars more than 40 % of a cluster apart in height count as clear (their bar rows no longer touch; the game staggers them so); need = the
-  // fit that pair needs
-  const W_ = o => o.mh.offsetWidth || 0, H_ = o => o.mh.offsetHeight || 0, prs = [];
+  const rows = [];
+  const cl = [];
+  let needMeasure = HUD_METRICS_DIRTY;
+  for(const m of hMons){
+    const refs = HUD_ELS.get(m.uid) || {
+      hit: document.getElementById("hit-" + m.uid),
+      mh: document.getElementById("mh-" + m.uid),
+      mn: document.getElementById("mn-" + m.uid),
+      ph: null,
+    };
+    const row = {m, b: unitBox(m.uid), hit: refs.hit, mh: refs.mh, mn: refs.mn, ph: refs.ph || (refs.mh ? refs.mh.querySelector(".mhp") : null), hp: null};
+    rows.push(row);
+    if(row.mh){
+      if(!row.mh._m) needMeasure = true;
+      cl.push(row);
+    }
+  }
+  if(needMeasure){
+    for(const o of cl){
+      const prev = o.mh._m;
+      o.mh._m = {w: o.mh.offsetWidth || 0, h: o.mh.offsetHeight || 0, mhpDx: prev ? prev.mhpDx : null, mhpDy: prev ? prev.mhpDy : null, mhpW: prev ? prev.mhpW : 0};
+    }
+  }
+  cl.sort((a, c) => hudX(a.b) - hudX(c.b));
+  // B72/B78: overlap is judged per pair with the two clusters' own sizes; only overlapping pairs shrink (min 0.75) or lift
+  const prs = [];
   for(let i = 0; i < cl.length; i++) for(let j = i + 1; j < cl.length; j++){
-    const a = cl[i], c = cl[j], dy = hudY(c.b) - hudY(a.b), w = (W_(a) + W_(c)) / 2;
-    if(Math.abs(dy) < (H_(a) + H_(c)) * .2 && w > 0) prs.push({a, c, dy, need: (Math.abs(hudX(c.b) - hudX(a.b)) - 8) / w});
+    const a = cl[i], c = cl[j], dy = hudY(c.b) - hudY(a.b), w = (a.mh._m.w + c.mh._m.w) / 2;
+    if(Math.abs(dy) < (a.mh._m.h + c.mh._m.h) * .2 && w > 0) prs.push({a, c, dy, need: (Math.abs(hudX(c.b) - hudX(a.b)) - 8) / w});
   }
   const fit = prs.length ? Math.max(.75, Math.min(1, ...prs.map(q => q.need))) : 1;
-  // B78 (U100 screenshots: the outer Avaritias' bars sit higher than the inner ones): of a still-overlapping pair the
-  // one whose bars are already higher (further back) goes up a row, so the game's order is kept; a level pair lifts its
-  // right one; a unit already lifted for another pair settles it
   const lift = {};
   for(const q of prs.filter(q => q.need < .75).sort((x, y) => Math.abs(y.dy) - Math.abs(x.dy))){
     if(lift[q.a.m.uid] || lift[q.c.m.uid]) continue;
     lift[(Math.abs(q.dy) < 4 || q.dy < 0 ? q.c : q.a).m.uid] = 1;
   }
-  if(Math.abs(fit - (placeHud.fit || 1)) > .005){ placeHud.fit = fit; for(const o of cl) o.mh.style.setProperty("--fit", fit.toFixed(3)); }
-  else for(const o of cl) if(!o.mh.style.getPropertyValue("--fit")) o.mh.style.setProperty("--fit", (placeHud.fit || 1).toFixed(3));
-  // Read every layout-dependent value before touching styles, to avoid a layout flush per unit.
-  const W = $("#board").clientWidth, f = placeHud.fit || 1;
-  const placements = hMons.map(m => {
-    const b = unitBox(m.uid), hit = document.getElementById("hit-" + m.uid), mh = document.getElementById("mh-" + m.uid), mn = document.getElementById("mn-" + m.uid);
-    let hp = null;
-    if(mh){ const width = mh.offsetWidth || 160, height = mh.offsetHeight, hw = width * f / 2;
-      const want = hudAt(m.uid, mh, b, lift[m.uid] ? height * f : 0);
-      hp = {x:Math.max(hw + 4, Math.min(W - hw - 4, want.x)), y:Math.max(height * f * (lift[m.uid] ? 2 : 1) + 4, want.y)};
-    }
-    return {m,b,hit,mh,mn,hp};
-  });
-  for(const {m,b,hit,mh,mn,hp} of placements){
-    if(hit){ if(b.R){ Object.assign(hit.style, {left:(b.tx - b.R) + "px", top:(b.ty - b.R) + "px", width:2 * b.R + "px", height:2 * b.R + "px"}); hit.classList.add("circ"); }
-             else { hit.style.left = b.x + "px"; hit.style.top = b.y + "px"; hit.style.width = b.w + "px"; hit.style.height = b.h + "px"; } }
-    if(mh){ mh.style.left = hp.x + "px"; mh.style.top = hp.y + "px"; mh.classList.toggle("lift", !!lift[m.uid]); }
-    if(mn){ mn.style.left = b.cx + "px"; mn.style.top = (b.bottom + 4) + "px"; }
+  const fitStr = fit.toFixed(3);
+  if(Math.abs(fit - (placeHud.fit || 1)) > .005){
+    placeHud.fit = fit;
+    needMeasure = true;
+    for(const o of cl){ o.mh.style.setProperty("--fit", fitStr); o.mh._fit = fitStr; }
+  } else {
+    const curFitStr = (placeHud.fit || 1).toFixed(3);
+    for(const o of cl){ if(o.mh._fit !== curFitStr){ o.mh.style.setProperty("--fit", curFitStr); o.mh._fit = curFitStr; needMeasure = true; } }
   }
-  if(typeof MOBHUD !== "undefined") MOBHUD.place();
+  const f = placeHud.fit || 1;
+  const setPx = (el, key, val) => { const s = val.toFixed(1) + "px"; if(el["_" + key] !== s){ el["_" + key] = s; el.style[key] = s; } };
+  const clampHp = (mh, b, isLift) => {
+    const width = mh._m.w || 160, height = mh._m.h, hw = width * f / 2;
+    const want = hudAt(mh, b, isLift ? height * f : 0, height);
+    return {x:Math.max(hw + 4, Math.min(W - hw - 4, want.x)), y:Math.max(height * f * (isLift ? 2 : 1) + 4, want.y)};
+  };
+  for(const o of rows){
+    const {m, b, hit, mh, mn} = o;
+    if(mh){
+      o.hp = clampHp(mh, b, !!lift[m.uid]);
+      setPx(mh, "left", o.hp.x); setPx(mh, "top", o.hp.y);
+      const lf = !!lift[m.uid];
+      if(mh._lift !== lf){ mh._lift = lf; mh.classList.toggle("lift", lf); }
+    }
+    if(hit){
+      if(b.R){
+        setPx(hit, "left", b.tx - b.R); setPx(hit, "top", b.ty - b.R);
+        setPx(hit, "width", 2 * b.R); setPx(hit, "height", 2 * b.R);
+        if(!hit._circ){ hit._circ = true; hit.classList.add("circ"); }
+      } else {
+        setPx(hit, "left", b.x); setPx(hit, "top", b.y); setPx(hit, "width", b.w); setPx(hit, "height", b.h);
+      }
+    }
+    if(mn){ setPx(mn, "left", b.cx); setPx(mn, "top", b.bottom + 4); }
+  }
+  if(typeof MOBHUD === "undefined"){ HUD_METRICS_DIRTY = false; return; }
+  if(needMeasure){
+    const boardEl = STAGE._boardEl || (STAGE._boardEl = $("#board"));
+    const br = boardEl ? boardEl.getBoundingClientRect() : null;
+    const measured = [];
+    if(br){
+      for(const o of rows){
+        if(!o.mh || !o.ph || !o.hp) continue;
+        measured.push([o, o.ph.getBoundingClientRect()]);
+      }
+    }
+    let allValid = true;
+    const fastPos = new Map();
+    for(const [o, r] of measured){
+      if(!r || !(r.width > 0)){ allValid = false; continue; }
+      const K = MOBHUD.kindOf ? MOBHUD.kindOf(o.m.uid) : null;
+      const sc = K ? (r.width / K.BW) : 1;
+      const dx = (r.left - br.left) - o.hp.x, dy = (r.top - br.top) - o.hp.y;
+      o.mh._m.mhpDx = dx; o.mh._m.mhpDy = dy; o.mh._m.mhpW = r.width;
+      if(K){
+        const newOff = [dx + K.OX * sc, dy + K.OY * sc];
+        const prev = o.mh._off;
+        o.mh._off = newOff;
+        if(!prev || Math.abs(prev[0] - newOff[0]) > 0.25 || Math.abs(prev[1] - newOff[1]) > 0.25){
+          o.hp = clampHp(o.mh, o.b, !!lift[o.m.uid]);
+          setPx(o.mh, "left", o.hp.x); setPx(o.mh, "top", o.hp.y);
+        }
+      }
+      fastPos.set(o.m.uid, [o.hp.x + dx, o.hp.y + dy, r.width]);
+    }
+    if(MOBHUD.placeFast) MOBHUD.placeFast(fastPos);
+    else MOBHUD.place();
+    HUD_METRICS_DIRTY = !allValid;
+  } else if(MOBHUD.placeFast){
+    const fastPos = new Map();
+    for(const o of rows){
+      if(!o.mh || !o.hp || o.mh._m.mhpDx == null || !(o.mh._m.mhpW > 0)) continue;
+      fastPos.set(o.m.uid, [o.hp.x + o.mh._m.mhpDx, o.hp.y + o.mh._m.mhpDy, o.mh._m.mhpW]);
+    }
+    MOBHUD.placeFast(fastPos);
+  } else {
+    MOBHUD.place();
+  }
 }
 
 // the game's damage font (damage_defines.js / damage_ui.js, EV-057): one sprite per digit from img/damage, a tinted
@@ -1911,6 +2002,8 @@ async function preloadDeckMotions(current, background = false, opts = {}){
                 if(n && (n.etty === "EFFECT" || n.etty === "EFFECT_EVENT") && n.file_name){
                   const cp = `effect/${n.file_name}.cfx`;
                   if(!cfxPaths.has(cp)){ cfxPaths.add(cp); extraCfx.add(cp); }
+                } else if(n && n.etty === "WEBP" && n.file_name){
+                  webpNames.add(String(n.file_name));
                 }
               }
             }
@@ -2187,6 +2280,7 @@ function dctx(extra){
     cutin:a => ctxGen === DIRECT_GEN ? showCutin(a) : null,
     cutinUi:a => ctxGen === DIRECT_GEN ? cutinUi(a) : false,
     webp:(a, n) => ctxGen === DIRECT_GEN ? playWebp(a, n) : Promise.resolve(),
+    unboost:() => ctxGen === DIRECT_GEN ? acquireUnboost() : () => {},
     bgBlend:n => { if(ctxGen !== DIRECT_GEN) return; fxlog("BG_BLEND", n.category, "op", n.opacity, "ms", n.interval); setBlend(bgActors(n.category || "ALL"), n.color, n.opacity, n.interval); },
     colorBlend:(a, n, T) => { if(ctxGen !== DIRECT_GEN) return; const l = n.slot ? slotUnits(n.slot) : blendUnits(a, T, n.our_target_type, n.for_target_type);
       fxlog("COLOR_BLEND", n.our_target_type, n.for_target_type, n.slot || "", "op", n.opacity, "ms", n.interval, "->", l.map(u => u.uid || u.kind).join(","));
@@ -2284,8 +2378,11 @@ function preloadWebp(fileName){
     WEBP_CACHE.delete(path); WEBP_CACHE.set(path, hit);
     return hit;
   }
-  const p = fetch(img(path))
-    .then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; }).catch(() => null);
+  const existing = CUTIN_BLOBS[path];
+  const p = (existing
+    ? existing.then(async blob => blob ? {blob, ms:webpMs(await blob.arrayBuffer())} : null)
+    : fetch(img(path)).then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; })
+  ).catch(() => null);
   WEBP_CACHE.set(path, p);
   while(WEBP_CACHE.size > MAX_WEBP_CACHE) WEBP_CACHE.delete(WEBP_CACHE.keys().next().value);
   return p;
@@ -2310,71 +2407,86 @@ async function playWebp(a, n){
   if(lsGet("czn_cutin") === "0" || INSTANT()) return;
   const myGen = DIRECT_GEN;
   const f = String(n.file_name || ""); if(!f) return;
-  const path = (f.includes("collapse") ? "cutin/collapse_fhd/" : "cutin/fhd/") + f + ".webp";
-  const got = await preloadWebp(f);
-  if(myGen !== DIRECT_GEN) return;
-  if(!got){ fxlog("WEBP missing", path); return; }
-  const url = URL.createObjectURL(got.blob), box = $("#cutin"), el = new Image();
-  el.src = url; try{ await el.decode(); }catch(e){}
-  if(myGen !== DIRECT_GEN){ URL.revokeObjectURL(url); return; }
-  el.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";
-  box.innerHTML = ""; box.appendChild(el); box.style.display = "block"; $("#board").classList.add("cutting");
-  STAGE.webpHide = (STAGE.webpHide || 0) + 1;
-  const ms = Math.min(got.ms, TS(got.ms));
-  fxlog("WEBP", path, "ms", got.ms, "(units hidden)");
-  await new Promise(resolve => {
-    let done = false, tm = 0;
-    const cleanup = () => {
-      if(done) return; done = true;
-      clearTimeout(tm);
-      CUTIN_ABORT.delete(cleanup);
-      STAGE.webpHide = Math.max(0, (STAGE.webpHide || 0) - 1);
-      if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
-      URL.revokeObjectURL(url);
-      if(!box.childElementCount) $("#board").classList.remove("cutting");
-      resolve();
-    };
-    CUTIN_ABORT.add(cleanup);
-    tm = setTimeout(cleanup, Math.max(0, ms));
-  });
+  const releaseUnboost = acquireUnboost();
+  try{
+    const path = (f.includes("collapse") ? "cutin/collapse_fhd/" : "cutin/fhd/") + f + ".webp";
+    const got = await preloadWebp(f);
+    if(myGen !== DIRECT_GEN) return;
+    if(!got){ fxlog("WEBP missing", path); return; }
+    const url = URL.createObjectURL(got.blob), box = $("#cutin"), el = new Image();
+    el.src = url; try{ await el.decode(); }catch(e){}
+    if(myGen !== DIRECT_GEN){ URL.revokeObjectURL(url); return; }
+    el.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";
+    box.innerHTML = ""; box.appendChild(el); box.style.display = "block"; $("#board").classList.add("cutting");
+    STAGE.webpHide = (STAGE.webpHide || 0) + 1;
+    // Animated WebPs always play at 1x real time; match AninodeComponentUnited.playWebp (unboosted, full duration).
+    const ms = got.ms;
+    fxlog("WEBP", path, "ms", got.ms, "(units hidden)");
+    await new Promise(resolve => {
+      let done = false, tm = 0;
+      const cleanup = () => {
+        if(done) return; done = true;
+        clearTimeout(tm);
+        CUTIN_ABORT.delete(cleanup);
+        STAGE.webpHide = Math.max(0, (STAGE.webpHide || 0) - 1);
+        if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
+        URL.revokeObjectURL(url);
+        if(!box.childElementCount) $("#board").classList.remove("cutting");
+        resolve();
+      };
+      CUTIN_ABORT.add(cleanup);
+      tm = setTimeout(cleanup, Math.max(0, ms));
+    });
+  } finally {
+    releaseUnboost();
+  }
 }
 function showCutin(a){
   if(!cutinUi(a)) return null;
   const art = ART.scene && ART.scene.members[a.uid]; if(!art || !art.cutin || !art.cutin_ms) return null;
   const myGen = DIRECT_GEN;
   const pending = CUTIN_BLOBS[art.cutin] || (preloadCutins(), CUTIN_BLOBS[art.cutin]);
+  const releaseUnboost = acquireUnboost();
   return (async () => {
-    const blob = await Promise.race([pending, new Promise(r => setTimeout(() => r(null), 2500))]);
-    if(myGen !== DIRECT_GEN || !blob) return;
-    const url = URL.createObjectURL(blob), box = $("#cutin"), el = new Image();   // a fresh URL restarts the animation
-    el.src = url; try{ await el.decode(); }catch(e){}
-    if(myGen !== DIRECT_GEN){ URL.revokeObjectURL(url); return; }
-    el.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";   // 720-high design screen inside the letterbox
-    box.innerHTML = ""; box.appendChild(el); box.style.display = "block"; $("#board").classList.add("cutting");
-    const ms = Math.min(art.cutin_ms, TS(art.cutin_ms));
-    await new Promise(resolve => {
-      let hid = false, resolved = false, tmHide = 0, tmRes = 0;
-      const hide = () => {
-        if(hid) return; hid = true;
-        clearTimeout(tmHide);
-        if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
-        URL.revokeObjectURL(url);
-        if(!box.childElementCount) $("#board").classList.remove("cutting");
-      };
-      const wake = () => {
-        if(resolved) return; resolved = true;
-        clearTimeout(tmRes);
-        resolve();
-      };
-      const abort = () => {
-        CUTIN_ABORT.delete(abort);
-        hide();
-        wake();
-      };
-      CUTIN_ABORT.add(abort);
-      tmHide = setTimeout(() => { CUTIN_ABORT.delete(abort); hide(); }, ms);
-      tmRes = setTimeout(wake, Math.max(0, ms - 67));
-    });
+    let handedOff = false;
+    try{
+      const blob = await Promise.race([pending, new Promise(r => setTimeout(() => r(null), 2500))]);
+      if(myGen !== DIRECT_GEN || !blob) return;
+      const url = URL.createObjectURL(blob), box = $("#cutin"), el = new Image();   // a fresh URL restarts the animation
+      el.src = url; try{ await el.decode(); }catch(e){}
+      if(myGen !== DIRECT_GEN){ URL.revokeObjectURL(url); return; }
+      el.style.height = (100 * 720 / (STAGE.cam ? STAGE.cam.h : 720)) + "%";   // 720-high design screen inside the letterbox
+      box.innerHTML = ""; box.appendChild(el); box.style.display = "block"; $("#board").classList.add("cutting");
+      // Animated WebPs always play at 1x real time; match AninodeComponentUnited.playCutinPresentation (full duration).
+      const ms = art.cutin_ms;
+      handedOff = true;
+      await new Promise(resolve => {
+        let hid = false, resolved = false, tmHide = 0, tmRes = 0;
+        const hide = () => {
+          if(hid) return; hid = true;
+          clearTimeout(tmHide);
+          if(box.contains(el)){ box.style.display = "none"; box.innerHTML = ""; }
+          URL.revokeObjectURL(url);
+          if(!box.childElementCount) $("#board").classList.remove("cutting");
+          releaseUnboost();
+        };
+        const wake = () => {
+          if(resolved) return; resolved = true;
+          clearTimeout(tmRes);
+          resolve();
+        };
+        const abort = () => {
+          CUTIN_ABORT.delete(abort);
+          hide();
+          wake();
+        };
+        CUTIN_ABORT.add(abort);
+        tmHide = setTimeout(() => { CUTIN_ABORT.delete(abort); hide(); }, ms);
+        tmRes = setTimeout(wake, Math.max(0, ms - 67));
+      });
+    } finally {
+      if(!handedOff) releaseUnboost();
+    }
   })();
 }
 // ---- BG_BLEND / COLOR_BLEND (EV-042, EV-147): AninodeComponentUnited.bgBlend → dimEffectForBG, colorBlend →
@@ -2978,6 +3090,11 @@ async function direct(act, artOf, rest){
   // invisible model (U64: Selena's model "does not move", Heidemarie's extra attack without the enemy side). UNK-095
   const stale = [owner, ...targets].filter(x => x && x.bl && (STAGE.acting || 0) > 0);
   if(stale.length){ clearBlend(stale, 120); fxlog("ACTION start: striker/targets restored from a previous action's fade", stale.map(x => x.uid).join(",")); }
+  // BattleStage.procWithSkillUnboostLock (#371/#935): drop 2x/3x speed to 1x for Ego skills, 5* Unique-4 skills
+  // (respecting .srcs unboost overrides), and boss ults with unboost:true so 5-11s FMOD audio & cut-ins stay in sync.
+  const unboost = !!(FX.isUnboostSet && FX.isUnboostSet(owner, motion, mart && mart.rarity));
+  const releaseSkillUnboost = unboost ? acquireUnboost() : null;
+  if(unboost) fxlog("UNBOOST skill:", owner.uid, motion, "-- speed clamped to 1x until motion completes");
   owner.busy = true;
   const myAct = owner.actGen = (owner.actGen || 0) + 1;
   STAGE.acting = (STAGE.acting || 0) + 1;
@@ -2985,6 +3102,7 @@ async function direct(act, artOf, rest){
   try{ full = FX.perform(owner, motion, ctx, Math.max(1, vs.length)); }catch(e){ console.error(e); full = Promise.resolve(); full.basic = full; }
   const tail = (async () => {
     try{ await full; }catch(e){ console.error(e); }
+    finally{ if(releaseSkillUnboost) releaseSkillUnboost(); }
     if(myGen !== DIRECT_GEN) return;
     exclEnd("motion over");                     // safety: never leave the UI out / input held
     while(i < vs.length){ if(myGen !== DIRECT_GEN) return; ctx.onHit(); await FX.wait(150); }
@@ -3047,6 +3165,7 @@ function stopDirecting(){
   if(pickDlg && pickDlg.open) pickDlg.close();
   PICK.key = null; PICK.cancelled = false;
   cutinAbort();
+  resetUnboost();
   retractReady(true);
   EXH.cur.forEach(x => x.remove()); EXH.cur = [];
   if(typeof SND !== "undefined" && SND.stopBattleSfx) SND.stopBattleSfx();
@@ -3058,16 +3177,7 @@ function stopDirecting(){
       a.bl = null; a.stopUntil = 0; a.tick = null;
       if(a.dir){ a.dir.cmdGen++; a.dir.actGen = (a.dir.actGen || 0) + 1; a.dir.effects = {}; a.dir.cmdLoops = []; }
       if(a.kind === "bg"){
-        a.visible = true;
-        const t = a.baseTint;
-        if(t) a.skel.color.set(t[0], t[1], t[2], 1); else a.skel.color.set(1, 1, 1, 1);
-        if(a.baseAnim){
-          const cur = a.state.getCurrent(0);
-          if(!cur || !cur.animation || cur.animation.name !== a.baseAnim || cur.loop !== a.baseLoop){
-            a.skel.setToSetupPose();
-            a.state.setAnimation(0, a.baseAnim, a.baseLoop);
-          }
-        }
+        STAGE.resetBgActor(a);
       } else if(a.kind === "member" || a.kind === "monster"){
         a.busy = false; a.outcome = null; a.actGen = (a.actGen || 0) + 1;
         a.cc = null; a.ccHidden = false; a.pathOff = null; a.shadowK = 1; a.clip = null; a.screen = false;
@@ -4094,18 +4204,21 @@ function updatePV(){
 function applyPV(){
   if(!S) return;
   drawTE();
+  let changed = false;
   for(const m of S.monsters){
     const el = document.getElementById("mh-" + m.uid); if(!el) continue;
-    el.querySelectorAll(".pv,.hpb u").forEach(x => x.remove());
+    const oldPvs = el.querySelectorAll(".pv");
+    if(oldPvs.length){ oldPvs.forEach(x => x.remove()); changed = true; }
     const d = PV.data[m.uid];
     if(typeof MOBHUD !== "undefined") MOBHUD.preview(m.uid, d && d.damage > 0 ? Math.max(0, d.damage - (d.blocked || 0)) : 0);
     if(!d || !(d.damage > 0)) continue;
     const bars = el.querySelector(".bars");
-    if(bars) bars.insertAdjacentHTML("afterbegin", `<div class="pv ${d.kill ? "kill" : ""} ${d.te ? "te" : ""}">${d.te ? "turn end " : ""}−${d.damage}${d.hits > 1 ? ` <small>${d.hits} hits</small>` : ""}${d.blocked ? ` <small>(${d.blocked} on shield)</small>` : ""}${d.kill ? ` <small class="leth">LETHAL</small>` : ""}</div>`);
-    const hb = el.querySelector(".hpb");
-    if(hb && !S.dummy && m.max_hp){ const lost = Math.min(m.hp, Math.max(0, d.damage - (d.blocked || 0)));
-      hb.insertAdjacentHTML("beforeend", `<u style="left:${(m.hp - lost) / m.max_hp * 100}%;width:${lost / m.max_hp * 100}%"></u>`); }
+    if(bars){
+      bars.insertAdjacentHTML("afterbegin", `<div class="pv ${d.kill ? "kill" : ""} ${d.te ? "te" : ""}">${d.te ? "turn end " : ""}−${d.damage}${d.hits > 1 ? ` <small>${d.hits} hits</small>` : ""}${d.blocked ? ` <small>(${d.blocked} on shield)</small>` : ""}${d.kill ? ` <small class="leth">LETHAL</small>` : ""}</div>`);
+      changed = true;
+    }
   }
+  if(changed) markHudDirty();
 }
 function clickEgo(slot){
   if(!S || S.result || busy()) return;
@@ -5380,7 +5493,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.4"), import("./rigby-adapter.mjs?v=0.3.4")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.5"), import("./rigby-adapter.mjs?v=0.3.5")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

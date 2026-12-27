@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.4';
-import { gearStats } from './domain_core.mjs?v=0.3.4';
-import { gFloor, gRound } from './stages.mjs?v=0.3.4';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.5';
+import { gearStats } from './domain_core.mjs?v=0.3.5';
+import { gFloor, gRound, EGO_RES } from './stages.mjs?v=0.3.5';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -13,11 +13,7 @@ export const DEF_BASED = {
 };
 export const CLASS_DEF_BASED = new Set(['VANGUARD', 'CONTROLLER']);
 export const EGO_COMMON = {
-  RED: 'RED', EGO_LOVE: 'RED',
-  GREEN: 'GREEN', EGO_NORMS: 'GREEN',
-  BLUE: 'BLUE', EGO_NARCISSISM: 'BLUE',
-  ORANGE: 'ORANGE', EGO_INSTINCT: 'ORANGE',
-  PURPLE: 'PURPLE', EGO_CREED: 'PURPLE',
+  ...EGO_RES,
   BASIC: 'EGO_BASIC', EGO_BASIC: 'EGO_BASIC',
   OWNER: 'EGO_OWNER', EGO_OWNER: 'EGO_OWNER',
   ALL: 'EGO_ALL', EGO_ALL: 'EGO_ALL',
@@ -396,7 +392,7 @@ function rrSeason(src, rid) {
   const m = /^_s(\d+)$/.exec(t.content_text_subifx || '');
   return m ? Number(m[1]) : (RR_SEASON[kind] ?? null);
 }
-export function memoryGrades(src, cardId) {
+function memoryGrades(src, cardId) {
   const m = MEM_RE.exec(cardId || '');
   if (!m) return null;
   const cat = _catOf(src);
@@ -1086,7 +1082,7 @@ const COEFF_PCT = new Set([
   'SKILL_EFF_SHIELD', 'SKILL_EFF_EXTRA_SHIELD', 'SKILL_EFF_SHIELD_IGNORE_COND',
   'SKILL_EFF_CURE', 'SKILL_EFF_CURE_IGNORE_COND',
 ]);
-export const HEAL_EFFS = new Set(['SKILL_EFF_HEAL', 'SKILL_EFF_HEAL_IGNORE_COND']);
+const HEAL_EFFS = new Set(['SKILL_EFF_HEAL', 'SKILL_EFF_HEAL_IGNORE_COND']);
 const TOKEN_RE = /#([A-Za-z0-9_]+)#/g;
 const FIELD_RE = /^(?:mark_|result_|final_|basic_|nrd_|n_)*(coeff_pct_off_ev|damage_pct_off|coeff_ecdv0|damage_noecv|coeff_ev|damage|vt_ecv_mul|vt_mul|vt_add|ecdcv0|ecdcv1|ecdv0|ecdv1|ectc|ecv|ev|value|run_pct|condition_count_value_stack(?:_max|_nbz)?|condition_value_stack(?:_max|_nbz)?|dmg_attr_leech_shield|dmg_attr_leech_hp)_(\d+)(?:_(\d+))?$/;
 const AUTO_ECV_SRC = /#(?:result_coeff_ev|result_coeff_pct_off_ev|result_damage_pct_off|result_damage)_(\d+)#/g;

@@ -261,14 +261,20 @@ export class SSRAArchive {
     return this._concatParts(parts, total, want, label);
   }
 
-  readSync(path) {
+  _entryMeta(path) {
     const b = this._entryBase(path);
     const meta = this._meta;
-    const offset = meta[b + 1] * 0x100000000 + meta[b];
-    const stored = meta[b + 2];
-    const length = meta[b + 3];
-    const group = meta[b + 4];
-    const compressed = (meta[b + 5] & 1) !== 0;
+    return {
+      offset: meta[b + 1] * 0x100000000 + meta[b],
+      stored: meta[b + 2],
+      length: meta[b + 3],
+      group: meta[b + 4],
+      compressed: (meta[b + 5] & 1) !== 0,
+    };
+  }
+
+  readSync(path) {
+    const { offset, stored, length, group, compressed } = this._entryMeta(path);
 
     const hasFrs = typeof FileReaderSync !== "undefined";
     if (hasFrs && !this._frs) this._frs = new FileReaderSync();
@@ -291,12 +297,7 @@ export class SSRAArchive {
   }
 
   async readRange(path, start = 0, length = null) {
-    const b = this._entryBase(path);
-    const meta = this._meta;
-    const offset = meta[b + 1] * 0x100000000 + meta[b];
-    const entryLen = meta[b + 3];
-    const group = meta[b + 4];
-    const compressed = (meta[b + 5] & 1) !== 0;
+    const { offset, length: entryLen, group, compressed } = this._entryMeta(path);
 
     const sRaw = Math.trunc(Number(start) || 0);
     const s0 = Math.max(0, Math.min(entryLen, sRaw));
@@ -312,13 +313,7 @@ export class SSRAArchive {
   }
 
   async read(path) {
-    const b = this._entryBase(path);
-    const meta = this._meta;
-    const offset = meta[b + 1] * 0x100000000 + meta[b];
-    const stored = meta[b + 2];
-    const length = meta[b + 3];
-    const group = meta[b + 4];
-    const compressed = (meta[b + 5] & 1) !== 0;
+    const { offset, stored, length, group, compressed } = this._entryMeta(path);
     const want = compressed ? stored : length;
     const raw = await this._readSpansAsync(group, offset, offset + want, want, path, path);
     return this._inflate(compressed, length, raw, path);

@@ -46,8 +46,6 @@ export class AnimationState {
     /** Playback speed multiplier for every track. */
     this.speed = 1;
     this.listeners = [];
-    /** Seconds since the last `apply`, simulated by physics constraints then. */
-    this.physicsDelta = 0;
   }
 
   /**
@@ -66,11 +64,6 @@ export class AnimationState {
 
   notify(kind, entry, event) {
     for (const l of this.listeners) l[kind]?.(entry, event);
-  }
-
-  /** Base track: starts `name`, crossfading over `mix` seconds. Returns false if not found. */
-  play(sk, name, looping, mix = 0) {
-    return this.setAnimation(sk, 0, name, looping, mix) !== null;
   }
 
   /**
@@ -120,15 +113,6 @@ export class AnimationState {
     this.tracks = [];
   }
 
-  /** The base track's entry (kept for simple use: `state.current.time`). */
-  get current() {
-    return this.tracks[0] ?? null;
-  }
-
-  currentTime() {
-    return this.current ? this.current.time : null;
-  }
-
   replace(from, to) {
     // A fade that has not finished keeps fading out from the newest pose.
     if (from.previous) this.notify('end', from.previous);
@@ -141,11 +125,10 @@ export class AnimationState {
 
   /** Advances time by `dt` seconds, starting queued entries and firing events. */
   update(sk, dt) {
-    // Older signature: update(dt).
-    if (typeof sk === 'number') [sk, dt] = [null, sk];
     dt *= this.speed;
-    this.physicsDelta += dt;
-    for (const entry of [...this.tracks]) {
+    const tracks = this.tracks;
+    for (let i = 0; i < tracks.length; i++) {
+      const entry = tracks[i];
       if (!entry) continue;
       this.advance(sk, entry, dt);
       // Start the next queued entry once its time comes.
@@ -221,8 +204,6 @@ export class AnimationState {
   /** Resets `pose` to setup, applies every track in order and updates world transforms. */
   apply(sk, pose, updateWorld = true) {
     pose.reset(sk);
-    pose.physicsDelta = this.physicsDelta;
-    this.physicsDelta = 0;
     for (const entry of this.tracks) {
       if (!entry) continue;
       const layer = entry.track === 0 ? 1 : entry.alpha;

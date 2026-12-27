@@ -149,7 +149,6 @@ const CSB = (() => {
       if(ol && ol[0]) s.textShadow = `0 0 ${Math.max(1, ol[2] || 1)}px ${rgb(ol[1], ((ol[1] && ol[1][3]) ?? 255) / 255)}, 0 1px 2px #000a`;
       el.innerHTML = richText(n.text || "");
       // UILoader.procUserData: a Text's custom property "TEXT_KEY(key)" is replaced by the game string (B36-6d)
-      if(/MULTI_SCALE_AUTO\(true\)/.test(n.custom || "") && w > 0) el.dataset.fitw = w;   // shrinks to its box (autoFit)
       const tk = /TEXT_KEY\((\w+)\)/.exec(n.custom || "");
       if(tk){ el.dataset.tkey = tk[1]; el.dataset.orig = el.innerHTML; ctx.keys.push(el); }
     } else if(cls === "Panel"){
@@ -202,16 +201,6 @@ const CSB = (() => {
       el.style.translate = `${(el.dataset.name.toLowerCase() === "left" ? -ex : ex).toFixed(1)}px 0`;
     for(const el of stage.querySelectorAll('[data-name="fit"]')){ const sx = Math.max(1, bw / k / 1280); el.style.scale = `${sx.toFixed(4)} 1`; el.style.transformOrigin = "640px 360px"; }
   }
-  // MULTI_SCALE_AUTO: a text wider than its csb box is scaled down to fit; autoFit(root) does every marked text under root, fitText(el, w) one with an explicit width
-  function fitText(el, w){
-    if(!el || !(w > 0)) return;
-    if(el.dataset.tf0 === undefined) el.dataset.tf0 = el.style.transform || "";
-    el.style.transform = el.dataset.tf0;
-    // the factor goes inside the node's own transform (about its anchor); the separate `scale` property would act
-    // outside the anchor translate and move right-anchored texts
-    const ow = el.offsetWidth; if(ow > w + 0.5) el.style.transform = (el.dataset.tf0 + ` scale(${(w / ow).toFixed(4)})`).trim();
-  }
-  function autoFit(root){ for(const el of root.querySelectorAll("[data-fitw]")) fitText(el, +el.dataset.fitw); }
   function setButton(el, state){      // "normal" | "pressed" | "disabled"
     if(!el) return; const p = el.dataset[state] || el.dataset.normal; paint(el, p, null);
     el.style.pointerEvents = state === "disabled" ? "none" : "auto"; el.classList.toggle("dis", state === "disabled");

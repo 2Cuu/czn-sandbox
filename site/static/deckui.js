@@ -501,5 +501,5 @@ const DECKUI = (() => {
     if(selIdx != null && selIdx >= (member().cards || []).length) selIdx = null;
     paintNav(); paintMid(); paintDet();
   }
-  return {open, render, get sel(){ return selIdx; }, select(i){ selIdx = i; mode = null; tab = "card"; render(); }};
+  return {open, render};
 })();

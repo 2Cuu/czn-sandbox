@@ -4,9 +4,9 @@
 // Zero JSON serialization, zero JSON.parse(), integer bone/slot/IK indexing, and lazy
 // per-animation timeline decoding (only parses an animation when first played).
 
-import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.3.4';
-import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.3.4';
-import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.3.4';
+import { Skeleton, makeBone } from '../rigby/src/core/model.js?v=0.3.5';
+import { Animation, emptyBoneTimeline, emptySlotTimeline, makeKey } from '../rigby/src/core/animation.js?v=0.3.5';
+import { LINEAR, STEPPED } from '../rigby/src/core/curve.js?v=0.3.5';
 
 const td = new TextDecoder('utf-8');
 const TRANSFORM_MODES = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection'];
@@ -22,9 +22,6 @@ const DEF_COLORS = {
   point: [0xF1 / 255, 0xF1 / 255, 0, 1],
   clipping: [0xCE / 255, 0x3A / 255, 0x3A / 255, 1],
 };
-const BEZIER_STEP = 0.1;
-const BEZIER_A = 3 * BEZIER_STEP * BEZIER_STEP;
-const BEZIER_B = 6 * BEZIER_STEP * BEZIER_STEP * BEZIER_STEP;
 
 function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 function quantByte(v) { return Math.round(clamp01(v) * 255) / 255; }
@@ -40,23 +37,6 @@ function readCurveLutOrBezier(dv, curvesPos, cc, frameIdx) {
   const lut = new Float32Array(18);
   for (let j = 0; j < 18; j++) lut[j] = dv.getFloat32(off + 4 + j * 4, true);
   return { lut };
-}
-
-function readCurveBezierQuad(dv, curvesPos, cc, frameIdx) {
-  const start = frameIdx * 19;
-  if (start + 19 > cc) return null;
-  const off = curvesPos + start * 4;
-  const kind = dv.getFloat32(off, true);
-  if (kind === 1.0) return 'stepped';
-  if (kind !== 2.0) return null;
-  const x0 = dv.getFloat32(off + 4, true), y0 = dv.getFloat32(off + 8, true);
-  const x1 = dv.getFloat32(off + 12, true), y1 = dv.getFloat32(off + 16, true);
-  const x2 = dv.getFloat32(off + 20, true), y2 = dv.getFloat32(off + 24, true);
-  const ddfx = x1 - 2 * x0, dddfx = x2 - 3 * x1 + 3 * x0;
-  const ddfy = y1 - 2 * y0, dddfy = y2 - 3 * y1 + 3 * y0;
-  const ux = (dddfx / BEZIER_B - 1) / 3, vx = (ddfx - dddfx) / (2 * BEZIER_A);
-  const uy = (dddfy / BEZIER_B - 1) / 3, vy = (ddfy - dddfy) / (2 * BEZIER_A);
-  return [clamp01(-vx - ux), clamp01(-vy - uy), clamp01(-vx - 2 * ux), clamp01(-vy - 2 * uy)];
 }
 
 function readCstr(u8, base, end, rel, cache) {
@@ -121,7 +101,7 @@ function skipTimeline(dv, bufSize, pos, ttype, hdrVersion, slotCount) {
 function decodeAnimationInto(anim, ctx, startPos, timelineCount) {
   const { u8, dv, bufSize, strBase, strEnd, strCache, hdrVersion,
           boneIdToPos, slotIdToPos, slotCount, skinNames,
-          ikCount, transformNames, pathNames, attMeta, useLut } = ctx;
+          ikCount, transformNames, pathNames, attMeta } = ctx;
   const boneTlMap = new Map();
   const slotTlMap = new Map();
   const getBoneTl = (bPos) => {
@@ -134,12 +114,7 @@ function decodeAnimationInto(anim, ctx, startPos, timelineCount) {
     if (!tl) { tl = emptySlotTimeline(sPos); slotTlMap.set(sPos, tl); anim.slots.push(tl); }
     return tl;
   };
-  const readCurve = (curvesPos, cc, i) => {
-    if (useLut) return readCurveLutOrBezier(dv, curvesPos, cc, i);
-    const q = readCurveBezierQuad(dv, curvesPos, cc, i);
-    if (q === 'stepped') return STEPPED;
-    return q ? { bezier: q } : LINEAR;
-  };
+  const readCurve = (curvesPos, cc, i) => readCurveLutOrBezier(dv, curvesPos, cc, i);
 
   let pos = startPos;
   let maxKeyTime = 0;
@@ -409,10 +384,8 @@ function decodeAnimationInto(anim, ctx, startPos, timelineCount) {
             translateMix: dv.getFloat32(o + 8, true),
             scaleMix: dv.getFloat32(o + 12, true),
             shearMix: dv.getFloat32(o + 16, true),
+            curve: readCurve(curvesPos, cc, i),
           };
-          const q = readCurveBezierQuad(dv, curvesPos, cc, i);
-          if (q === 'stepped') fr.curve = 'stepped';
-          else if (q) { fr.curve = q[0]; fr.c2 = q[1]; fr.c3 = q[2]; fr.c4 = q[3]; }
           arr.push(fr);
         }
       } else if (ttype === 11 || ttype === 12 || ttype === 13) {
@@ -426,11 +399,12 @@ function decodeAnimationInto(anim, ctx, startPos, timelineCount) {
             const o = valsPos + i * 12;
             const t = dv.getFloat32(o, true);
             if (t > maxKeyTime) maxKeyTime = t;
-            const fr = { time: t, rotateMix: dv.getFloat32(o + 4, true), translateMix: dv.getFloat32(o + 8, true) };
-            const q = readCurveBezierQuad(dv, curvesPos, cc, i);
-            if (q === 'stepped') fr.curve = 'stepped';
-            else if (q) { fr.curve = q[0]; fr.c2 = q[1]; fr.c3 = q[2]; fr.c4 = q[3]; }
-            arr[i] = fr;
+            arr[i] = {
+              time: t,
+              rotateMix: dv.getFloat32(o + 4, true),
+              translateMix: dv.getFloat32(o + 8, true),
+              curve: readCurve(curvesPos, cc, i),
+            };
           }
           pc.mix = arr;
         } else {
@@ -441,11 +415,7 @@ function decodeAnimationInto(anim, ctx, startPos, timelineCount) {
             const o = valsPos + i * 8;
             const t = dv.getFloat32(o, true);
             if (t > maxKeyTime) maxKeyTime = t;
-            const fr = { time: t, [key]: dv.getFloat32(o + 4, true) };
-            const q = readCurveBezierQuad(dv, curvesPos, cc, i);
-            if (q === 'stepped') fr.curve = 'stepped';
-            else if (q) { fr.curve = q[0]; fr.c2 = q[1]; fr.c3 = q[2]; fr.c4 = q[3]; }
-            arr[i] = fr;
+            arr[i] = { time: t, [key]: dv.getFloat32(o + 4, true), curve: readCurve(curvesPos, cc, i) };
           }
           pc[key] = arr;
         }
@@ -533,7 +503,6 @@ function buildRigbyVertices(bones, verts, boneIdToPos, count) {
  */
 export function readScspBinary(input, opts = {}) {
   const lazy = opts.lazy !== false;
-  const useLut = opts.useLut !== false;
   const u8 = input instanceof Uint8Array
     ? input
     : (input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
@@ -1053,7 +1022,7 @@ export function readScspBinary(input, opts = {}) {
   const animCtx = {
     u8, dv, bufSize, strBase, strEnd, strCache, hdrVersion,
     boneIdToPos, slotIdToPos, slotCount, skinNames,
-    ikCount: sk.ik.length, transformNames, pathNames, attMeta, useLut,
+    ikCount: sk.ik.length, transformNames, pathNames, attMeta,
   };
   let pendingLazy = 0;
   if (pos + 2 <= bufSize) {

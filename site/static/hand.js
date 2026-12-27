@@ -600,6 +600,6 @@ const HAND = (() => {
     P.hidden = !P.hidden; P.el.classList.toggle("peek", P.hidden);
     if(P.win){ const hide = P.win.find("n_btn_hide"); if(hide) for(const e of hide.querySelectorAll(".csb-Text")) e.textContent = P.hidden ? "Show" : "Hide"; }
   }
-  return {sync, retarget, resize, step, setExternalLoop, key, cancel, el, cardTransform, openPicker, closePicker, refreshPicker, togglePeek, setLowered, loadLayout,
+  return {sync, retarget, resize, step, setExternalLoop, key, cancel, el, cardTransform, openPicker, closePicker, togglePeek, setLowered,
           get picker(){ return H.picker; }, get state(){ return H; }, ST};
 })();

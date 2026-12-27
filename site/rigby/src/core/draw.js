@@ -10,14 +10,15 @@
 //     // light: [r, g, b, a] tint; dark: [r, g, b] dark tint or null; blend: normal / additive / multiply / screen
 //   });
 
-import { regionPlacement } from './atlas.js?v=0.3.4';
-import { Clipper } from './clipping.js?v=0.3.4';
-import { Affine } from './math.js?v=0.3.4';
+import { regionPlacement } from './atlas.js?v=0.3.5';
+import { Clipper } from './clipping.js?v=0.3.5';
+import { Affine } from './math.js?v=0.3.5';
 
 export const QUAD = [0, 1, 2, 0, 2, 3];
 const DEFAULT_TINT = Object.freeze([1, 1, 1, 1]);
 const _tmpAff = new Affine();
-const identity = (u, v, out) => ((out[0] = u), (out[1] = v), out);
+const _tmpLight = [1, 1, 1, 1];
+const _tmpUv = [0, 0];
 
 /**
  * The texture entry of an atlas region: { tex, trim, map(u, v, out) }. `trim` is the packed part of
@@ -64,13 +65,6 @@ export function atlasLookup(atlas, textureOf) {
   return (name) => regions.get(name) ?? null;
 }
 
-/** A lookup for loose images (no atlas): `textures` maps image names to textures. */
-export function imageLookup(textures) {
-  const entries = new Map();
-  for (const [name, tex] of textures instanceof Map ? textures : Object.entries(textures)) entries.set(name, { tex, trim: [0, 0, 1, 1], map: identity });
-  return (name) => entries.get(name) ?? null;
-}
-
 /**
  * Walks every visible region and mesh of a posed skeleton in draw order, masked by clipping
  * attachments, and calls `emit(tex, blend, positions, uvs, triangles, light, dark)` for each.
@@ -80,7 +74,6 @@ export function imageLookup(textures) {
 export function drawSkeletonGeometry(sk, pose, lookup, emit, { tint = DEFAULT_TINT, skip = null, between = null } = {}) {
   let clipper = null;
   let clipEnd = null;
-  const uv = [0, 0];
   const order = pose.drawOrder;
   for (let oi = 0; oi < order.length; oi++) {
     const i = order[oi];
@@ -92,7 +85,7 @@ export function drawSkeletonGeometry(sk, pose, lookup, emit, { tint = DEFAULT_TI
       clipper = new Clipper(pose.worldVertices(sk, i, att));
       clipEnd = att.end === i ? null : (att.end ?? null); // ending at its own slot means: to the end
     } else if (att && (type === 'region' || type === 'mesh' || type === 'linkedmesh') && (!skip || !skip(i, att))) {
-      attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, emit);
+      attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, _tmpUv, emit);
     }
     if (clipper && clipEnd === i) clipper = null;
   }
@@ -101,11 +94,16 @@ export function drawSkeletonGeometry(sk, pose, lookup, emit, { tint = DEFAULT_TI
 function attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, emit) {
   const source = type === 'region' ? att : sk.meshSource(i, att);
   if (!source) return;
-  const entry = lookup(pose.imageOf(i, type === 'mesh' ? source : att));
+  const target = type === 'mesh' ? source : att;
+  const entry = lookup(target.image ?? target.name);
   if (!entry) return;
   const c = pose.color[i];
   const ac = att.color ?? DEFAULT_TINT;
-  const light = [c[0] * ac[0] * tint[0], c[1] * ac[1] * tint[1], c[2] * ac[2] * tint[2], c[3] * ac[3] * tint[3]];
+  const light = _tmpLight;
+  light[0] = c[0] * ac[0] * tint[0];
+  light[1] = c[1] * ac[1] * tint[1];
+  light[2] = c[2] * ac[2] * tint[2];
+  light[3] = c[3] * ac[3] * tint[3];
   const dark = pose.dark[i];
   const blend = sk.slots[i].blend ?? 'normal';
   let positions;

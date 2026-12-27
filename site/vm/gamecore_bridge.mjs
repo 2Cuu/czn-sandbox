@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.4";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.4";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.4";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.4";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.4";
-import { runReplaySummary } from "./replay.mjs?v=0.3.4";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.4";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.4";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.5";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.5";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.5";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.5";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.5";
+import { runReplaySummary } from "./replay.mjs?v=0.3.5";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.5";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.5";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -190,7 +190,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.4";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.5";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -936,8 +936,9 @@ export class GamecoreBridge {
   }
 
   _buildStarterDeck(charResId) {
+    const re = new RegExp(`^c_${charResId}_srt\\d+$`);
     const cards = this.db.getAllRows("card")
-      .filter((c) => new RegExp(`^c_${charResId}_srt\\d+$`).test(c.id))
+      .filter((c) => re.test(c.id))
       .sort((a, b) => a.id.localeCompare(b.id));
     const deck = [];
     for (const c of cards) {
@@ -1288,19 +1289,8 @@ export class GamecoreBridge {
     return Number(pool[0].id);
   }
 
-  _epEntryView(entry, slot) {
-    if (!entry || typeof entry !== "object") return { slot, empty: true };
+  _resolveEpEntryState(entry, card, row, meta, isPartner, shortEpMsg = false) {
     const b = this.wt?.battle;
-    const meta = entry.ui_meta && typeof entry.ui_meta === "object" ? entry.ui_meta : {};
-    const card = entry.skill || entry.card || b?.cardMap?.[entry.card_id] || b?.cardMap?.[entry.id] || null;
-    const resId = String(entry.card_res_id ?? entry.res_id ?? card?.res_id ?? "");
-    if (!resId) return { slot, empty: true };
-    const row = this.db.get("card", resId) || {};
-    const isPartner = Boolean(entry.isPartner ?? card?.is_partner_skill ?? (String(meta.kind ?? entry.kind ?? "") === "partner"));
-    const ownerVm = isPartner ? Number(entry.char_id) - 3 : Number(entry.char_id);
-    const owner = String(meta.owner ?? entry.owner ?? this.charVmToUi.get(ownerVm) ?? "");
-    const kind = String(meta.kind ?? entry.kind ?? (isPartner ? "partner" : "ego"));
-    const partner = String(meta.partner ?? entry.partner ?? "");
     const bp = this.mods?.BattleProc?.getInstance?.();
 
     let costRaw = Number(entry.origin_cost ?? card?.origin_cost ?? card?.cost_result ?? card?.cost ?? row.cost ?? 0) * 100;
@@ -1324,7 +1314,24 @@ export class GamecoreBridge {
       } catch { /* ignore */ }
     }
     if (!blocked && meta.blocked && !/^needs\b/i.test(String(meta.blocked))) blocked = String(meta.blocked);
-    if (!blocked && Number(b?.ep ?? 0) + 1e-8 < costRaw) blocked = `needs ${cost} Ego Points`;
+    if (!blocked && Number(b?.ep ?? 0) + 1e-8 < costRaw) blocked = shortEpMsg ? "ep" : `needs ${cost} Ego Points`;
+    return { cost, blocked };
+  }
+
+  _epEntryView(entry, slot) {
+    if (!entry || typeof entry !== "object") return { slot, empty: true };
+    const b = this.wt?.battle;
+    const meta = entry.ui_meta && typeof entry.ui_meta === "object" ? entry.ui_meta : {};
+    const card = entry.skill || entry.card || b?.cardMap?.[entry.card_id] || b?.cardMap?.[entry.id] || null;
+    const resId = String(entry.card_res_id ?? entry.res_id ?? card?.res_id ?? "");
+    if (!resId) return { slot, empty: true };
+    const row = this.db.get("card", resId) || {};
+    const isPartner = Boolean(entry.isPartner ?? card?.is_partner_skill ?? (String(meta.kind ?? entry.kind ?? "") === "partner"));
+    const ownerVm = isPartner ? Number(entry.char_id) - 3 : Number(entry.char_id);
+    const owner = String(meta.owner ?? entry.owner ?? this.charVmToUi.get(ownerVm) ?? "");
+    const kind = String(meta.kind ?? entry.kind ?? (isPartner ? "partner" : "ego"));
+    const partner = String(meta.partner ?? entry.partner ?? "");
+    const { cost, blocked } = this._resolveEpEntryState(entry, card, row, meta, isPartner, false);
 
     const tgtType = String(row.target_for_ui || "TARGET_NONE");
     const target = this._needsMonsterTarget(tgtType);
@@ -1378,29 +1385,7 @@ export class GamecoreBridge {
     const meta = (slot < 3 ? this.spec?.ep_slots?.[slot] : null) || {};
     const row = this.db.get("card", resId) || {};
     const isPartner = Boolean(entry.isPartner ?? card?.is_partner_skill ?? (String(meta.kind ?? entry.kind ?? "") === "partner"));
-    const bp = this.mods?.BattleProc?.getInstance?.();
-
-    let costRaw = Number(entry.origin_cost ?? card?.origin_cost ?? card?.cost_result ?? card?.cost ?? row.cost ?? 0) * 100;
-    if (!Number.isFinite(costRaw) || costRaw < 0) costRaw = Number(meta.cost ?? row.cost ?? 0) * 100;
-    try {
-      const vmCost = bp?.getEpSkillCost?.(this.wt, entry, false);
-      if (Number.isFinite(Number(vmCost))) costRaw = Number(vmCost);
-    } catch { /* fallback */ }
-
-    let blocked = "";
-    try {
-      const why = bp?.getEpSkillBanReason?.(this.wt, entry);
-      if (why) blocked = String(why);
-    } catch { /* fallback */ }
-    if (!blocked && !isPartner && this.wt?.battle_stage_worktable) {
-      try {
-        if (this.mods?.StressProc?.isCollapseOnCharacterByID?.(this.wt.battle_stage_worktable, Number(entry.char_id))) {
-          blocked = "collapsed";
-        }
-      } catch { /* ignore */ }
-    }
-    if (!blocked && meta.blocked && !/^needs\b/i.test(String(meta.blocked))) blocked = String(meta.blocked);
-    if (!blocked && Number(b.ep ?? 0) + 1e-8 < costRaw) blocked = "ep";
+    const { blocked } = this._resolveEpEntryState(entry, card, row, meta, isPartner, true);
     const epCid = Number(entry.card_id ?? entry.id ?? card?.id);
     return { empty: false, blocked, card_id: resId, card_uid: Number.isFinite(epCid) ? epCid : null };
   }
@@ -2699,16 +2684,8 @@ export class GamecoreBridge {
         const cardObj = wt.battle.cardMap[cardId];
         if (!cardObj) throw Object.assign(new Error(`Card #${cardId} not found`), { _vmUntouched: true });
 
-        let targetVmId = -1;
-        if (action.target != null && action.target !== "") {
-          targetVmId = this.monUiToVm.get(String(action.target))
-            ?? this.charUiToVm.get(String(action.target))
-            ?? Number(action.target);
-        }
-        if (!Number.isFinite(targetVmId) || targetVmId < 0) {
-          const cRow = this.db.get("card", cardObj.res_id) || {};
-          targetVmId = this._defaultMonsterTargetVm(wt, cardId, cRow.target_for_ui);
-        }
+        const cRow = this.db.get("card", cardObj.res_id) || {};
+        const targetVmId = this._resolveActionTargetVm(wt, action.target, cardId, cRow.target_for_ui);
 
         const cardResId = cardObj?.res_id || "";
         const ownerUi = this.charVmToUi.get(Number(cardObj?.char_id)) || "c0";
@@ -2793,18 +2770,10 @@ export class GamecoreBridge {
 
         const ownerVm = Number(entry.char_id);
         if (!Number.isFinite(ownerVm)) throw Object.assign(new Error(`Ego slot ${slot} has no valid owner`), { _vmUntouched: true });
-        let targetVmId = -1;
-        if (action.target != null && action.target !== "") {
-          targetVmId = this.monUiToVm.get(String(action.target))
-            ?? this.charUiToVm.get(String(action.target))
-            ?? Number(action.target);
-        }
         const resId = String(entry.card_res_id ?? entry.res_id ?? entry.skill?.res_id ?? entry.card?.res_id ?? "");
-        if (!Number.isFinite(targetVmId) || targetVmId < 0) {
-          const epCid = Number(entry.card_id ?? entry.id);
-          const epTgtType = String((resId ? this.db.get("card", resId)?.target_for_ui : null) || "TARGET_NONE");
-          targetVmId = this._defaultMonsterTargetVm(wt, epCid, epTgtType);
-        }
+        const epCid = Number(entry.card_id ?? entry.id);
+        const epTgtType = String((resId ? this.db.get("card", resId)?.target_for_ui : null) || "TARGET_NONE");
+        const targetVmId = this._resolveActionTargetVm(wt, action.target, epCid, epTgtType);
 
         const entryView = this._epEntryView(entry, slot);
         const cardUid = [entry.card_id, entry.id, entry.skill?.id, entry.card?.id]
@@ -4508,11 +4477,21 @@ export class GamecoreBridge {
     return base;
   }
 
-  _replayCardView(cardId, inHand = true) {
+  _resolveActionTargetVm(wt, rawTarget, cardId, tgtType) {
+    let targetVmId = -1;
+    if (rawTarget != null && rawTarget !== "") {
+      targetVmId = this.monUiToVm.get(String(rawTarget))
+        ?? this.charUiToVm.get(String(rawTarget))
+        ?? Number(rawTarget);
+    }
+    if (!Number.isFinite(targetVmId) || targetVmId < 0) {
+      targetVmId = this._defaultMonsterTargetVm(wt, cardId, tgtType);
+    }
+    return targetVmId;
+  }
+
+  _cardCoreView(c, row, inHand) {
     const b = this.wt.battle;
-    const c = b.cardMap[cardId];
-    if (!c) return null;
-    const row = this.db.get("card", c.res_id) || {};
     const ownerUi = this.charVmToUi.get(Number(c.char_id))
       || this.charVmToUi.get(Number(c.cook_owner_char_id))
       || this.charVmToUi.get(1)
@@ -4525,28 +4504,36 @@ export class GamecoreBridge {
       ? Boolean(this.wt.isCardAvailable(Number(c.id)))
       : !Boolean(c.unusable || c.banned);
     const isPlayable = Boolean(isAvailable && !hasUnplayable && !c.unusable && !c.banned);
+    // Native wt.checkCards() sets c.available = false on hand cards that cannot be played (including AP checks),
+    // while leaving it unset/true for cards with native under-energy cast rules (e.g. Haru E2+ Anchor Shot).
     const costOk = inHand ? (c.available !== false) : (cost <= Number(b.energy ?? 0) || baseCost < 0);
     const playable = !this.result && isPlayable && c.available !== false && costOk;
-
     const sparks = [];
-    const pushSpark = (v) => {
+    const pushSpark = (arr, v) => {
       if (v == null) return;
       const str = String(v).trim();
-      if (str && !/^none$/i.test(str) && !sparks.includes(str)) sparks.push(str);
+      if (str && !/^none$/i.test(str) && !arr.includes(str)) arr.push(str);
     };
     if (c.r_spark && typeof c.r_spark === "object") {
-      if (c.r_spark.category === "CATEGORY_PUBLIC") pushSpark(c.r_spark.res_id);
-      pushSpark(c.r_spark.god_r_spark_res_id);
+      if (c.r_spark.category === "CATEGORY_PUBLIC") pushSpark(sparks, c.r_spark.res_id);
+      pushSpark(sparks, c.r_spark.god_r_spark_res_id);
     }
     if (Array.isArray(c.support_r_spark)) {
-      for (const sr of c.support_r_spark) pushSpark(sr && typeof sr === "object" ? sr.res_id : sr);
+      for (const sr of c.support_r_spark) pushSpark(sparks, sr && typeof sr === "object" ? sr.res_id : sr);
     } else if (c.support_r_spark && typeof c.support_r_spark === "object") {
-      pushSpark(c.support_r_spark.res_id);
+      pushSpark(sparks, c.support_r_spark.res_id);
     }
     if (Array.isArray(c.partner_support_r_spark_res_ids)) {
-      for (const sr of c.partner_support_r_spark_res_ids) pushSpark(sr);
+      for (const sr of c.partner_support_r_spark_res_ids) pushSpark(sparks, sr);
     }
+    return { ownerUi, cost, baseCost, liveTalents, isPlayable, playable, sparks, pushSpark };
+  }
 
+  _replayCardView(cardId, inHand = true) {
+    const c = this.wt.battle.cardMap[cardId];
+    if (!c) return null;
+    const row = this.db.get("card", c.res_id) || {};
+    const { ownerUi, cost, playable, sparks } = this._cardCoreView(c, row, inHand);
     return {
       uid: Number(c.id),
       card_id: String(c.res_id),
@@ -4563,53 +4550,17 @@ export class GamecoreBridge {
     const c = b.cardMap[cardId];
     if (!c) return null;
     const row = this.db.get("card", c.res_id) || {};
-    const ownerUi = this.charVmToUi.get(Number(c.char_id))
-      || this.charVmToUi.get(Number(c.cook_owner_char_id))
-      || this.charVmToUi.get(1)
-      || "c0";
-    const cost = Number(c.cost_result ?? c.cost ?? row.cost ?? 0);
-    const baseCost = this._cardBaseCost(c, row, cost);
+    const inHand = viewCtx?.handSet
+      ? viewCtx.handSet.has(Number(c.id))
+      : (Array.isArray(b.deck_info?.hand) && b.deck_info.hand.includes(Number(c.id)));
+    const { ownerUi, cost, baseCost, liveTalents, isPlayable, playable, sparks, pushSpark: _pushSpark } = this._cardCoreView(c, row, inHand);
     // CRITICAL: card.db uses `target_for_ui` (e.g. TARGET_SELECTED_MONSTER vs TARGET_NONE)
     const tgtType = String(row.target_for_ui || "TARGET_NONE");
     const needsTarget = this._needsMonsterTarget(tgtType);
     const aliveMons = needsTarget
       ? (viewCtx?.aliveMons ? viewCtx.aliveMons.slice() : b.monsters.filter((m) => this._isMonAlive(m)).map((m) => this.monVmToUi.get(Number(m.id))))
       : [];
-    const liveTalents = this._cardTalents(c, row);
-
-    const hasUnplayable = liveTalents.includes("TALENT_UNPLAYABLE");
-    const isAvailable = typeof this.wt?.isCardAvailable === "function"
-      ? Boolean(this.wt.isCardAvailable(Number(c.id)))
-      : !Boolean(c.unusable || c.banned);
-    const isPlayable = Boolean(isAvailable && !hasUnplayable && !c.unusable && !c.banned);
     const unplayable = !isPlayable;
-    const inHand = viewCtx?.handSet
-      ? viewCtx.handSet.has(Number(c.id))
-      : (Array.isArray(b.deck_info?.hand) && b.deck_info.hand.includes(Number(c.id)));
-    // Native wt.checkCards() sets c.available = false on hand cards that cannot be played (including AP checks),
-    // while leaving it unset/true for cards with native under-energy cast rules (e.g. Haru E2+ Anchor Shot).
-    const costOk = inHand ? (c.available !== false) : (cost <= Number(b.energy ?? 0) || baseCost < 0);
-    const playable = !this.result && isPlayable && c.available !== false && costOk;
-
-    const _validSparkId = (v) => {
-      if (v == null) return "";
-      const str = String(v).trim();
-      return (!str || /^none$/i.test(str)) ? "" : str;
-    };
-    const sparks = [];
-    const _pushSpark = (arr, v) => { const sv = _validSparkId(v); if (sv && !arr.includes(sv)) arr.push(sv); };
-    if (c.r_spark && typeof c.r_spark === "object") {
-      if (c.r_spark.category === "CATEGORY_PUBLIC") _pushSpark(sparks, c.r_spark.res_id);
-      _pushSpark(sparks, c.r_spark.god_r_spark_res_id);
-    }
-    if (Array.isArray(c.support_r_spark)) {
-      for (const sr of c.support_r_spark) _pushSpark(sparks, sr && typeof sr === "object" ? sr.res_id : sr);
-    } else if (c.support_r_spark && typeof c.support_r_spark === "object") {
-      _pushSpark(sparks, c.support_r_spark.res_id);
-    }
-    if (Array.isArray(c.partner_support_r_spark_res_ids)) {
-      for (const sr of c.partner_support_r_spark_res_ids) _pushSpark(sparks, sr);
-    }
     const ldOriginSparks = [];
     if (c.light_dark_origin_r_spark && typeof c.light_dark_origin_r_spark === "object") {
       if (c.light_dark_origin_r_spark.category === "CATEGORY_PUBLIC") {
@@ -5985,6 +5936,10 @@ export class GamecoreBridge {
       "vm", "mods", "db", "archive", "rawStore", "masterKey", "text", "irCache", "ready", "build", "roTable", "wasm", "_critState",
       "_csNameCache", "_waveCompByKey", "_synthBattleIds", "_statusListCache",
       "_sepInst", "_cpInst", "_cspInst", "_tooltipCtx", "_tooltipAccessLog",
+      "jbinBlobs", "_jbinFiltered", "_jbinPath", "_totalJbinFiles", "jbinArch",
+      "_lbTooltipCsChanges", "_lbTooltipCsChangesVm", "_CardProc", "_maxStress",
+      "debug", "expectedBuild", "buildMismatch", "_undoMax", "_undoRecentFull", "_undoKeyframeStride",
+      "_previewCache", "_previewCacheKey",
     ]);
     for (const k of Object.keys(this)) {
       if (skip.has(k)) continue;
@@ -6017,6 +5972,8 @@ export class GamecoreBridge {
       if (k === "_critStateSnap") continue;
       this[k] = v;
     }
+    if (this._previewCache) this._previewCache.clear();
+    this._previewCacheKey = "";
     if (this._critState && cs) {
       this._critState.mode = cs.mode;
       this._critState.depth = 0;

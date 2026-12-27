@@ -93,7 +93,6 @@ header .sp{flex:1}
 #board{position:relative;overflow:hidden;background:#0b0f18;user-select:none}
 #stage,#overlay{position:absolute;inset:0;width:100%;height:100%;display:block}
 #overlay{pointer-events:none;z-index:19}
-#pfx{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none}   /* B86 screen filters */
 #hud{position:absolute;inset:0;z-index:10;pointer-events:none}
 #cutin{position:absolute;inset:0;z-index:45;pointer-events:none;overflow:hidden;display:none}
 #cutin img{position:absolute;left:50%;top:50%;height:100%;transform:translate(-50%,-50%)}
@@ -145,30 +144,14 @@ body.busy #ghud .csb-Button{cursor:default}
 .mhud .sub{width:24px;height:24px;display:grid;place-items:center;filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 1px 1px #000)}
 .mhud .sub img{width:24px;height:24px}
 .mhud .mtop .cdbox{display:contents} .mhud .mtop .dia{order:0} .mhud .mtop .ico{order:2}
-.mhud .ten{height:4px;background:#0009;transform:skewX(-25deg);position:relative;overflow:hidden;margin-top:1px}
-.mhud .ten i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#b99cff,#e6d6ff)}
-.mhud .ten.broken{outline:1px solid #ff6a6a}
-.mhud .weak{display:flex;gap:4px;margin-top:2px;font:700 9px/1.2 sans-serif;letter-spacing:.3px;white-space:nowrap}
-.mhud .weak span{padding:1px 4px;border-radius:3px;background:#0009;color:#e6d6ff;border:1px solid #fff3}
-.mhud .weak .ego-RED{color:#ff8a7a;border-color:#ff8a7a88}.mhud .weak .ego-ORANGE{color:#ffb35c;border-color:#ffb35c88}
-.mhud .weak .ego-GREEN{color:#8be38b;border-color:#8be38b88}.mhud .weak .ego-BLUE{color:#7fb6ff;border-color:#7fb6ff88}
-.mhud .weak .ego-PURPLE{color:#c79bff;border-color:#c79bff88}
 .mhud .ico{width:24px;height:24px;transform:rotate(45deg);background:#2b3550;border:1.5px solid #ffffffaa;display:flex;align-items:center;justify-content:center;font-size:11px}
 .mhud .ico span{transform:rotate(-45deg)}
 .mhud .ico.atk{background:#3b2b3a} .mhud .ico.buff{background:#24402f}
-.mhud .num{color:#7dffb0;font-weight:800;font-size:12px;text-align:center;text-shadow:0 1px 2px #000;line-height:12px}
-.mhud .num.dummy{color:#ffd36b}
-.mhud .hpb{height:9px;background:#000c;border:1px solid #ffffff55;transform:skewX(-25deg);position:relative;overflow:hidden}
-.mhud .hpb i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(180deg,#ff9bb8,#e0507f);transition:width calc(.4s / var(--spd, 1))}
-.mhud .hpb s{position:absolute;right:0;top:0;bottom:0;background:#9cc8ff}
-.mhud .hpb u{position:absolute;top:0;bottom:0;background:#fff;animation:pvb .8s ease-in-out infinite alternate;text-decoration:none}
-@keyframes pvb{from{opacity:.25}to{opacity:.9}}
 .mhud .pv{font:900 17px/1 system-ui,sans-serif;color:#ff5d5d;text-shadow:0 0 3px #000,0 1px 2px #000;text-align:center;margin-bottom:2px;white-space:nowrap}
 .mhud .pv small{font-size:11px;color:#ffd1d1;font-weight:700}
 .mhud .pv .leth{background:#c41e1e;color:#fff;padding:0 4px;border-radius:3px;font-size:10px;vertical-align:2px}
 .mhud .pv.kill{color:#ff2e2e} .mhud .pv.te{color:#c98bff}
 .up{color:#6dff8e!important;font-weight:800} .down{color:#ff7a7a!important;font-weight:800} .sky{color:#7fd8ff!important;font-weight:800}
-.mhud .intent{font-size:10px;color:#ffd9e4;text-align:center;white-space:nowrap;text-shadow:0 1px 2px #000;margin-top:1px}
 .mchip{font-size:9.5px;background:#000b;border:1px solid #ffffff33;border-radius:7px;padding:0 5px;color:#ddd;white-space:nowrap}
 .mchip.debuff{border-color:#ff6b6b88;color:#ffc2c2}
 .sico{position:relative;display:inline-block;width:22px;height:22px;border-radius:5px;background:radial-gradient(#2a3a5a,#0d1424);border:1px solid #7fb0ff88;box-shadow:0 0 3px #000}
@@ -378,8 +361,8 @@ body.busy #endturn{filter:grayscale(.8) brightness(.7)}
 #board.cutting #cardglow,#board.hudoff #cardglow,#board.slideout #cardglow{opacity:0}
 /* B110 (EV-254): Linked cards' connection lines (CardConnectEffect, z -50001 in the hand layer = behind every card and
    its outline glow): before #cardglow in the page, same z */
-#cardlink,#cardlink2d{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:19;transition:opacity .2s}
-#board.cutting #cardlink,#board.hudoff #cardlink,#board.slideout #cardlink,#board.cutting #cardlink2d,#board.hudoff #cardlink2d,#board.slideout #cardlink2d{opacity:0}
+#cardlink2d{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:19;transition:opacity .2s}
+#board.cutting #cardlink2d,#board.hudoff #cardlink2d,#board.slideout #cardlink2d{opacity:0}
 /* B57 (EV-197): animated card faces (held card) on their own canvas, after #cardglow in the page = above the outline glow,
    below the hand (#handwrap z 20). On #overlay (z 19, before #cardglow) the glow's card-sized inner light covered the art */
 #cardface{position:absolute;left:0;top:0;pointer-events:none;z-index:9999;will-change:transform}

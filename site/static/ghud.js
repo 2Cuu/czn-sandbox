@@ -178,5 +178,5 @@ const GHUD = (() => {
       }
     }
   }
-  return {init, fit, update, slotEl, bindSlots, get ok(){ return G.ok; }, G};
+  return {init, fit, update, slotEl, bindSlots, get ok(){ return G.ok; }};
 })();

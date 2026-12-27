@@ -659,5 +659,5 @@ const PIECEUI = (() => {
     if(prof && prof.auto_summary) advAutoSummary = prof.auto_summary;
     if(prof && prof.mode === "auto") seedAdvFromProfile(prof);
   }
-  return {open, render, stats, setRecNote, getAdvOpts, getImpPayload, setImpResult, refreshSheet, get sel(){ return sel; }, pick};
+  return {open, render, stats, setRecNote, getAdvOpts, getImpPayload, setImpResult, refreshSheet};
 })();

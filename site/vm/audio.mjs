@@ -846,19 +846,22 @@ export class AudioEngine {
     if (!this.installed(path)) { this._fsbMeta.set(name, null); return null; }
     const e = this.ar.entries.get(path);
     let meta = null;
+    const buildMeta = (buf, bufOff, fsbOff, totalLen, shdr, ntab, dsz, hdrSize) => {
+      const fsb = parseFsb5(buf, bufOff, { namesOnly: true });
+      const dataBase = fsbOff + hdrSize + shdr + ntab;
+      return { fsbOff, mode: fsb.mode, dataBase, dataLimit: Math.min(totalLen - dataBase, dsz), samples: fsb.samples };
+    };
+    const readFsbHeader = (buf, off) => {
+      const dv = new DataView(buf.buffer, buf.byteOffset + off, Math.min(64, buf.byteLength - off));
+      const ver = dv.getUint32(4, true);
+      return [dv.getUint32(12, true), dv.getUint32(16, true), dv.getUint32(20, true), ver === 0 ? 64 : 60];
+    };
     try {
       if (knownFull) {
         const fsbOff = knownFsbOff >= 0 ? knownFsbOff : findFourCC(knownFull, 0x46, 0x53, 0x42, 0x35);
         if (fsbOff >= 0) {
-          const dv = new DataView(knownFull.buffer, knownFull.byteOffset + fsbOff);
-          const ver = dv.getUint32(4, true);
-          const shdr = dv.getUint32(12, true);
-          const ntab = dv.getUint32(16, true);
-          const dsz = dv.getUint32(20, true);
-          const hdrSize = ver === 0 ? 64 : 60;
-          const fsb = parseFsb5(knownFull, fsbOff, { namesOnly: true });
-          const dataBase = fsbOff + hdrSize + shdr + ntab;
-          meta = { fsbOff, mode: fsb.mode, dataBase, dataLimit: Math.min(knownFull.length - dataBase, dsz), samples: fsb.samples };
+          const [shdr, ntab, dsz, hdrSize] = readFsbHeader(knownFull, fsbOff);
+          meta = buildMeta(knownFull, fsbOff, fsbOff, knownFull.length, shdr, ntab, dsz, hdrSize);
         }
       } else if (!e.compressed && typeof this.ar.readRange === 'function') {
         let fsbOff = knownFsbOff;
@@ -872,17 +875,9 @@ export class AudioEngine {
         }
         if (fsbOff >= 0 && fsbOff + 60 <= e.length) {
           const fhdr = await this.ar.readRange(path, fsbOff, Math.min(64, e.length - fsbOff));
-          const dv = new DataView(fhdr.buffer, fhdr.byteOffset, fhdr.byteLength);
-          const ver = dv.getUint32(4, true);
-          const shdr = dv.getUint32(12, true);
-          const ntab = dv.getUint32(16, true);
-          const dsz = dv.getUint32(20, true);
-          const hdrSize = ver === 0 ? 64 : 60;
-          const dirLen = hdrSize + shdr + ntab;
-          const dirBuf = await this.ar.readRange(path, fsbOff, dirLen);
-          const fsb = parseFsb5(dirBuf, 0, { namesOnly: true });
-          const dataBase = fsbOff + dirLen;
-          meta = { fsbOff, mode: fsb.mode, dataBase, dataLimit: Math.min(e.length - dataBase, dsz), samples: fsb.samples };
+          const [shdr, ntab, dsz, hdrSize] = readFsbHeader(fhdr, 0);
+          const dirBuf = await this.ar.readRange(path, fsbOff, hdrSize + shdr + ntab);
+          meta = buildMeta(dirBuf, 0, fsbOff, e.length, shdr, ntab, dsz, hdrSize);
         }
       } else {
         const full = await this.ar.read(path);
