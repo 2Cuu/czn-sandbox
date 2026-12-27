@@ -2,9 +2,9 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.3.2';
-import { desireCard, desireDefault } from './describe.mjs?v=0.3.2';
-import { ownCardBases } from './setup_spec.mjs?v=0.3.2';
+import { lst } from './catalog.mjs?v=0.3.3';
+import { DESIRE_TALENTS, desireCard, desireDefault } from './describe.mjs?v=0.3.3';
+import { FAINT_CAP, ownCardBases } from './setup_spec.mjs?v=0.3.3';
 
 const ENC = new TextEncoder();
 const DEC_STRICT = new TextDecoder('utf-8', { fatal: true });
@@ -23,13 +23,12 @@ const COMPRESS_DICT = ENC.encode(
   'card_c__srt1_srt2_srt3_srt4_uni1_uni2_uni3_uni4_rsp1_rsp2_rsp3_rsp4_rsp5_lbk_pot_eps_col_col2'
 );
 const REPLICATION = 'TALENT_REPLICATION';
-const DESIRE_TALENTS = ['TALENT_EXPLORATION', 'TALENT_CONTROL', 'TALENT_POSSESSION', 'TALENT_SURVIVAL'];
 
 export class DeckCodeError extends Error {
   constructor(msg) { super(msg); this.name = 'DeckCodeError'; }
 }
 
-// ---- fflate 0.8.2 tables (shared by deflate + inflate) ----
+// ---- fflate 0.8.2 tables (shared by deflate + inflate, lazily built on first encode/decode) ----
 const FLEB = new Uint8Array([0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0,0,0,0]);
 const FDEB = new Uint8Array([0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,0,0]);
 const CLIM = new Uint8Array([16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]);
@@ -47,17 +46,8 @@ function freb(eb, start) {
   return [b, r];
 }
 
-const [FL, REVFL] = freb(FLEB, 2);
-FL[28] = 258; REVFL[258] = 28;
-const [FD, REVFD] = freb(FDEB, 0);
-
-const REV = new Uint16Array(32768);
-for (let i = 0; i < 32768; i++) {
-  let x = ((i & 0xAAAA) >> 1) | ((i & 0x5555) << 1);
-  x = ((x & 0xCCCC) >> 2) | ((x & 0x3333) << 2);
-  x = ((x & 0xF0F0) >> 4) | ((x & 0x0F0F) << 4);
-  REV[i] = (((x & 0xFF00) >> 8) | ((x & 0x00FF) << 8)) >> 1;
-}
+let FL, REVFL, FD, REVFD, REV, FLT, FDT, FLM, FLRM, FDM, FDRM;
+let _tablesReady = false;
 
 function hmap(cd, mb, rev) {
   const s = cd.length, l = new Uint16Array(mb);
@@ -82,14 +72,28 @@ function hmap(cd, mb, rev) {
   return co;
 }
 
-const FLT = new Uint8Array(288);
-for (let i = 0; i < 144; i++) FLT[i] = 8;
-for (let i = 144; i < 256; i++) FLT[i] = 9;
-for (let i = 256; i < 280; i++) FLT[i] = 7;
-for (let i = 280; i < 288; i++) FLT[i] = 8;
-const FDT = new Uint8Array(32).fill(5);
-const FLM = hmap(FLT, 9, 0), FLRM = hmap(FLT, 9, 1);
-const FDM = hmap(FDT, 5, 0), FDRM = hmap(FDT, 5, 1);
+function ensureDeflateTables() {
+  if (_tablesReady) return;
+  [FL, REVFL] = freb(FLEB, 2);
+  FL[28] = 258; REVFL[258] = 28;
+  [FD, REVFD] = freb(FDEB, 0);
+  REV = new Uint16Array(32768);
+  for (let i = 0; i < 32768; i++) {
+    let x = ((i & 0xAAAA) >> 1) | ((i & 0x5555) << 1);
+    x = ((x & 0xCCCC) >> 2) | ((x & 0x3333) << 2);
+    x = ((x & 0xF0F0) >> 4) | ((x & 0x0F0F) << 4);
+    REV[i] = (((x & 0xFF00) >> 8) | ((x & 0x00FF) << 8)) >> 1;
+  }
+  FLT = new Uint8Array(288);
+  for (let i = 0; i < 144; i++) FLT[i] = 8;
+  for (let i = 144; i < 256; i++) FLT[i] = 9;
+  for (let i = 256; i < 280; i++) FLT[i] = 7;
+  for (let i = 280; i < 288; i++) FLT[i] = 8;
+  FDT = new Uint8Array(32).fill(5);
+  FLM = hmap(FLT, 9, 0); FLRM = hmap(FLT, 9, 1);
+  FDM = hmap(FDT, 5, 0); FDRM = hmap(FDT, 5, 1);
+  _tablesReady = true;
+}
 
 // ---- Byte-exact fflate 0.8.2 deflateSync ----
 const shft = p => (p + 7) >> 3;
@@ -222,6 +226,7 @@ function wblk(dat, out, final, syms, lf, df, eb, li, bs, bl, p) {
 const DEO = [65540, 131080, 131088, 131104, 262176, 1048704, 1048832, 2114560, 2117632];
 
 function deflateSync(input, dict = null, level = 6) {
+  ensureDeflateTables();
   let dat = input instanceof Uint8Array ? input : new Uint8Array(input);
   let wi = 0;
   if (dict && dict.length) {
@@ -286,6 +291,7 @@ function deflateSync(input, dict = null, level = 6) {
 
 // ---- RFC 1951 raw INFLATE with preset dictionary ----
 function inflateSync(dat, dict = null, maxOut = MAX_BODY) {
+  ensureDeflateTables();
   const sl = dat.length, dl = dict ? dict.length : 0;
   const buf = new Uint8Array(dl + maxOut + 1);
   if (dl) buf.set(dict, 0);
@@ -397,9 +403,11 @@ function xorStream(data) {
   return out;
 }
 function b64urlEncode(bytes) {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    parts.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, bytes.length))));
+  }
+  return btoa(parts.join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 function b64urlDecode(str) {
   const s = str.replaceAll('-', '+').replaceAll('_', '/');
@@ -589,6 +597,16 @@ export function toCode(cat, charId, cards) {
   return encodeRaw(cid, out);
 }
 
+function _applyDesireTalents(cat, ent, rawT) {
+  const des = {};
+  for (const t of rawT) if (DESIRE_TALENTS.includes(t)) des[t] = (des[t] || 0) + 1;
+  if (Object.keys(des).length) {
+    const ownT = lst((cat.row('card', ent.id) || {}).talent);
+    ent.desire = {};
+    for (const [t, n] of Object.entries(des)) ent.desire[t] = ownT.filter(x => x === t).length + n;
+  }
+}
+
 export function fromCode(cat, code) {
   const raw = decodeRaw(code), notes = [], cards = [];
   for (const c of raw.cards) {
@@ -596,19 +614,14 @@ export function fromCode(cat, code) {
     const ent = { id: c.r }, rs = c.rs || {};
     if (rs.c === 'CATEGORY_UNIQUE' && rs.r) {
       const row = cat.row('card_r_spark', rs.r) || {}, ver = row.change_link_card_id;
-      if (ver && row.link_card_id === c.r) ent.id = ver;
+      const matchBase = String(c.r || '').endsWith('_pot') ? String(c.r).slice(0, -4) : c.r;
+      if (ver && (row.link_card_id === c.r || row.link_card_id === matchBase)) ent.id = ver;
       else notes.push(`unknown Signature Epiphany ${rs.r} on ${c.r} -- base card kept`);
     } else if (rs.c === 'CATEGORY_PUBLIC' && rs.r) ent.neutral = rs.r;
     else if (rs.r && rs.c !== 'CATEGORY_NONE') notes.push(`${rs.c} Epiphany ${rs.r} on ${c.r} is not supported -- left out`);
     if (rs.g) ent.divine = rs.g;
     const rawT = (c.t || []).filter(t => t !== REPLICATION);
-    const des = {};
-    for (const t of rawT) if (DESIRE_TALENTS.includes(t)) des[t] = (des[t] || 0) + 1;
-    if (Object.keys(des).length) {
-      const ownT = lst((cat.row('card', ent.id) || {}).talent);
-      ent.desire = {};
-      for (const [t, n] of Object.entries(des)) ent.desire[t] = ownT.filter(x => x === t).length + n;
-    }
+    _applyDesireTalents(cat, ent, rawT);
     const extra = rawT.filter(t => !DESIRE_TALENTS.includes(t));
     if (extra.length) notes.push(`added keywords ${extra.join(', ')} on ${c.r} are not kept`);
     if (c.cc || c.cs != null || c.csub != null) notes.push(`cost change on ${c.r} is not kept`);
@@ -624,7 +637,7 @@ const META_MAX_LEN = 262144;
 const META_MAX_BUILDS = 12;
 const META_MAX_EQUIP = 16;
 const META_FAINT_BASE = 140;
-const META_FAINT_CAP = 180;
+const META_FAINT_CAP = FAINT_CAP;
 const META_CODE_RE = /^(\d+)\.([A-Za-z0-9+/_-]+=*)$/;
 
 export function isMetaDecksCode(text) {
@@ -764,13 +777,7 @@ function decodeMetaCardEntry(cat, it, notes, isRemoved) {
   if (!isRemoved) {
     if (it.k) ent.dup = true;
     const rawT = Array.isArray(it.t) ? it.t.filter(t => t && t !== REPLICATION).map(String) : [];
-    const des = {};
-    for (const t of rawT) if (DESIRE_TALENTS.includes(t)) des[t] = (des[t] || 0) + 1;
-    if (Object.keys(des).length) {
-      const ownT = lst((cat.row('card', ent.id) || {}).talent);
-      ent.desire = {};
-      for (const [t, n] of Object.entries(des)) ent.desire[t] = ownT.filter(x => x === t).length + n;
-    }
+    _applyDesireTalents(cat, ent, rawT);
     const rawEng = Array.isArray(it.engrave) ? it.engrave : (Array.isArray(it.en) ? it.en : []);
     const eng = rawEng.filter(Boolean).map(String);
     if (eng.length) ent.engrave = eng;

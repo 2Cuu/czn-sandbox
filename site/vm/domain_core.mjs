@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.3.2';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.3.3';
 
 const _td = new TextDecoder('utf-8');
 
@@ -159,10 +159,22 @@ export function levelLimits(cat) {
       if (v > frMax) frMax = v;
     }
   }
+  let lbMax = 0;
+  for (const r of cat.rows(T_LIMIT)) {
+    const lv = intNum(r.break_level, 0);
+    if (lv > lbMax) lbMax = lv;
+  }
+  let plbMax = 0;
+  for (const r of cat.rows('partner_passive')) {
+    const lv = intNum(r.level, 0) - 1;
+    if (lv > plbMax) plbMax = lv;
+  }
   const out = {
     level: top('combatant_rarity_ssr_require_exp', 60),
     partner_level: top('supporter_rarity_ssr_require_exp', 60),
     friendship: frMax || 10,
+    limit: lbMax || 6,
+    partner_limit: plbMax || 4,
   };
   cat.extras._levelLimits = out;
   return { ...out };

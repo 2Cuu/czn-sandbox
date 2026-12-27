@@ -6,8 +6,8 @@ import {
   drawSkeletonGeometry,
   Affine,
   AnimationState as RigState,
-} from './rigby/src/core/index.js?v=0.3.2';
-import { readScspBinary } from './vm/scsp.mjs?v=0.3.2';
+} from './rigby/src/core/index.js?v=0.3.3';
+import { readScspBinary } from './vm/scsp.mjs?v=0.3.3';
 
 export function install() {
   const S = window.spine;
@@ -43,24 +43,31 @@ export function install() {
         get blendMode() { return glMode[s.blend || 'normal']; },
         set blendMode(v) { s.blend = blendName[v] || 'normal'; },
       }));
-      const mapSlots = (slots) =>
-        slots.map((slot) =>
-          Object.fromEntries(slot.attachments.map((a) => [a.name, { ...a, scaleY: a.scaleY ?? a.scale_y ?? 1 }])),
-        );
-      this.skins = [
-        { name: 'default', attachments: mapSlots(rig.slots) },
-        ...rig.skins.map((x) => ({ name: x.name, attachments: mapSlots(x.slots) })),
-      ];
+      this._skinsCache = null;
       this._animMap = new Map();
       for (let i = 0; i < rig.animations.length; i++) {
         const a = rig.animations[i];
         if (!this._animMap.has(a.name)) this._animMap.set(a.name, a);
       }
-      this._skinMap = new Map();
-      for (let i = 0; i < this.skins.length; i++) {
-        const s = this.skins[i];
-        if (!this._skinMap.has(s.name)) this._skinMap.set(s.name, s);
+      this._skinNames = new Map([['default', { name: 'default' }]]);
+      for (let i = 0; i < rig.skins.length; i++) {
+        const nm = rig.skins[i].name;
+        if (!this._skinNames.has(nm)) this._skinNames.set(nm, { name: nm });
       }
+    }
+
+    get skins() {
+      if (!this._skinsCache) {
+        const mapSlots = (slots) =>
+          slots.map((slot) =>
+            Object.fromEntries(slot.attachments.map((a) => [a.name, { ...a, scaleY: a.scaleY ?? a.scale_y ?? 1 }])),
+          );
+        this._skinsCache = [
+          { name: 'default', attachments: mapSlots(this.rig.slots) },
+          ...this.rig.skins.map((x) => ({ name: x.name, attachments: mapSlots(x.slots) })),
+        ];
+      }
+      return this._skinsCache;
     }
 
     findAnimation(n) {
@@ -68,7 +75,7 @@ export function install() {
     }
 
     findSkin(n) {
-      return this._skinMap.get(n) || null;
+      return this._skinNames.get(n) || null;
     }
   }
 
@@ -251,14 +258,24 @@ export function install() {
       this._vcActive = false;
       this.pose.regionFrameEpoch++;
       const p = this.pose;
-      const r = this.data.rig;
-      r.slots.forEach((s, i) => {
+      const slots = this.data.rig.slots;
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
         p.attachment[i] = s.attachment;
         p.sequence[i] = -1;
-        p.color[i] = s.color.slice();
-        p.dark[i] = s.dark ? s.dark.slice() : null;
+        const pc = p.color[i], sc = s.color;
+        if (pc) { pc[0] = sc[0]; pc[1] = sc[1]; pc[2] = sc[2]; pc[3] = sc[3]; }
+        else p.color[i] = sc.slice();
+        const sd = s.dark;
+        if (sd) {
+          const pd = p.dark[i];
+          if (pd) { pd[0] = sd[0]; pd[1] = sd[1]; pd[2] = sd[2]; }
+          else p.dark[i] = sd.slice();
+        } else {
+          p.dark[i] = null;
+        }
         p.drawOrder[i] = i;
-      });
+      }
       p.deform.clear();
     }
 
@@ -354,6 +371,8 @@ export function install() {
     }
   }
 
+  const HAS_NEXT = Object.freeze({});
+
   class State {
     constructor(sd) {
       this.data = sd.data;
@@ -382,7 +401,7 @@ export function install() {
         get loop() { return e.looping; },
         get trackTime() { return e.time; },
         set trackTime(v) { e.time = v; },
-        get next() { return e.queue[0] ? {} : null; },
+        get next() { return e.queue[0] ? HAS_NEXT : null; },
         isComplete() { return e.time >= data.rig.animations[e.animation].duration; },
       };
       this.cache.set(e, x);
@@ -390,14 +409,20 @@ export function install() {
     }
 
     sync() {
-      this.tracks = this.rig.tracks.map((e) => this.wrap(e));
+      const src = this.rig.tracks;
+      this.tracks.length = src.length;
+      for (let i = 0; i < src.length; i++) this.tracks[i] = this.wrap(src[i]);
     }
 
-    setAnimation(i, name, loop) {
-      const e = this.rig.setAnimation(this.data.rig, i, typeof name === 'string' ? name : name.name, loop, 0);
+    _finishTrack(e, name) {
       this.sync();
       if (!e) throw Error('Animation not found ' + name);
       return this.wrap(e);
+    }
+
+    setAnimation(i, name, loop) {
+      const nm = typeof name === 'string' ? name : name.name;
+      return this._finishTrack(this.rig.setAnimation(this.data.rig, i, nm, loop, 0), name);
     }
 
     addAnimation(i, name, loop, delay = 0) {
@@ -412,10 +437,8 @@ export function install() {
             : Math.max(duration, previous.time);
         start = Math.max(0, boundary + delay);
       }
-      const e = this.rig.addAnimation(this.data.rig, i, typeof name === 'string' ? name : name.name, loop, 0, start);
-      this.sync();
-      if (!e) throw Error('Animation not found ' + name);
-      return this.wrap(e);
+      const nm = typeof name === 'string' ? name : name.name;
+      return this._finishTrack(this.rig.addAnimation(this.data.rig, i, nm, loop, 0, start), name);
     }
 
     getCurrent(i) {
@@ -517,6 +540,7 @@ export function install() {
       };
       this._curBatch = null;
       this._curSk = null;
+      this._forceAdditive = false;
       const blend = this._blend;
       this._emit = (texture, mode, xy, uv, idx, light, dark) => {
         const sk = this._curSk;
@@ -526,17 +550,19 @@ export function install() {
         const lr = light[0] * sc.r * alpha;
         const lg = light[1] * sc.g * alpha;
         const lb = light[2] * sc.b * alpha;
-        const b = blend[mode] || blend.normal;
+        const b = this._forceAdditive ? blend.additive : (blend[mode] || blend.normal);
         batch.setBlendMode(b[0], b[1]);
         batch.drawRigGeometry(texture, xy, uv, idx, lr, lg, lb, alpha, dark);
       };
     }
 
-    draw(batch, sk) {
+    draw(batch, sk, additive = false) {
       const prevBatch = this._curBatch;
       const prevSk = this._curSk;
+      const prevAdd = this._forceAdditive;
       this._curBatch = batch;
       this._curSk = sk;
+      this._forceAdditive = !!additive;
       const rig = sk.data.rig;
       const oldSkin = rig.skin;
       rig.skin = sk.skin;
@@ -546,6 +572,7 @@ export function install() {
         rig.skin = oldSkin;
         this._curBatch = prevBatch;
         this._curSk = prevSk;
+        this._forceAdditive = prevAdd;
       }
     }
   }

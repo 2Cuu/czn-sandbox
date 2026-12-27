@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.3.2";
-import { fastClone } from "./vm.mjs?v=0.3.2";
+import { round2, round4 } from "./catalog.mjs?v=0.3.3";
+import { fastClone } from "./vm.mjs?v=0.3.3";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -257,11 +257,11 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       }
     } else {
       try {
-        await this.startBattle(specCopy);
+        await this.startBattle(specCopy, { _replaying: true, _skipState: true });
       } catch (startErr) {
         if (Array.isArray(specCopy.start_picks) && specCopy.start_picks.length) {
           const { start_picks: _sp, ...retrySpec } = specCopy;
-          await this.startBattle(retrySpec);
+          await this.startBattle(retrySpec, { _replaying: true, _skipState: true });
         } else throw startErr;
       }
       // Reuse Turn-1 post-startBattle state across expected-mode passes whenever startBattle
@@ -403,7 +403,9 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           const cid = Number(actCopy.uid), cObj = this.wt.battle.cardMap?.[cid];
           defVm = this._defaultMonsterTargetVm(this.wt, cid, (cObj ? this.db?.get?.("card", cObj.res_id) : null)?.target_for_ui);
         } else if (actCopy.type === "ego") {
-          const es = this._epStateView?.().slots?.[Number(actCopy.slot)];
+          const es = this._replayEgoSlotCheck
+            ? this._replayEgoSlotCheck(Number(actCopy.slot))
+            : this._epStateView?.().slots?.[Number(actCopy.slot)];
           defVm = this._defaultMonsterTargetVm(this.wt, es?.card_uid ?? null, (es?.card_id ? this.db?.get?.("card", es.card_id) : null)?.target_for_ui);
         }
         if (defVm >= 0) actCopy.target = this.monVmToUi.get(defVm) || actCopy.target;
@@ -441,7 +443,15 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         return sumDmg;
       };
 
-      const getHandViews = () => (this.wt.battle.deck_info?.hand || []).map((hid) => this._cardView(Number(hid))).filter(Boolean);
+      const getHandViews = () => {
+        const h = this.wt.battle.deck_info?.hand || [];
+        const out = [];
+        for (let hi = 0; hi < h.length; hi++) {
+          const cv = this._replayCardView ? this._replayCardView(Number(h[hi]), true) : this._cardView(Number(h[hi]));
+          if (cv) out.push(cv);
+        }
+        return out;
+      };
       const expectedFor = (act, bh) => ({
         card_id: bh?.card_id || act?.card_id || "",
         owner: bh?.owner || act?.owner || "",
@@ -476,7 +486,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         }
         const used = slotEntry(slot);
         const rid = used ? String(used.card_res_id || used.res_id || used.skill?.res_id || "") : "";
-        const sv = this._epStateView?.()?.slots?.[slot];
+        const sv = this._replayEgoSlotCheck ? this._replayEgoSlotCheck(slot) : this._epStateView?.()?.slots?.[slot];
         const canUse = Boolean(used) && (sv ? (!sv.empty && !sv.blocked) : Number(this.wt?.battle?.ep ?? 0) >= 0);
         return {
           slot, rid, canUse,
@@ -499,12 +509,12 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       sampleCrits();
       healUnits();
 
-      const execOne = async (actCopy, stepKey, { origIdx = -1, bHint = null, stepLabel = "", avoidDeath = false, isFiller = false, chosenView = null, egoInfo = null } = {}) => {
+      const execOne = async (actCopy, stepKey, { origIdx = -1, bHint = null, stepLabel = "", avoidDeath = false, isFiller = false, chosenView = null, egoInfo = null, handViews = null } = {}) => {
         fixTarget(actCopy);
         const turnBefore = Number(this.wt?.battle?.turn || 1);
         const apBefore = Number(this.wt?.battle?.energy ?? 0);
         const deckBefore = collecting ? new Set(this.wt?.battle?.deck_info?.deck || []) : null;
-        const heldPlayableIds = collecting ? getHandViews().filter((c) => c.playable && Number(c.uid) !== Number(actCopy.uid)).map((c) => c.card_id) : null;
+        const heldPlayableIds = collecting ? (handViews || getHandViews()).filter((c) => c.playable && Number(c.uid) !== Number(actCopy.uid)).map((c) => c.card_id) : null;
         const logStart = (this.log || []).length;
         const needRollback = actCopy.type === "play" || actCopy.type === "ego" || actCopy.type === "end";
         let preSnap = null;
@@ -613,10 +623,10 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           const a = acts[i];
           if (!a || typeof a !== "object" || a.type === "lab_crit") continue;
           const actCopy = { ...a };
-          let stepLabel = actCopy.type, chosenView = null, egoInfo = null;
+          let stepLabel = actCopy.type, chosenView = null, egoInfo = null, handViews = null;
 
           if (actCopy.type === "play" && actCopy.uid != null) {
-            const handViews = getHandViews();
+            handViews = getHandViews();
             chosenView = findPlayCard(handViews, actCopy, null, { tier: "strict" }) || findPlayCard(handViews, actCopy, null, { tier: "fuzzy" });
             if (!chosenView) {
               const unp = findPlayCard(handViews, actCopy, null, { tier: "strict", requirePlayable: false });
@@ -634,7 +644,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             stepLabel = egoInfo.label;
           }
 
-          const r = await execOne(actCopy, i, { origIdx: i, stepLabel, chosenView, egoInfo });
+          const r = await execOne(actCopy, i, { origIdx: i, stepLabel, chosenView, egoInfo, handViews });
           if (r.ok) origMatched++;
           else divergences.push({ index: i, step: i + 1, action: actCopy.type, card: stepLabel, reason: this._formatReplayError(r.err, stepLabel) });
         }
@@ -828,13 +838,18 @@ export async function runReplaySummary(spec, actions, opts = {}) {
     }
 
     let rNev = await runWithRetry("never", true);
-    let rAlw = await runWithRetry("always", true);
-    if (collectHints && rNev.orig_matched < rAlw.orig_matched && rAlw.hints) {
-      const guided = await runWithRetry("never", true, rAlw.hints);
-      if (guided.orig_matched > rNev.orig_matched) rNev = guided;
-    } else if (collectHints && rAlw.orig_matched < rNev.orig_matched && rNev.hints) {
-      const guided = await runWithRetry("always", true, rNev.hints);
-      if (guided.orig_matched > rAlw.orig_matched) rAlw = guided;
+    let rAlw;
+    if (rNev.crit_applied === 0 && rNev.crits === 0 && hintsForMode("never") === hintsForMode("always")) {
+      rAlw = rNev;
+    } else {
+      rAlw = await runWithRetry("always", true);
+      if (collectHints && rNev.orig_matched < rAlw.orig_matched && rAlw.hints) {
+        const guided = await runWithRetry("never", true, rAlw.hints);
+        if (guided.orig_matched > rNev.orig_matched) rNev = guided;
+      } else if (collectHints && rAlw.orig_matched < rNev.orig_matched && rNev.hints) {
+        const guided = await runWithRetry("always", true, rNev.hints);
+        if (guided.orig_matched > rAlw.orig_matched) rAlw = guided;
+      }
     }
 
     const byMember = {}, byCard = {}, byTurn = {};

@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.2';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.3.2';
-import {LabApi} from './vm/api.mjs?v=0.3.2';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.2';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.2';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.2';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.2';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.3';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.3.3';
+import {LabApi} from './vm/api.mjs?v=0.3.3';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.3';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.3';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.3';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.3';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -69,10 +69,11 @@ function decoratedVmState(logFrom = null, logGen = null) {
   return labApi ? labApi.decorateView(raw) : raw;
 }
 
-async function startVmBattleFromSession() {
+async function startVmBattleFromSession(opts = null) {
   const spec = labApi.extractSpec(null, null, {commit: true});
-  const raw = await vmBridge.startBattle(spec);
+  const raw = await vmBridge.startBattle(spec, opts);
   vmActive = true;
+  if (opts?._skipState) return null;
   return labApi ? labApi.decorateView(raw) : raw;
 }
 
@@ -95,10 +96,66 @@ async function init(files, wasmMod = null) {
   });
   emitProgress('state', `Starting local Build ${vmBridge.build} battle…`);
   const vmState = await startVmBattleFromSession();
+  if (vmBridge.rawStore) {
+    vmBridge.rawStore.clearTables();
+    vmBridge.rawStore.setMaxRawTables(16);
+  }
   const res = jsonResponse(vmState);
   initialState = {status: res.status, headers: res.headers, body: res.body.slice()};
   emitProgress('init_done', `Local Build ${vmBridge.build} engine ready`);
   return res;
+}
+
+function isSafePath(s, { allowSlash = true } = {}) {
+  if (!s || typeof s !== 'string') return false;
+  if (s.includes('..') || s.includes('\\') || s.startsWith('/')) return false;
+  if (!allowSlash && s.includes('/')) return false;
+  return true;
+}
+
+function captureSessionSnap() {
+  return {
+    cfg: structuredClone(labApi.config),
+    meta: labApi.meta,
+    spec: labApi.lastSpec,
+    csMods: labApi._csMods,
+    csModsKey: labApi._csModsKey,
+    viewCache: labApi._viewCache,
+    err: labApi.error,
+    vm: vmActive ? vmBridge._snapshotBridgeFields() : null,
+  };
+}
+
+function restoreSessionSnap(snap) {
+  if (snap.cfg) labApi.config = snap.cfg;
+  labApi.meta = snap.meta;
+  labApi.lastSpec = snap.spec;
+  labApi._csMods = snap.csMods;
+  labApi._csModsKey = snap.csModsKey;
+  labApi._viewCache = snap.viewCache;
+  labApi.error = snap.err;
+  if (snap.vm) vmBridge._restoreBridgeFields(snap.vm);
+}
+
+async function withSessionRollback(fn, onError) {
+  const snap = captureSessionSnap();
+  try {
+    return await fn();
+  } catch (e) {
+    restoreSessionSnap(snap);
+    return onError(e);
+  }
+}
+
+function prepareCompareBase(req) {
+  const critMode = String(req.crit_mode || 'expected').toLowerCase();
+  const infiniteHp = Boolean(req.infinite_hp);
+  const actions = Array.isArray(req.actions) ? req.actions : [...(vmBridge.actionHistory || [])];
+  const baseOverride = req.base_config && typeof req.base_config === 'object' ? req.base_config : null;
+  const baseSpec = labApi.extractSpec(baseOverride, null, {commit: false});
+  const activeStartPicks = inheritedStartPicks(baseOverride);
+  applyStartPicks(baseSpec, activeStartPicks);
+  return {critMode, infiniteHp, actions, baseOverride, baseSpec, activeStartPicks};
 }
 
 function dmgDelta(baseVal, varVal) {
@@ -163,32 +220,20 @@ async function request(url, method = 'GET', body = '') {
     };
 
     if (upper === 'POST' && path === '/api/new') {
-      const priorCfg = structuredClone(labApi.config);
-      const priorMeta = labApi.meta;
-      const priorSpec = labApi.lastSpec;
-      const priorCsMods = labApi._csMods;
-      const priorCsModsKey = labApi._csModsKey;
-      const priorViewCache = labApi._viewCache;
-      const priorVm = vmActive ? vmBridge._snapshotBridgeFields() : null;
       let parsed = {};
       try { parsed = parseObjBody(body); }
       catch (e) { return jsonResponse({error: `invalid JSON: ${e?.message || e}`}, 400); }
-      try {
-        labApi.setConfig(parsed);
-        const vmState = await startVmBattleFromSession();
-        return jsonResponse(vmState);
-      } catch (e) {
-        console.warn('[gamecore_bridge] /api/new VM error:', e);
-        labApi.config = priorCfg;
-        labApi.meta = priorMeta;
-        labApi.lastSpec = priorSpec;
-        labApi._csMods = priorCsMods;
-        labApi._csModsKey = priorCsModsKey;
-        labApi._viewCache = priorViewCache;
-        if (priorVm) vmBridge._restoreBridgeFields(priorVm);
-        labApi.error = `could not build battle: ${e?.message || e}`;
-        return jsonResponse({error: `battle engine start failed: ${e?.message || e}`}, 500);
-      }
+      return withSessionRollback(
+        async () => {
+          labApi.setConfig(parsed);
+          return jsonResponse(await startVmBattleFromSession());
+        },
+        (e) => {
+          console.warn('[gamecore_bridge] /api/new VM error:', e);
+          labApi.error = `could not build battle: ${e?.message || e}`;
+          return jsonResponse({error: `battle engine start failed: ${e?.message || e}`}, 500);
+        },
+      );
     }
 
     if (upper === 'POST' && path === '/api/action') {
@@ -243,35 +288,22 @@ async function request(url, method = 'GET', body = '') {
       if (!Array.isArray(acts)) {
         return jsonResponse({detail: 'actions must be a list', error: 'actions must be a list'}, 400);
       }
-      const priorCfg = structuredClone(labApi.config);
-      const priorMeta = labApi.meta;
-      const priorSpec = labApi.lastSpec;
-      const priorCsMods = labApi._csMods;
-      const priorCsModsKey = labApi._csModsKey;
-      const priorViewCache = labApi._viewCache;
-      const priorErr = labApi.error;
-      const priorVm = vmActive ? vmBridge._snapshotBridgeFields() : null;
-      try {
-        labApi.setConfig(parsed.config);
-        await startVmBattleFromSession();
-        for (const a of acts) {
-          if (a && typeof a === 'object' && !Array.isArray(a)) await vmBridge.performAction(a, {_replaying: true, _skipState: true});
-        }
-        return jsonResponse(decoratedVmState());
-      } catch (e) {
-        if (priorCfg) labApi.config = priorCfg;
-        labApi.meta = priorMeta;
-        labApi.lastSpec = priorSpec;
-        labApi._csMods = priorCsMods;
-        labApi._csModsKey = priorCsModsKey;
-        labApi._viewCache = priorViewCache;
-        labApi.error = priorErr;
-        if (priorVm) vmBridge._restoreBridgeFields(priorVm);
-        console.warn('[gamecore_bridge] /api/replay/import VM error:', e);
-        const st = decoratedVmState();
-        st.error = `battle engine replay: ${e?.message || e}`;
-        return jsonResponse(st);
-      }
+      return withSessionRollback(
+        async () => {
+          labApi.setConfig(parsed.config);
+          await startVmBattleFromSession({_replaying: true, _skipState: true});
+          for (const a of acts) {
+            if (a && typeof a === 'object' && !Array.isArray(a)) await vmBridge.performAction(a, {_replaying: true, _skipState: true});
+          }
+          return jsonResponse(decoratedVmState());
+        },
+        (e) => {
+          console.warn('[gamecore_bridge] /api/replay/import VM error:', e);
+          const st = decoratedVmState();
+          st.error = `battle engine replay: ${e?.message || e}`;
+          return jsonResponse(st);
+        },
+      );
     }
 
     const pileMatch = upper === 'GET' && path.match(/^\/api\/pile\/([a-z_]+)$/);
@@ -304,15 +336,9 @@ async function request(url, method = 'GET', body = '') {
       try { req = parseObjBody(body); }
       catch (e) { return jsonResponse({detail: `invalid JSON: ${e?.message || e}`, error: `invalid JSON: ${e?.message || e}`}, 400); }
       try {
-        const critMode = String(req.crit_mode || 'expected').toLowerCase();
-        const infiniteHp = Boolean(req.infinite_hp);
-        const actions = Array.isArray(req.actions) ? req.actions : [...(vmBridge.actionHistory || [])];
-        const baseOverride = req.base_config && typeof req.base_config === 'object' ? req.base_config : null;
-        const baseSpec = labApi.extractSpec(baseOverride, null, {commit: false});
+        const {critMode, infiniteHp, actions, baseSpec, activeStartPicks} = prepareCompareBase(req);
         const varOverride = req.variant_config && typeof req.variant_config === 'object' ? req.variant_config : {};
         const varSpec = labApi.extractSpec(varOverride, null, {commit: false});
-        const activeStartPicks = inheritedStartPicks(baseOverride);
-        applyStartPicks(baseSpec, activeStartPicks);
         applyStartPicks(varSpec, activeStartPicks);
         const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
         const baseHints = base.hints || null;
@@ -350,16 +376,10 @@ async function request(url, method = 'GET', body = '') {
       catch (e) { return jsonResponse({detail: `invalid JSON: ${e?.message || e}`, error: `invalid JSON: ${e?.message || e}`}, 400); }
       try {
         const slotIndex = Number(req.slot_index ?? 0);
-        const critMode = String(req.crit_mode || 'expected').toLowerCase();
-        const infiniteHp = Boolean(req.infinite_hp);
-        const actions = Array.isArray(req.actions) ? req.actions : [...(vmBridge.actionHistory || [])];
-        const baseOverride = req.base_config && typeof req.base_config === 'object' ? req.base_config : null;
-        const baseSpec = labApi.extractSpec(baseOverride, null, {commit: false});
+        const {critMode, infiniteHp, actions, baseOverride, baseSpec, activeStartPicks} = prepareCompareBase(req);
         if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= (baseSpec.members?.length || 0)) {
           return jsonResponse({detail: `invalid slot_index ${req.slot_index}`, error: `invalid slot_index ${req.slot_index}`}, 400);
         }
-        const activeStartPicks = inheritedStartPicks(baseOverride);
-        applyStartPicks(baseSpec, activeStartPicks);
         const memName = baseSpec.members?.[slotIndex]?.name || `Slot ${slotIndex + 1}`;
         const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
         const baseHints = base.hints || null;
@@ -427,7 +447,7 @@ async function request(url, method = 'GET', body = '') {
       const r = labApi.handleRoute(upper, path, params, body);
       if (r.status === 200 && r.obj?.monsters) {
         try {
-          const liveMons = vmBridge.getState()?.monsters || [];
+          const liveMons = vmBridge.getLiveMonstersLite();
           for (const lm of liveMons) {
             const mid = lm?.monster_id;
             if (mid && !(mid in r.obj.monsters)) {
@@ -450,7 +470,7 @@ async function request(url, method = 'GET', body = '') {
         const mons = [];
         for (const w of (meta.allWaves || [])) for (const m of (w || [])) mons.push(m);
         try {
-          for (const lm of (vmBridge.getState()?.monsters || [])) mons.push(lm);
+          for (const lm of vmBridge.getLiveMonstersLite()) mons.push(lm);
         } catch (_) {}
         const node = labApi.config?.node || meta.node || '';
         const payload = await audioEng.scenePayload(labApi.cat, {
@@ -465,7 +485,7 @@ async function request(url, method = 'GET', body = '') {
       }
       if (path === '/api/audio/event') {
         const evPath = params.get('path') || '';
-        if (!evPath || evPath.includes('..') || evPath.includes('\\') || evPath.startsWith('/')) {
+        if (!isSafePath(evPath)) {
           return jsonResponse({error: 'bad path'}, 400);
         }
         const phase = Math.max(0, Number(params.get('phase') || 0) | 0);
@@ -496,7 +516,7 @@ async function request(url, method = 'GET', body = '') {
         const model = params.get('model') || '';
         const line = params.get('line') || '';
         const lang = params.get('lang') || '';
-        if (!model || !line || /[\/\\]|\.\./.test(model) || (lang && /[\/\\]|\.\./.test(lang))) {
+        if (!isSafePath(model, {allowSlash: false}) || !line || (lang && !isSafePath(lang, {allowSlash: false}))) {
           return jsonResponse({error: 'bad voice query'}, 400);
         }
         const hit = await audioEng.voice(model, line, lang ? [lang] : null);
@@ -506,7 +526,7 @@ async function request(url, method = 'GET', body = '') {
       if (path === '/api/audio/sample') {
         const bank = params.get('bank') || '';
         const idx = parseInt(params.get('i') ?? '', 10);
-        if (!bank || !Number.isFinite(idx) || idx < 0 || bank.includes('/') || bank.includes('\\') || bank.includes('..')) {
+        if (!isSafePath(bank, {allowSlash: false}) || !Number.isFinite(idx) || idx < 0) {
           return jsonResponse({error: 'bad bank or index'}, 400);
         }
         const rec = await audioEng.sampleAudio(bank, idx);

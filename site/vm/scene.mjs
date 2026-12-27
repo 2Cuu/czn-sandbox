@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.3.2';
+import { lst, num } from './catalog.mjs?v=0.3.3';
 import {
   battleRow,
   challengeSource,
@@ -17,8 +17,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.3.2';
-import { storyStages } from './roster.mjs?v=0.3.2';
+} from './stages.mjs?v=0.3.3';
+import { storyStages } from './roster.mjs?v=0.3.3';
 
 const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',
@@ -542,13 +542,36 @@ export function deckMotionsFromView(cat, view, allCards = null) {
     set.add(s);
   };
 
+  let csPresetMap = cat.extras._csPresetMap;
+  if (!csPresetMap) {
+    csPresetMap = new Map();
+    for (const row of cat.rows('battle_system_effect')) {
+      if (row.object_type !== 'OBJECT_TYPE_CS') continue;
+      if (String(row.effect_type || '').toUpperCase() !== 'PRESET') continue;
+      const ename = String(row.effect_name || '').trim();
+      if (!ename || ename === 'none') continue;
+      for (const cid of lst(row.object_multiple_link)) {
+        if (!cid || cid === 'none') continue;
+        let arr = csPresetMap.get(cid);
+        if (!arr) { arr = []; csPresetMap.set(cid, arr); }
+        if (!arr.includes(ename)) arr.push(ename);
+      }
+    }
+    cat.extras._csPresetMap = csPresetMap;
+  }
+
+  const fallbackOwner = members.length ? String(members[0].uid) : '';
   const visitStatus = (owner, sid) => {
-    if (!owners.has(owner) || !sid) return;
-    const k = `${owner}|${sid}`;
+    const own = owners.has(owner) ? owner : fallbackOwner;
+    if (!own || !sid) return;
+    const k = `${own}|${sid}`;
     if (visitedCs.has(k)) return;
     visitedCs.add(k);
     const row = cat.row('cs', sid) || {};
-    for (const eid of lst(row.link_skill_eff_id)) visitEffect(owner, eid);
+    if (row.loop_aura_eff && row.loop_aura_eff !== 'none') addMotion(own, row.loop_aura_eff);
+    const presets = csPresetMap.get(sid);
+    if (presets) for (const p of presets) addMotion(own, p);
+    for (const eid of lst(row.link_skill_eff_id)) visitEffect(own, eid);
   };
 
   const visitEffect = (owner, eid) => {
@@ -559,7 +582,7 @@ export function deckMotionsFromView(cat, view, allCards = null) {
     const row = cat.row('skill_eff', eid) || {};
     addMotion(owner, row.operation_trigger_motion_type);
     for (const sid of lst(row.link_cs_id)) visitStatus(owner, sid);
-    const kind = row.eff;
+    const kind = row.eff || '';
     if (kind === 'SKILL_EFF_PRESET_PLAY') {
       for (const p of lst(row.eff_opt)) addMotion(owner, p);
     } else if (kind === 'SKILL_EFF_CARD_OPTION_SELECT') {
@@ -583,6 +606,10 @@ export function deckMotionsFromView(cat, view, allCards = null) {
         }
         for (const to of targets) visitCard(cid, to);
       }
+    } else if (kind.includes('CARD_')) {
+      for (const cid of lst(row.eff_opt_multiple_link)) {
+        if (cat.row('card', cid)) visitCard(cid, owner);
+      }
     }
     for (const i of [0, 1]) {
       const sub = row[`during_eff_${i}_link_skill_eff_id`];
@@ -604,6 +631,9 @@ export function deckMotionsFromView(cat, view, allCards = null) {
     }
     addMotion(owner, mot);
     for (const eid of lst(row.link_skill_eff_id)) visitEffect(owner, eid);
+    for (const ch of lst(row.child_link_card_id)) {
+      if (ch && ch !== 'none' && cat.row('card', ch)) visitCard(ch, owner);
+    }
   };
 
   const cards = allCards || [
@@ -641,6 +671,10 @@ export function deckMotionsFromView(cat, view, allCards = null) {
   for (const st of view.root_statuses || []) visitStatus(String(st.caster || st.target || ''), st.cs_id || st.id);
   for (const st of view.party?.statuses || []) visitStatus(String(st.caster || ''), st.cs_id || st.id);
   for (const m of members) {
+    const cr = m.char_id ? cat.row('char_combatant', String(m.char_id)) : null;
+    if (cr && cr.ego_skill_link_card_id && cr.ego_skill_link_card_id !== 'none') {
+      visitCard(cr.ego_skill_link_card_id, String(m.uid));
+    }
     for (const st of m.statuses || []) visitStatus(String(st.caster || m.uid), st.cs_id || st.id);
   }
   const monList = (Array.isArray(view.all_waves) && view.all_waves.length)

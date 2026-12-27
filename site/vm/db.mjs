@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { deriveKey, isAlias, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.3.2";
+import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.3.3";
 
 const dec = new TextDecoder();
 
@@ -44,21 +44,25 @@ const _SYNTH_CARD_KEYS = new Set([
 ]);
 
 function _deriveCardDefaults(card) {
-  const colTypes = new Map();
-  for (const row of Object.values(card)) {
+  const colTypes = Object.create(null);
+  for (const id in card) {
+    const row = card[id];
     if (!row || typeof row !== "object") continue;
-    for (const [k, v] of Object.entries(row)) {
+    for (const k in row) {
       if (_SYNTH_CARD_KEYS.has(k)) continue;
-      const prev = colTypes.get(k);
+      const prev = colTypes[k];
       if (prev === "str") continue;
-      if (k === "id") colTypes.set(k, "str");
-      else if (typeof v === "number") { if (!prev) colTypes.set(k, "num"); }
-      else if (v !== "" && v != null) colTypes.set(k, "str");
-      else if (!prev) colTypes.set(k, "empty");
+      if (k === "id") colTypes[k] = "str";
+      else {
+        const v = row[k];
+        if (typeof v === "number") { if (!prev) colTypes[k] = "num"; }
+        else if (v !== "" && v != null) colTypes[k] = "str";
+        else if (!prev) colTypes[k] = "empty";
+      }
     }
   }
   const out = {};
-  for (const [k, t] of colTypes) out[k] = t === "num" ? 0 : "";
+  for (const k in colTypes) out[k] = colTypes[k] === "num" ? 0 : "";
   return out;
 }
 
@@ -72,31 +76,8 @@ function _coerceCell(v) {
   return v;
 }
 
-const _rowFactoryCache = new Map();
 function _getRowFactory(cols) {
-  if (cols.length > 256) return null;
-  const sig = cols.join("\0");
-  let fn = _rowFactoryCache.get(sig);
-  if (fn !== undefined) return fn;
-  // Deduplicate keeping last index to match sequential loop semantics
-  const lastIdx = new Map();
-  for (let i = 0; i < cols.length; i++) lastIdx.set(cols[i], i);
-  const parts = ["return {"];
-  for (let i = 0; i < cols.length; i++) {
-    const k = cols[i];
-    if (lastIdx.get(k) !== i) continue;
-    const keyExpr = k === "__proto__" ? '["__proto__"]' : JSON.stringify(k);
-    if (k === "id") parts.push(`${keyExpr}:typeof v[${i}]==="string"?v[${i}]:String(v[${i}]??""),`);
-    else parts.push(`${keyExpr}:c(v[${i}]??""),`);
-  }
-  parts.push("};");
-  try {
-    fn = new Function("v", "c", parts.join(""));
-  } catch {
-    fn = null;
-  }
-  _rowFactoryCache.set(sig, fn);
-  return fn;
+  return makeRowFactory(cols, { coerce: true });
 }
 
 export function coerceRow(cols, vals) {
@@ -404,6 +385,14 @@ export class WasmDecoder {
     return out;
   }
 
+  _readOutText(exp = this.exp, mem = this.mem) {
+    const ptr = exp.out_ptr() >>> 0;
+    const len = exp.out_len() >>> 0;
+    const str = dec.decode(new Uint8Array(mem.buffer, ptr, len));
+    if (exp.clear_out) exp.clear_out();
+    return str;
+  }
+
   zstdDecompress(bytes) {
     if (this._wasmMod && bytes.byteLength >= WASM_ONESHOT_THRESHOLD) {
       // Disposable one-shot instance avoids retaining ~178 MB WASM linear memory after decompressing main.jbin / text.db
@@ -414,7 +403,7 @@ export class WasmDecoder {
       let rc;
       try { rc = exp.zstd_decompress(ptr, bytes.length); }
       finally { exp.dealloc(ptr, bytes.length); }
-      if (rc < 0) throw new Error("zstd_decompress failed: " + dec.decode(this._readOut(exp, mem)));
+      if (rc < 0) throw new Error("zstd_decompress failed: " + this._readOutText(exp, mem));
       return this._readOut(exp, mem);
     }
     const ptr = this._write(bytes);
@@ -422,7 +411,7 @@ export class WasmDecoder {
     try { rc = this.exp.zstd_decompress(ptr, bytes.length); }
     finally { this.exp.dealloc(ptr, bytes.length); }
     if (rc < 0) {
-      const errMsg = dec.decode(this._readOut());
+      const errMsg = this._readOutText();
       this._resetIfBloated();
       throw new Error("zstd_decompress failed: " + errMsg);
     }
@@ -437,11 +426,11 @@ export class WasmDecoder {
     try { rc = this.exp.decode_jsc_ir(ptr, bytes.length); }
     finally { this.exp.dealloc(ptr, bytes.length); }
     if (rc < 0) {
-      const errMsg = dec.decode(this._readOut());
+      const errMsg = this._readOutText();
       this._resetIfBloated();
       throw new Error("decode_jsc_ir failed: " + errMsg);
     }
-    const str = dec.decode(this._readOut());
+    const str = this._readOutText();
     this._resetIfBloated();
     return JSON.parse(str);
   }
@@ -455,21 +444,13 @@ export class WasmDecoder {
 export async function loadAllDbTables(archive, emitProgress = () => {}, shared = null) {
   let masterKey = shared?.masterKey || null;
   let probedEntry = null;
+  const dbPaths = typeof archive.listPrefix === "function"
+    ? archive.listPrefix("db/", ".db")
+    : [...archive.entries.keys()].filter((p) => p.startsWith("db/") && p.endsWith(".db"));
   if (!masterKey) {
     // Prefer the smallest db/*.db >= 128 KB (matching deriveKey's 128 KB sample) to avoid
     // reading 23.8 MB text.db twice on boot; validate with full parseTable() so a partial key never passes.
-    const bigCandidates = [];
-    const smallCandidates = [];
-    for (const p of archive.entries.keys()) {
-      if (!p.startsWith("db/") || !p.endsWith(".db")) continue;
-      const e = archive.entries.get(p);
-      if (e.length >= 131072) bigCandidates.push([p, e.length]);
-      else if (e.length > 32768) smallCandidates.push([p, e.length]);
-    }
-    bigCandidates.sort((a, b) => a[1] - b[1]);
-    smallCandidates.sort((a, b) => b[1] - a[1]);
-    const dbCandidates = [...bigCandidates.slice(0, 12), ...smallCandidates.slice(0, 8)];
-    if (archive.has("text/en/text.db")) dbCandidates.push(["text/en/text.db", 0]);
+    const dbCandidates = collectKeyProbeCandidates(archive, dbPaths, "text/en/text.db");
     for (const [p] of dbCandidates) {
       const raw = await archive.read(p);
       if (isAlias(raw)) continue;
@@ -491,11 +472,10 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
     }
   }
 
-  const rawStore = shared?.rawStore || new RawPlpckStore(archive, masterKey);
+  const rawStore = shared?.rawStore || new RawPlpckStore(archive, masterKey, { maxRawTables: 512 });
   if (probedEntry && !rawStore.has(probedEntry[0])) {
-    rawStore._entries.set(probedEntry[0], { kind: "table", columns: probedEntry[1].columns, rows: probedEntry[1].rows });
+    rawStore.putTable(probedEntry[0], probedEntry[1].columns, probedEntry[1].rows);
   }
-  const parsedTableCache = new Map();
   const coerceTableInto = ({ columns, rows }, obj) => {
     const idIdx = columns.indexOf("id");
     const noUseIdx = columns.indexOf("no_use");
@@ -511,9 +491,8 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
   };
 
   const topNames = [];
-  for (const p of archive.entries.keys()) {
-    if (!p.startsWith("db/") || !p.endsWith(".db")) continue;
-    const name = p.slice(3, -3);
+  for (let i = 0; i < dbPaths.length; i++) {
+    const name = dbPaths[i].slice(3, -3);
     if (!name.includes("@") && !name.includes("/")) topNames.push(name);
   }
   topNames.sort();
@@ -523,11 +502,6 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
 
   if (archive.canReadSync) {
     const mergeIntoSync = (name, dst) => {
-      const cached = parsedTableCache.get(name);
-      if (cached !== undefined) {
-        if (cached) Object.assign(dst, cached);
-        return;
-      }
       const rec = rawStore.getSync(name);
       if (!rec || rec.kind === "error") return;
       if (rec.kind === "alias") {
@@ -537,29 +511,19 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
       }
     };
     loadTableSync = (name) => {
-      if (parsedTableCache.has(name)) return parsedTableCache.get(name);
       const rec = rawStore.getSync(name);
-      if (!rec || rec.kind === "error") {
-        parsedTableCache.set(name, null);
-        return null;
-      }
+      if (!rec || rec.kind === "error") return null;
       const obj = {};
       if (rec.kind === "alias") {
         for (const [mName] of rec.members) mergeIntoSync(mName, obj);
       } else {
         coerceTableInto(rec, obj);
       }
-      parsedTableCache.set(name, obj);
       return obj;
     };
     emitProgress("gamecore_db", `Indexed ${topNames.length} gamecore DB tables (on-demand sync)…`);
   } else {
     async function mergeIntoAsync(name, dst) {
-      const cached = parsedTableCache.get(name);
-      if (cached !== undefined) {
-        if (cached) Object.assign(dst, cached);
-        return;
-      }
       const rec = await rawStore.getAsync(name);
       if (!rec || rec.kind === "error") return;
       if (rec.kind === "alias") {
@@ -569,19 +533,14 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
       }
     }
     async function loadSingle(name) {
-      if (parsedTableCache.has(name)) return parsedTableCache.get(name);
       const rec = await rawStore.getAsync(name);
-      if (!rec || rec.kind === "error") {
-        parsedTableCache.set(name, null);
-        return null;
-      }
+      if (!rec || rec.kind === "error") return null;
       const obj = {};
       if (rec.kind === "alias") {
         for (const [mName] of rec.members) await mergeIntoAsync(mName, obj);
       } else {
         coerceTableInto(rec, obj);
       }
-      parsedTableCache.set(name, obj);
       return obj;
     }
     for (let i = 0; i < topNames.length; i++) {

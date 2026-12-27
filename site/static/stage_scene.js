@@ -2,8 +2,9 @@
 // Extracted from site/app.html so versioned static assets can be cached immutable by sw.js.
 
 // ---------------- the stage ----------------
-const STAGE = { view:null, over:null, cam:{x:-650, y:-500, w:1300, h:730}, units:{}, center:[0,0], field:null,
+const STAGE = { view:null, over:null, face:null, cam:{x:-650, y:-500, w:1300, h:730}, units:{}, center:[0,0], field:null,
                 busy:0, ready:null, readyFor:null, cardActor:null, cardFor:null, last:performance.now(),
+                _stageEl:null, _boardEl:null, _stageDlg:null, _dialogs:null,
                 warmedMotions:new Map(), warmedDeath:new Map(), warmedEpoch:-1, warmedOverEpoch:-1, dmPending:null, dmCache:null, earlyScene:null, earlyDm:null, sceneSig:null, deckSig:null, bgPreloadP:null, sceneBuilt:false, builtArt:false, cardFxWarmed:false };
 
 async function initArt(){
@@ -12,7 +13,11 @@ async function initArt(){
     if(!st.ok) throw new Error(st.error || "game art unavailable");
     if(typeof spine === "undefined") throw new Error("WebGL animation runtime did not load");
     ART.build = st.build;
-    STAGE.view = new SpineView($("#stage")); STAGE.over = new SpineView($("#overlay")); STAGE.face = new SpineView($("#cardface"));
+    STAGE._stageEl = $("#stage"); STAGE._boardEl = $("#board"); STAGE._stageDlg = document.getElementById("stageDlg");
+    STAGE.view = new SpineView(STAGE._stageEl, {antialias:false, stencil:true});
+    STAGE.over = new SpineView($("#overlay"), {antialias:false, stencil:false});
+    STAGE.face = new SpineView($("#cardface"), {antialias:true, stencil:true});
+    if(typeof PFX !== "undefined" && PFX.attachStage) PFX.attachStage(STAGE.view);
     ART.ok = true;
     FX.data("model_data/public_preset.srmd").then(d => { PRESET = d; if(typeof syncUnitSystemFx === "function") syncUnitSystemFx(); });
     initEndTurnArt();
@@ -69,13 +74,17 @@ async function buildScene(){
       if(v.pruneBattleAssets) v.pruneBattleAssets((v.useGen || 0) + 1, 0);
       if(STAGE.over.pruneBattleAssets) STAGE.over.pruneBattleAssets((STAGE.over.useGen || 0) + 1, 0);
       if(STAGE.face && STAGE.face.pruneBattleAssets) STAGE.face.pruneBattleAssets((STAGE.face.useGen || 0) + 1, 0);
+      if(typeof clearDocs === "function") clearDocs();
+      if(typeof pruneCutinCaches === "function") pruneCutinCaches(scene);
       PREFETCH_PRESET = false;
     }
     if(v.useGen != null) v.useGen++;
     if(STAGE.over && STAGE.over.useGen != null) STAGE.over.useGen++;
+    if(STAGE.face && STAGE.face.useGen != null) STAGE.face.useGen++;
     if(canReuse && hasOverlap && STAGE.over.clear) STAGE.over.clear();
     ART.scene = scene; STAGE.field = f;
     v.shadows = f ? {length:f.shadow_length > 0 ? f.shadow_length : 0.2, angle:f.shadow_angle != null ? f.shadow_angle : 35} : {length:0.2, angle:35};
+    let startProps = null;
 
     if(sameField){
       v.actors.forEach(a => {
@@ -139,10 +148,7 @@ async function buildScene(){
               resetActor(pa, p.x, p.y, p.z, sc, (p.slot || 1) * zoom, null, null);
               if(pa.data && pa.data.findAnimation("normal_idle")) pa.state.setAnimation(0, "normal_idle", true);
             }
-            a.slotRow = p.row || null; a.touchR = TOUCH_R[art.scale_grade] || 75; a.scaleGrade = art.scale_grade || ""; a.grade = art.grade || "";
-            a.hpbarOffset = art.hpbar_stance_offset || null;
-            a.posOffset = art.position_stance_offset || null;
-            a.stance = m.stance || "normal"; a.cmdsets = art.cmdsets || []; a.hdAct = !!art.half_death_act;
+            applyMonsterMeta(a, p, art, m.stance || "normal");
             if(a.cmdset && a.cmdset !== (m.cmdset || null)){ await FX.attach(a, art.id, "monster"); if(!current()) return; a.cmdset = null; }
             if(m.cmdset){ await pushCmdSet(a, m.cmdset); if(!current()) return; }
             if(down) halfDeathPose(a, true, true);
@@ -174,7 +180,7 @@ async function buildScene(){
       }
       STAGE.center = C; if(!f || !f.ground) STAGE.cc = null;
       if(!current()) return;
-      var startProps = f ? (() => Promise.all(f.props.map(p => { const b = bones[p.bone];
+      startProps = f ? (() => Promise.all(f.props.map(p => { const b = bones[p.bone];
           const x = b ? b.worldX + b.a * p.x + b.b * p.y : C[0] + p.x, y = b ? b.worldY + b.c * p.x + b.d * p.y : C[1] + p.y;
           const k = b ? Math.hypot(b.a, b.c) : 1;
           return v.actor(p.src, {x, y, z:p.z, scale:(p.scale || 1) * k, rot:-(p.rot || 0), additive:p.additive, loop:true, randomStart:true, kind:"bg", guard:current})
@@ -203,7 +209,7 @@ async function buildScene(){
       if(typeof PRESET === "undefined" || !PRESET || typeof FX === "undefined" || !FX.preload) return Promise.resolve();
       const anyUnit = Array.isArray(loadedUnits) ? loadedUnits.find(a => a && a.dir && !a.removed) : null;
       if(!anyUnit) return Promise.resolve();
-      const pNames = ["system_eff_buff", "system_eff_debuff", "system_eff_heal", "system_eff_damaged"]
+      const pNames = ["system_eff_buff", "system_eff_debuff", "system_eff_heal", "system_eff_damaged", "system_eff_crack_impact", "curse_impact", "curse_impact_multi"]
         .filter(nm => PRESET.command && PRESET.command[nm]);
       if(!pNames.length) return Promise.resolve();
       PREFETCH_PRESET = true;
@@ -347,6 +353,13 @@ async function ensureMonsterArt(scene, monsterId){
   if(base) scene.monsters[monsterId] = base; else delete P[monsterId];
   return base;
 }
+function applyMonsterMeta(a, p, art, stance){
+  // B72: battletemplate slot (offset_x / offset_y move HP bar) and touch radius (scale_grade)
+  a.slotRow = p.row || null; a.touchR = TOUCH_R[art.scale_grade] || 75; a.scaleGrade = art.scale_grade || ""; a.grade = art.grade || "";
+  a.hpbarOffset = art.hpbar_stance_offset || null;
+  a.posOffset = art.position_stance_offset || null;
+  a.stance = stance; a.cmdsets = art.cmdsets || []; a.hdAct = !!art.half_death_act;
+}
 function attachMonsterParts(v, a, m, art, p, zoom, stance, isOk){
   a.slotScale = (p.slot || 1) * zoom;
   a.parts = [];                     // B85: srmd parts (Luscus' head + weapon arm), see SpineView.draw
@@ -360,11 +373,7 @@ function attachMonsterParts(v, a, m, art, p, zoom, stance, isOk){
       return true;
     }catch(e){ console.warn("[scene] part", pt.model, "failed:", e); return true; }
   }));
-  // B72: battletemplate slot (offset_x / offset_y move HP bar) and touch radius (scale_grade)
-  a.slotRow = p.row || null; a.touchR = TOUCH_R[art.scale_grade] || 75; a.scaleGrade = art.scale_grade || ""; a.grade = art.grade || "";
-  a.hpbarOffset = art.hpbar_stance_offset || null;
-  a.posOffset = art.position_stance_offset || null;
-  a.stance = stance; a.cmdsets = art.cmdsets || []; a.hdAct = !!art.half_death_act;
+  applyMonsterMeta(a, p, art, stance);
   return partsP;
 }
 function monsterArtFor(scene, monsterId, modelId){
@@ -541,10 +550,14 @@ async function syncUnits(first){
   return loaded;
 }
 
+function stageCssSize(){
+  if(STAGE.view) return STAGE.view.cssSize();
+  const c = STAGE._stageEl || (STAGE._stageEl = $("#stage"));
+  return c ? [c.clientWidth, c.clientHeight] : [1280, 720];
+}
 function layoutCamera(){
-  const c = $("#stage"), aspect = Math.max(.6, c.clientWidth / Math.max(1, c.clientHeight));
-  const f = STAGE.field, C = STAGE.center;
-  const pc = f ? f.player_center : [-330, -150], ec = f ? f.enemy_center : [275, -125];
+  const [sw, sh] = stageCssSize(), aspect = Math.max(.6, sw / Math.max(1, sh));
+  const C = STAGE.center;
   // The game shows the 1280x720 design view (wider screens up to 1580) centred on the map origin (game_map
   // field_root at the design centre, SystemNode focus_node / camera_root, EV-146) and letterboxes the rest:
   // narrower boards get bars top and bottom, wider than 1580 bars at the sides. No offset: the map origin is
@@ -553,31 +566,40 @@ function layoutCamera(){
   // B75 (U99 "part of floor missing"): no permanent bars on the lab board -- the map reaches past the 720-high
   // design view -- except during full-screen cutscenes / cut-ins so 16:9 art stays cleanly framed with the panel open
   const hasScr = v => !!(v && v.actors.some(a => a.screen && a.visible !== false && !a.removed));
-  const cutBars = $("#board").classList.contains("cutting") || (EXCL.n > 0 && (hasScr(STAGE.view) || hasScr(STAGE.over)));
+  const B = STAGE._boardEl || (STAGE._boardEl = $("#board"));
+  const cutBars = (B && B.classList.contains("cutting")) || (EXCL.n > 0 && (hasScr(STAGE.view) || hasScr(STAGE.over)));
   STAGE.cam = {x:C[0] - w / 2, y:C[1] - h / 2, w, h, design:{w:dw, h:720}, bars:cutBars};
 }
 function toScreen(x, y){
-  const c = $("#stage"), cam = STAGE.cam;
-  return [(x - cam.x) / cam.w * c.clientWidth, (1 - (y - cam.y) / cam.h) * c.clientHeight];
+  const [sw, sh] = stageCssSize(), cam = STAGE.cam;
+  return [(x - cam.x) / cam.w * sw, (1 - (y - cam.y) / cam.h) * sh];
 }
 function unitBox(uid){
-  const a = STAGE.units[uid];
+  const a = STAGE.units[uid], [sw, sh] = stageCssSize();
   if(a && a !== "loading"){
+    const cam = STAGE.cam, px = sw / cam.w, py = sh / cam.h;
     const sc = Math.abs(a.skel.scaleY), w = (a.data.width || 200) * sc, h = (a.data.height || 300) * sc;
-    const [x0, y0] = toScreen(a.skel.x - w * .32, a.skel.y + h * .92), [x1, y1] = toScreen(a.skel.x + w * .32, a.skel.y);
-    const o = {x:x0, y:y0, w:x1 - x0, h:y1 - y0, cx:(x0 + x1) / 2, top:y0, bottom:y1};
+    const x0 = (a.skel.x - w * .32 - cam.x) * px, y0 = (1 - (a.skel.y + h * .92 - cam.y) / cam.h) * sh;
+    const x1 = (a.skel.x + w * .32 - cam.x) * px, y1 = (1 - (a.skel.y - cam.y) / cam.h) * sh;
+    const o = a._box || (a._box = {});
+    o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0; o.cx = (x0 + x1) / 2; o.top = y0; o.bottom = y1;
     // B72 (EV-207): the model's own bones. TARGET = aim / touch centre (getTargetBonePosition); hpbar + the slot's
     // offset_x / offset_y x the model scale = the HP bar (EntityEnemy.updateHudPosition)
-    const px = (c => c.clientWidth / STAGE.cam.w)($("#stage")), tb = a.skel.findBone("target"), hb = a.skel.findBone("hpbar");
-    if(tb){ [o.tx, o.ty] = toScreen(tb.worldX, tb.worldY); o.R = (a.touchR || 75) * px; }
-    if(hb){ const r = a.slotRow || {}, ho = (a.hpbarOffset && a.hpbarOffset[a.stance || "normal"]) || {}; [o.hx, o.hy] = toScreen(hb.worldX + ((r.offset_x || 0) + (ho.x || 0)) * sc, hb.worldY + ((r.offset_y || 0) + (ho.y || 0)) * sc); }
+    const tb = a.skel.findBone("target"), hb = a.skel.findBone("hpbar");
+    if(tb){ o.tx = (tb.worldX - cam.x) * px; o.ty = (1 - (tb.worldY - cam.y) / cam.h) * sh; o.R = (a.touchR || 75) * px; }
+    else { o.tx = undefined; o.ty = undefined; o.R = undefined; }
+    if(hb){
+      const r = a.slotRow || {}, ho = (a.hpbarOffset && a.hpbarOffset[a.stance || "normal"]) || {};
+      o.hx = (hb.worldX + ((r.offset_x || 0) + (ho.x || 0)) * sc - cam.x) * px;
+      o.hy = (1 - (hb.worldY + ((r.offset_y || 0) + (ho.y || 0)) * sc - cam.y) / cam.h) * sh;
+    } else { o.hx = undefined; o.hy = undefined; }
     return o;
   }
   // no art: fixed anchors so the HUD still works
-  const c = $("#stage"), mons = hudMonsters(), isM = mons.some(m => m.uid === uid);
+  const mons = hudMonsters(), isM = mons.some(m => m.uid === uid);
   const list = isM ? mons : (S ? S.members : []), i = Math.max(0, list.findIndex(m => m.uid === uid)), n = list.length || 1;
-  const cx = isM ? c.clientWidth * (0.62 + 0.26 * (n > 1 ? i / (n - 1) : .5)) : c.clientWidth * (0.15 + 0.09 * i);
-  const top = c.clientHeight * .28, bottom = c.clientHeight * .68;
+  const cx = isM ? sw * (0.62 + 0.26 * (n > 1 ? i / (n - 1) : .5)) : sw * (0.15 + 0.09 * i);
+  const top = sh * .28, bottom = sh * .68;
   return {x:cx - 60, y:top, w:120, h:bottom - top, cx, top, bottom};
 }
 
@@ -589,7 +611,7 @@ async function initEndTurnArt(){
               + `<img class="btp" src="${u("btn_turn_over_touch_p")}"><canvas id="etfx"></canvas>`;
   b.classList.add("art");
   try{
-    ET.view = new SpineView($("#etfx"));
+    ET.view = new SpineView($("#etfx"), {antialias:false, stencil:false});
     ET.a = await ET.view.actor("effect/turn_end_button", {anim:"off", loop:true});
     ET.on = false;
     b.classList.add("fx");
@@ -605,16 +627,23 @@ function drawEndTurn(dt){
     ET.a.state.addAnimation(0, on ? "on" : "off", true, 0);
   }
   // world units = pixels of the 156 px touch button the effect is laid out on; the canvas is 1.5x the button
-  const c = $("#etfx"), k = (c.clientWidth / 1.5) / 156, w = c.clientWidth / k, h = c.clientHeight / k;
+  const [ew, eh] = ET.view.cssSize(), k = (ew / 1.5) / 156 || 1, w = ew / k, h = eh / k;
   ET.view.draw({x:-w / 2, y:-h / 2, w, h}, dt);
 }
 
+function anyDialogOpen(){
+  if(!STAGE._dialogs) STAGE._dialogs = Array.from(document.querySelectorAll("dialog"));
+  const ds = STAGE._dialogs;
+  for(let i = 0; i < ds.length; i++) if(ds[i].open) return true;
+  return false;
+}
 function frame(now){
   if(document.hidden){ STAGE.last = now; requestAnimationFrame(frame); return; }
-  const stageDlgOpen = !!document.getElementById("stageDlg")?.open;
+  const stageDlg = STAGE._stageDlg || (STAGE._stageDlg = document.getElementById("stageDlg"));
+  const stageDlgOpen = !!(stageDlg && stageDlg.open);
   const handMoved = !stageDlgOpen && typeof HAND !== "undefined" && HAND.step ? HAND.step(now) : false;
   const gap = now - (STAGE.last || 0);
-  const modalOpen = !busy() && !!document.querySelector("dialog[open]");
+  const modalOpen = !busy() && anyDialogOpen();
   if(STAGE.last && gap < (modalOpen ? 100 : 15.2)){
     // On high-refresh (>60 Hz) displays throttle heavy #stage redraw to ~60fps,
     // while keeping card-attached canvases locked to hand transforms every rAF (0px lag).
@@ -622,8 +651,8 @@ function frame(now){
       if(sel && sel.needs_target && typeof drawAim === "function") drawAim(0);
       drawCardFace(0);
       drawCardFx(0);
-      drawGlow(0);
       if(typeof LINKFX !== "undefined") LINKFX.draw(0);
+      drawGlow(0);
     } else if(!ART.ok && sel && sel.needs_target && typeof drawAim === "function"){
       drawAim(0);
     }
@@ -633,17 +662,19 @@ function frame(now){
   const dt0 = Math.min(0.05, gap / 1000); STAGE.last = now;
   const dt = FX.step(dt0 * (INSTANT() ? 1 : SPEED()));   // game clock: slow motion, timers, effects, camera shakes (B7 speed)
   // The stage picker covers the battlefield; keep the game clock moving but do not redraw its GPU canvases.
-  if(document.getElementById("stageDlg").open){ requestAnimationFrame(frame); return; }
+  if(stageDlgOpen){ requestAnimationFrame(frame); return; }
   if(ART.ok && STAGE.view){
     layoutCamera();
+    const pfxStaged = typeof PFX !== "undefined" && PFX.beginStage && PFX.beginStage(STAGE.view);
     STAGE.view.draw(FX.camApply(STAGE.cam), dt, STAGE.cam);
-    if(typeof PFX !== "undefined") PFX.render(STAGE.view.canvas);   // B86: the game's screen filters over the board
+    if(pfxStaged) PFX.endStage(STAGE.view);
+    else if(typeof PFX !== "undefined") PFX.render(STAGE.view.canvas);   // WebGL1 fallback
     drawOverlay(dt);
     drawCardFace(dt);
     drawEndTurn(dt0 * (INSTANT() ? 1 : SPEED()));
     drawCardFx(dt);
+    if(typeof LINKFX !== "undefined") LINKFX.draw(dt);   // B110 Linked card lines (shared #cardglow or 2D fallback)
     drawGlow(dt);
-    if(typeof LINKFX !== "undefined") LINKFX.draw(dt);   // B110 Linked card lines
   }
   if(typeof drawAim === "function") drawAim(dt0);
   placeHud();

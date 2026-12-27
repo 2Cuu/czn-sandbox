@@ -126,19 +126,87 @@ export function decryptPlpck(raw, masterKey = null, inPlace = false) {
   return out;
 }
 
+const _rowFactoryCache = new Map();
+
+/**
+ * Compile a monomorphic V8 object-literal row factory for a PLPcK column schema.
+ * Keeps wide tables (e.g. `skill_eff`, 77 cols x 16k rows) in fast hidden-class mode.
+ */
+export function makeRowFactory(columns, { coerce = false } = {}) {
+  if (!columns || columns.length > 256) return null;
+  const sig = (coerce ? "C\0" : "R\0") + columns.join("\0");
+  let fn = _rowFactoryCache.get(sig);
+  if (fn !== undefined) return fn;
+  const lastIdx = new Map();
+  for (let i = 0; i < columns.length; i++) lastIdx.set(columns[i], i);
+  const parts = ["return {"];
+  for (let i = 0; i < columns.length; i++) {
+    const k = columns[i];
+    if (lastIdx.get(k) !== i) continue;
+    const keyExpr = k === "__proto__" ? '["__proto__"]' : JSON.stringify(k);
+    if (coerce) {
+      if (k === "id") parts.push(`${keyExpr}:typeof v[${i}]==="string"?v[${i}]:String(v[${i}]??""),`);
+      else parts.push(`${keyExpr}:c(v[${i}]??""),`);
+    } else {
+      parts.push(`${keyExpr}:v[${i}]??"",`);
+    }
+  }
+  parts.push("};");
+  try {
+    fn = coerce ? new Function("v", "c", parts.join("")) : new Function("v", parts.join(""));
+  } catch {
+    fn = null;
+  }
+  _rowFactoryCache.set(sig, fn);
+  return fn;
+}
+
+/**
+ * Pick best `db/*.db` candidate paths for PLPcK XOR master-key derivation
+ * (prefers smallest files >= 128 KB to match `deriveKey`'s sample window without reading `text.db`).
+ */
+export function collectKeyProbeCandidates(archive, paths, fallbackPath = "text/en/text.db") {
+  const big = [];
+  const small = [];
+  const getLen = typeof archive.entryLength === "function"
+    ? (p) => archive.entryLength(p)
+    : (p) => archive.entries?.get(p)?.length || 0;
+  for (const p of paths) {
+    const len = getLen(p);
+    if (len >= 131072) big.push([p, len]);
+    else if (len > 32768) small.push([p, len]);
+  }
+  big.sort((a, b) => a[1] - b[1]);
+  small.sort((a, b) => b[1] - a[1]);
+  const out = [...big.slice(0, 12), ...small.slice(0, 8)];
+  const hasFallback = typeof archive.hasStream === "function"
+    ? archive.hasStream(fallbackPath)
+    : (typeof archive.has === "function" && archive.has(fallbackPath));
+  if (fallbackPath && hasFallback) out.push([fallbackPath, 0]);
+  return out;
+}
+
+function _readPlpckHeaderMeta(len, u16At, u32At, bAt) {
+  if (len < HEADER_SIZE) return null;
+  const size = u16At(6);
+  if (size !== HEADER_SIZE) return null;
+  const slots = u32At(21);
+  const at = bAt(25) * 0x100000000 + u32At(26);
+  if (at < HEADER_SIZE || at + 5 > len) return null;
+  if (bAt(at + 4) !== 1 || u32At(at) !== 5 * (slots + 1)) return null;
+  const slotBase = at + 5;
+  if (slotBase + slots * 5 > len) return null;
+  return { slots, slotBase };
+}
+
 /** Validate a plain PLPcK header & hash table and invoke `onEntry(nameStart, dataStart, dataEnd)` for every entry. */
 function walkPlainEntries(plain, onEntry) {
   const len = plain.byteLength;
   if (len < HEADER_SIZE) throw new Error(`PLPcK buffer too small: ${len}`);
   const dv = new DataView(plain.buffer, plain.byteOffset, len);
-  const size = dv.getUint16(6, true);
-  if (size !== HEADER_SIZE) throw new Error(`Unexpected PLPcK header size: ${size}`);
-  const slots = dv.getUint32(21, true);
-  const at = plain[25] * 0x100000000 + dv.getUint32(26, true);
-  if (at < HEADER_SIZE || at + 5 > len) throw new Error(`PLPcK root offset out of bounds: ${at}`);
-  if (plain[at + 4] !== 1 || dv.getUint32(at, true) !== 5 * (slots + 1)) throw new Error("PLPcK root is not hash table");
-  const slotBase = at + 5;
-  if (slotBase + slots * 5 > len) throw new Error(`PLPcK hash table truncated (${slotBase + slots * 5} > ${len})`);
+  const meta = _readPlpckHeaderMeta(len, (o) => dv.getUint16(o, true), (o) => dv.getUint32(o, true), (o) => plain[o]);
+  if (!meta) throw new Error("Invalid or truncated PLPcK header/hash table");
+  const { slots, slotBase } = meta;
 
   for (let s = 0; s < slots; s++) {
     const sp = slotBase + s * 5;
@@ -274,14 +342,11 @@ export function parseTableIfColMatch(raw, masterKey = null, colRe = null) {
   const u32At = (off) => ((bAt(off) | (bAt(off + 1) << 8) | (bAt(off + 2) << 16) | (bAt(off + 3) << 24)) >>> 0);
 
   if (!isPlain && (bAt(0) !== 0x50 || bAt(1) !== 0x4c || bAt(2) !== 0x50 || bAt(3) !== 0x63 || bAt(4) !== 0x4b)) return null;
-  if (u16At(6) !== HEADER_SIZE) return null;
-  const slots = u32At(21);
-  const at = bAt(25) * 0x100000000 + u32At(26);
-  if (at < HEADER_SIZE || at + 5 > len || bAt(at + 4) !== 1 || u32At(at) !== 5 * (slots + 1)) return null;
-  const slotBase = at + 5;
-  if (slotBase + slots * 5 > len) return null;
+  const hdr = _readPlpckHeaderMeta(len, u16At, u32At, bAt);
+  if (!hdr) return null;
+  const { slots, slotBase } = hdr;
 
-  let width = -1, count = -1;
+  let width = -1, count = -1, maxCi = -1;
   const colSpans = new Map();
   const scratch = new Uint8Array(256);
   const decSpan = (start, end) => {
@@ -293,7 +358,7 @@ export function parseTableIfColMatch(raw, masterKey = null, colRe = null) {
     return decodeAsciiFast(buf, 0, n);
   };
 
-  for (let s = 0; s < slots; s++) {
+  outer: for (let s = 0; s < slots; s++) {
     const sp = slotBase + s * 5;
     const bhi = bAt(sp), blo = u32At(sp + 1);
     if (!bhi && !blo) continue;
@@ -310,7 +375,13 @@ export function parseTableIfColMatch(raw, masterKey = null, colRe = null) {
         else if (name === "\trows" && dataLen >= 4) count = u32At(dataStart);
         else {
           const ci = Number(name.slice(1));
-          if (Number.isInteger(ci) && ci >= 0) colSpans.set(ci, [dataStart, dataEnd]);
+          if (Number.isInteger(ci) && ci >= 0) {
+            colSpans.set(ci, [dataStart, dataEnd]);
+            if (ci > maxCi) maxCi = ci;
+          }
+        }
+        if (width >= 0 && count >= 0 && colSpans.size === width && maxCi === width - 1) {
+          break outer;
         }
       }
       if (!nhi && !nlo) break;
@@ -343,9 +414,23 @@ export function parseKV(raw, masterKey = null, kcol = "id", vcol = "text", inPla
   const plain = decryptPlpck(raw, masterKey, inPlace);
   try {
     let width = -1, ki = -1, vi = -1;
+    let cap = 16384;
+    let spans = new Int32Array(cap);
+    let nSpans = 0;
     walkPlainEntries(plain, (nameStart, dataStart, dataEnd, dv) => {
       const nameLen = dataStart - nameStart;
-      if (nameLen >= 2 && plain[nameStart] === 0x09 && plain[nameStart + 1] !== 0x09) {
+      if (nameLen === 0 || plain[nameStart] !== 0x09) {
+        if (nSpans + 2 > cap) {
+          cap <<= 1;
+          const next = new Int32Array(cap);
+          next.set(spans);
+          spans = next;
+        }
+        spans[nSpans++] = dataStart;
+        spans[nSpans++] = dataEnd;
+        return;
+      }
+      if (nameLen >= 2 && plain[nameStart + 1] !== 0x09) {
         const name = decodeAsciiFast(plain, nameStart, dataStart);
         if (name === "\tcols" && dataEnd - dataStart >= 4) width = dv.getUint32(dataStart, true);
         else if (name !== "\trows") {
@@ -360,20 +445,51 @@ export function parseKV(raw, masterKey = null, kcol = "id", vcol = "text", inPla
         }
       }
     });
-    // Fast path for standard 2-column primary-key KV tables (e.g. text.db: 115k rows):
+    // Fast 1-pass chunked UTF-8 decode for standard 2-column primary-key KV tables (e.g. text.db: 120k rows):
+    // Packs each row as `k + 0x00 + v + 0x00` into a 256 KB scratch buffer so `.split("\0")`
+    // is 100% collision-free on empty values and arbitrary UTF-8 with ~50x fewer TextDecoder calls.
     if (width === 2 && ki === 0 && vi === 1) {
       const out = new Map();
-      walkPlainEntries(plain, (nameStart, dataStart, dataEnd) => {
-        if (dataStart === nameStart || plain[nameStart] !== 0x09) {
-          const rowStr = td.decode(plain.subarray(dataStart, dataEnd));
-          const nul1 = rowStr.indexOf("\0");
-          if (nul1 < 0) out.set(rowStr, "");
-          else {
-            const nul2 = rowStr.indexOf("\0", nul1 + 1);
-            out.set(rowStr.slice(0, nul1), nul2 < 0 ? rowStr.slice(nul1 + 1) : rowStr.slice(nul1 + 1, nul2));
-          }
+      const CHUNK_CAP = 262144;
+      const chunk = new Uint8Array(CHUNK_CAP);
+      let pos = 0;
+      const flushChunk = () => {
+        if (pos === 0) return;
+        const parts = td.decode(chunk.subarray(0, pos)).split("\0");
+        for (let j = 0; j + 1 < parts.length; j += 2) {
+          out.set(parts[j], parts[j + 1]);
         }
-      });
+        pos = 0;
+      };
+      for (let i = 0; i < nSpans; i += 2) {
+        const s = spans[i], e = spans[i + 1];
+        let nul1 = -1;
+        for (let p = s; p < e; p++) { if (plain[p] === 0) { nul1 = p; break; } }
+        const ks = s, ke = nul1 < 0 ? e : nul1;
+        let vs = 0, ve = 0;
+        if (nul1 >= 0 && nul1 + 1 < e) {
+          vs = nul1 + 1;
+          let nul2 = e;
+          for (let p = vs; p < e; p++) { if (plain[p] === 0) { nul2 = p; break; } }
+          ve = nul2;
+        }
+        const kLen = ke - ks, vLen = ve - vs;
+        const need = kLen + vLen + 2;
+        if (need > CHUNK_CAP) {
+          flushChunk();
+          out.set(
+            kLen > 0 ? td.decode(plain.subarray(ks, ke)) : "",
+            vLen > 0 ? td.decode(plain.subarray(vs, ve)) : "",
+          );
+          continue;
+        }
+        if (pos + need > CHUNK_CAP) flushChunk();
+        if (kLen > 0) { chunk.set(plain.subarray(ks, ke), pos); pos += kLen; }
+        chunk[pos++] = 0;
+        if (vLen > 0) { chunk.set(plain.subarray(vs, ve), pos); pos += vLen; }
+        chunk[pos++] = 0;
+      }
+      flushChunk();
       return out;
     }
   } catch (_) {}
@@ -402,6 +518,25 @@ export class RawPlpckStore {
 
   has(name) { return this._entries.has(name); }
 
+  putTable(name, columns, rows) {
+    const rec = { kind: "table", columns, rows };
+    this._entries.set(name, rec);
+    this._rawOrder.delete(name);
+    this._rawOrder.set(name, true);
+    this._evictIfNeeded();
+    return rec;
+  }
+
+  clearTables() {
+    for (const name of this._rawOrder.keys()) this._entries.delete(name);
+    this._rawOrder.clear();
+  }
+
+  setMaxRawTables(maxRawTables) {
+    this._maxRawTables = maxRawTables;
+    this._evictIfNeeded();
+  }
+
   _touchRaw(name) {
     if (this._rawOrder.has(name)) {
       this._rawOrder.delete(name);
@@ -420,6 +555,7 @@ export class RawPlpckStore {
 
   _hasDb(p) {
     if (!this.archive) return false;
+    if (typeof this.archive.hasStream === "function") return this.archive.hasStream(p);
     const e = this.archive.entries?.get(p);
     if (e) return !this.archive.streams || this.archive.streams.has(e.group);
     return typeof this.archive.has === "function" ? this.archive.has(p) : false;
@@ -432,12 +568,7 @@ export class RawPlpckStore {
       return rec;
     }
     const { columns, rows } = parseTable(raw, this.masterKey, true);
-    const rec = { kind: "table", columns, rows };
-    this._entries.set(name, rec);
-    this._rawOrder.delete(name);
-    this._rawOrder.set(name, true);
-    this._evictIfNeeded();
-    return rec;
+    return this.putTable(name, columns, rows);
   }
 
   getSync(name) {

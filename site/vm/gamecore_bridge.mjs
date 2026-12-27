@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.2";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.2";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.2";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.2";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.2";
-import { runReplaySummary } from "./replay.mjs?v=0.3.2";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.2";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.2";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.3";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.3";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.3";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.3";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.3";
+import { runReplaySummary } from "./replay.mjs?v=0.3.3";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.3";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.3";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -190,7 +190,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.2";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.3";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -1366,11 +1366,59 @@ export class GamecoreBridge {
     return { slots, queue };
   }
 
+  _replayEgoSlotCheck(slot) {
+    const b = this.wt?.battle;
+    if (!b) return { empty: true, blocked: "no battle", card_id: "", card_uid: null };
+    const deck = Array.isArray(b.ep_skill_deck) ? b.ep_skill_deck : [];
+    const entry = slot === 3 ? b.temp_ep_skill_slot : (Number.isInteger(slot) && slot >= 0 && slot < 3 ? deck[slot] : null);
+    if (!entry || typeof entry !== "object") return { empty: true, blocked: "empty", card_id: "", card_uid: null };
+    const card = entry.skill || entry.card || b.cardMap?.[entry.card_id] || b.cardMap?.[entry.id] || null;
+    const resId = String(entry.card_res_id ?? entry.res_id ?? card?.res_id ?? "");
+    if (!resId) return { empty: true, blocked: "empty", card_id: "", card_uid: null };
+    const meta = (slot < 3 ? this.spec?.ep_slots?.[slot] : null) || {};
+    const row = this.db.get("card", resId) || {};
+    const isPartner = Boolean(entry.isPartner ?? card?.is_partner_skill ?? (String(meta.kind ?? entry.kind ?? "") === "partner"));
+    const bp = this.mods?.BattleProc?.getInstance?.();
+
+    let costRaw = Number(entry.origin_cost ?? card?.origin_cost ?? card?.cost_result ?? card?.cost ?? row.cost ?? 0) * 100;
+    if (!Number.isFinite(costRaw) || costRaw < 0) costRaw = Number(meta.cost ?? row.cost ?? 0) * 100;
+    try {
+      const vmCost = bp?.getEpSkillCost?.(this.wt, entry, false);
+      if (Number.isFinite(Number(vmCost))) costRaw = Number(vmCost);
+    } catch { /* fallback */ }
+
+    let blocked = "";
+    try {
+      const why = bp?.getEpSkillBanReason?.(this.wt, entry);
+      if (why) blocked = String(why);
+    } catch { /* fallback */ }
+    if (!blocked && !isPartner && this.wt?.battle_stage_worktable) {
+      try {
+        if (this.mods?.StressProc?.isCollapseOnCharacterByID?.(this.wt.battle_stage_worktable, Number(entry.char_id))) {
+          blocked = "collapsed";
+        }
+      } catch { /* ignore */ }
+    }
+    if (!blocked && meta.blocked && !/^needs\b/i.test(String(meta.blocked))) blocked = String(meta.blocked);
+    if (!blocked && Number(b.ep ?? 0) + 1e-8 < costRaw) blocked = "ep";
+    const epCid = Number(entry.card_id ?? entry.id ?? card?.id);
+    return { empty: false, blocked, card_id: resId, card_uid: Number.isFinite(epCid) ? epCid : null };
+  }
+
   /**
    * Launch a fresh live `gamecore/` battle from a resolved stage/team spec.
    */
-  async startBattle(spec) {
+  async startBattle(spec, opts = null) {
     if (!this.ready) throw new Error("GamecoreBridge not initialized");
+    const isReplaying = Boolean(opts?._replaying);
+    const skipState = Boolean(opts?._skipState);
+    const prevSkipDisp = this._skipCardDisplay;
+    const prevLean = this._leanClientData;
+    if (isReplaying) {
+      this._skipCardDisplay = true;
+      this._leanClientData = true;
+    }
+    try {
     const { mods, db } = this;
     const {
       DenoUserContext, BattleWorktable, BattleProc, BattleStateProc, BattleCardProc,
@@ -2070,11 +2118,15 @@ export class GamecoreBridge {
     if (this._hasPendingInterrupt(wt)) {
       this.pendingAction = { type: "start_pick", picks: [] };
       if (Array.isArray(spec.start_picks) && spec.start_picks.length) {
-        await this.performAction({ type: "start_pick", picks: spec.start_picks });
+        await this.performAction({ type: "start_pick", picks: spec.start_picks }, { _replaying: true, _skipState: true });
       }
     }
     this._checkResult();
-    return this.getState();
+    return skipState ? null : this.getState();
+    } finally {
+      this._skipCardDisplay = prevSkipDisp;
+      this._leanClientData = prevLean;
+    }
   }
 
   _hasPendingInterrupt(wt = this.wt) {
@@ -2370,7 +2422,7 @@ export class GamecoreBridge {
 
   async _replayHistory(actions) {
     const savedRedo = this.redoStack;
-    await this.startBattle(this.spec);
+    await this.startBattle(this.spec, { _replaying: true, _skipState: true });
     this.redoStack = savedRedo;
     for (const a of actions) {
       await this.performAction(a, { _replaying: true, _skipState: true });
@@ -4456,6 +4508,56 @@ export class GamecoreBridge {
     return base;
   }
 
+  _replayCardView(cardId, inHand = true) {
+    const b = this.wt.battle;
+    const c = b.cardMap[cardId];
+    if (!c) return null;
+    const row = this.db.get("card", c.res_id) || {};
+    const ownerUi = this.charVmToUi.get(Number(c.char_id))
+      || this.charVmToUi.get(Number(c.cook_owner_char_id))
+      || this.charVmToUi.get(1)
+      || "c0";
+    const cost = Number(c.cost_result ?? c.cost ?? row.cost ?? 0);
+    const baseCost = this._cardBaseCost(c, row, cost);
+    const liveTalents = this._cardTalents(c, row);
+    const hasUnplayable = liveTalents.includes("TALENT_UNPLAYABLE");
+    const isAvailable = typeof this.wt?.isCardAvailable === "function"
+      ? Boolean(this.wt.isCardAvailable(Number(c.id)))
+      : !Boolean(c.unusable || c.banned);
+    const isPlayable = Boolean(isAvailable && !hasUnplayable && !c.unusable && !c.banned);
+    const costOk = inHand ? (c.available !== false) : (cost <= Number(b.energy ?? 0) || baseCost < 0);
+    const playable = !this.result && isPlayable && c.available !== false && costOk;
+
+    const sparks = [];
+    const pushSpark = (v) => {
+      if (v == null) return;
+      const str = String(v).trim();
+      if (str && !/^none$/i.test(str) && !sparks.includes(str)) sparks.push(str);
+    };
+    if (c.r_spark && typeof c.r_spark === "object") {
+      if (c.r_spark.category === "CATEGORY_PUBLIC") pushSpark(c.r_spark.res_id);
+      pushSpark(c.r_spark.god_r_spark_res_id);
+    }
+    if (Array.isArray(c.support_r_spark)) {
+      for (const sr of c.support_r_spark) pushSpark(sr && typeof sr === "object" ? sr.res_id : sr);
+    } else if (c.support_r_spark && typeof c.support_r_spark === "object") {
+      pushSpark(c.support_r_spark.res_id);
+    }
+    if (Array.isArray(c.partner_support_r_spark_res_ids)) {
+      for (const sr of c.partner_support_r_spark_res_ids) pushSpark(sr);
+    }
+
+    return {
+      uid: Number(c.id),
+      card_id: String(c.res_id),
+      name: this._cardDisplayName(c),
+      cost: Math.max(0, cost),
+      owner: ownerUi,
+      sparks,
+      playable,
+    };
+  }
+
   _cardView(cardId, viewCtx = null) {
     const b = this.wt.battle;
     const c = b.cardMap[cardId];
@@ -4674,6 +4776,22 @@ export class GamecoreBridge {
     const cards = (map[name] || []).map((id) => this._cardView(id, viewCtx)).filter(Boolean);
     if (name === "draw") cards.sort((a, b) => (a.cost - b.cost) || String(a.name || "").localeCompare(String(b.name || "")));
     return cards;
+  }
+
+  getLiveMonstersLite() {
+    const mons = this.wt?.battle?.monsters;
+    if (!Array.isArray(mons) || !mons.length) return [];
+    this._syncMonsterUids();
+    const out = [];
+    for (let i = 0; i < mons.length; i++) {
+      const m = mons[i];
+      if (!m) continue;
+      out.push({
+        uid: this.monVmToUi.get(Number(m.id)) || `m${this.waveIdx}_${i}`,
+        monster_id: String(m.res_id || ""),
+      });
+    }
+    return out;
   }
 
   getState(logFrom = null, logGen = null, opts = null) {

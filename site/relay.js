@@ -106,8 +106,11 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
   const STYLE_ATTR_RE = /(\sstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/i;
 
   const _blobSync = new Map();
+  const _blobSizes = new Map(); // non-font apiPath -> byteLength (LRU order mirrors _blobSync)
   const _blobPending = new Map();
-  const _createdBlobs = [];
+  const _pinnedBlobs = new Set(); // font blob URLs pinned for document lifetime
+  const MAX_BLOB_BYTES = 192 * 1024 * 1024;
+  let _blobBytes = 0;
   let _blobMode = false;
 
   function _headerType(headers, apiPath) {
@@ -118,8 +121,52 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
     }
     return apiPath.startsWith('/api/art/font?') ? 'font/ttf' : 'image/png';
   }
+  function _touchBlob(apiPath) {
+    if (!_blobSizes.has(apiPath)) return;
+    const u = _blobSync.get(apiPath);
+    const sz = _blobSizes.get(apiPath);
+    _blobSync.delete(apiPath); _blobSync.set(apiPath, u);
+    _blobSizes.delete(apiPath); _blobSizes.set(apiPath, sz);
+  }
+  function _collectLiveBlobUrls() {
+    const live = new Set();
+    try {
+      const imgs = document.querySelectorAll('img[src^="blob:"]');
+      for (let i = 0; i < imgs.length; i++) live.add(imgs[i].getAttribute('src'));
+      const styled = document.querySelectorAll('[style*="blob:"]');
+      for (let i = 0; i < styled.length; i++) {
+        const st = styled[i].getAttribute('style') || '';
+        const ms = st.match(/blob:[^\s"')]+/g);
+        if (ms) for (let j = 0; j < ms.length; j++) live.add(ms[j]);
+      }
+    } catch (_) {}
+    return live;
+  }
+  function _evictBlobsIfNeeded() {
+    if (_blobBytes <= MAX_BLOB_BYTES) return;
+    const live = _collectLiveBlobUrls();
+    const limit = _blobSizes.size;
+    let checked = 0;
+    while (_blobBytes > MAX_BLOB_BYTES && checked < limit && _blobSizes.size > 0) {
+      const oldest = _blobSizes.keys().next().value;
+      const sz = _blobSizes.get(oldest);
+      const url = _blobSync.get(oldest);
+      checked++;
+      if (url && live.has(url)) {
+        _touchBlob(oldest);
+        continue;
+      }
+      _blobSizes.delete(oldest);
+      _blobSync.delete(oldest);
+      _blobBytes = Math.max(0, _blobBytes - sz);
+      if (url) { try { URL.revokeObjectURL(url); } catch (_) {} }
+    }
+  }
   function _getBlobUrl(apiPath) {
-    if (_blobSync.has(apiPath)) return Promise.resolve(_blobSync.get(apiPath));
+    if (_blobSync.has(apiPath)) {
+      _touchBlob(apiPath);
+      return Promise.resolve(_blobSync.get(apiPath));
+    }
     const inflight = _blobPending.get(apiPath);
     if (inflight) return inflight;
     const p = _directRequest(apiPath, 'GET', '', null).then(data => {
@@ -128,9 +175,16 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
         if (data && !data.error && data.status >= 400 && data.status < 500) _blobSync.set(apiPath, null);
         return null;
       }
+      const byteLen = data.body.byteLength || 0;
       const url = URL.createObjectURL(new Blob([data.body], { type: _headerType(data.headers, apiPath) }));
       _blobSync.set(apiPath, url);
-      _createdBlobs.push(url);
+      if (apiPath.startsWith('/api/art/font?')) {
+        _pinnedBlobs.add(url);
+      } else {
+        _blobSizes.set(apiPath, byteLen);
+        _blobBytes += byteLen;
+        _evictBlobsIfNeeded();
+      }
       return url;
     }, () => {
       _blobPending.delete(apiPath);
@@ -141,9 +195,12 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
   }
   window.addEventListener('pagehide', e => {
     if (e && e.persisted) return;
-    for (const u of _createdBlobs) { try { URL.revokeObjectURL(u); } catch (_) {} }
-    _createdBlobs.length = 0;
+    for (const u of _blobSync.values()) { if (u) { try { URL.revokeObjectURL(u); } catch (_) {} } }
+    for (const u of _pinnedBlobs) { try { URL.revokeObjectURL(u); } catch (_) {} }
+    _pinnedBlobs.clear();
+    _blobSizes.clear();
     _blobSync.clear();
+    _blobBytes = 0;
   });
 
   function _findPropOwner(proto, prop) {
@@ -268,13 +325,14 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
     }
     function _applyStyleProp(decl, cssName, value, priority, nativeSetter) {
       const str = value == null ? '' : String(value);
-      const st = _trackStyle(decl, cssName);
       if (!str || str.indexOf('api/art/') === -1) {
-        st.seq++;
-        st.raw = null;
+        const m = _styleSeq.get(decl);
+        const st = m && m.get(cssName);
+        if (st) { st.seq++; st.raw = null; }
         nativeSetter(str, priority);
         return;
       }
+      const st = _trackStyle(decl, cssName);
       if (st.raw === str) return;
       const seq = ++st.seq;
       st.raw = str;
@@ -436,6 +494,17 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
       return origSetAttr.call(this, name, value);
     };
 
+    let _hydratedThisTick = new WeakSet();
+    let _hydrateResetQueued = false;
+    function _markHydrated(node) {
+      if (!node || node.nodeType !== 1) return;
+      _hydratedThisTick.add(node);
+      if (!_hydrateResetQueued) {
+        _hydrateResetQueued = true;
+        queueMicrotask(() => { _hydratedThisTick = new WeakSet(); _hydrateResetQueued = false; });
+      }
+    }
+
     // Patch Element.prototype.innerHTML & insertAdjacentHTML
     if (origInnerHtml && origInnerHtml.desc.set) {
       Object.defineProperty(origInnerHtml.owner, 'innerHTML', {
@@ -450,6 +519,7 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
           if (typeof v === 'string' && v.indexOf('api/art/') !== -1) {
             origInnerHtml.desc.set.call(this, _rewriteHtml(v));
             _hydrateSubtree(this);
+            for (let i = 0; i < this.children.length; i++) _markHydrated(this.children[i]);
             return;
           }
           origInnerHtml.desc.set.call(this, v);
@@ -461,7 +531,9 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
         if (typeof html === 'string' && html.indexOf('api/art/') !== -1) {
           origInsertAdj.call(this, pos, _rewriteHtml(html));
           const low = String(pos).toLowerCase();
-          _hydrateSubtree((low === 'beforebegin' || low === 'afterend') ? (this.parentElement || this) : this);
+          const host = (low === 'beforebegin' || low === 'afterend') ? (this.parentElement || this) : this;
+          _hydrateSubtree(host);
+          _markHydrated(host);
           return;
         }
         return origInsertAdj.call(this, pos, html);
@@ -559,7 +631,9 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
       });
     }
 
-    // Safety-net MutationObserver for any nodes added via other DOM APIs + hydrate existing DOM
+    // Safety-net MutationObserver for any nodes added via other DOM APIs + hydrate existing DOM.
+    // Inline style mutations are already intercepted by setAttribute/setProperty/cssText/style property setters,
+    // so omit 'style' from attributeFilter to avoid waking on every rAF transform/HUD write.
     if (typeof MutationObserver !== 'undefined') {
       const mo = new MutationObserver(muts => {
         for (const m of muts) {
@@ -569,7 +643,9 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
           }
           for (let i = 0; i < m.addedNodes.length; i++) {
             const n = m.addedNodes[i];
-            if (n && n.nodeType === 1) _hydrateSubtree(n);
+            if (n && n.nodeType === 1 && !_hydratedThisTick.has(n) && (!n.parentElement || !_hydratedThisTick.has(n.parentElement))) {
+              _hydrateSubtree(n);
+            }
           }
         }
       });
@@ -577,7 +653,7 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
         const target = document.documentElement;
         if (!target) return;
         _hydrateSubtree(target);
-        mo.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'src'] });
+        mo.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
       };
       if (document.documentElement) startObs();
       else document.addEventListener('DOMContentLoaded', startObs, { once: true });

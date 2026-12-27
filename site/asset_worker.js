@@ -11,9 +11,9 @@
 //   - /api/art/font               (.ttf/.otf/.fnt)
 // Handles 100% of binary/asset endpoints in parallel across the worker pool.
 
-import {SSRAArchive} from './vm/ssra.mjs?v=0.3.2';
-import {parsePlist} from './vm/plist.mjs?v=0.3.2';
-import {parseCsb} from './vm/csb.mjs?v=0.3.2';
+import {SSRAArchive} from './vm/ssra.mjs?v=0.3.3';
+import {parsePlist} from './vm/plist.mjs?v=0.3.3';
+import {parseCsb} from './vm/csb.mjs?v=0.3.3';
 
 const SCT2_SIG = 844383059; // "SCT2" LE
 const CTEX_MAGIC = 0x58455443; // "CTEX" LE
@@ -51,7 +51,7 @@ function resetWasmIfBloated() {
 }
 
 function wasmCall(fnName, u8) {
-  const ptr = wasmEx.alloc(u8.byteLength);
+  const ptr = wasmEx.alloc(u8.byteLength) >>> 0;
   let rc;
   try {
     new Uint8Array(wasmEx.memory.buffer, ptr, u8.byteLength).set(u8);
@@ -59,8 +59,8 @@ function wasmCall(fnName, u8) {
   } finally {
     wasmEx.dealloc(ptr, u8.byteLength);
   }
-  const outPtr = wasmEx.out_ptr();
-  const outLen = wasmEx.out_len();
+  const outPtr = wasmEx.out_ptr() >>> 0;
+  const outLen = wasmEx.out_len() >>> 0;
   const out = new Uint8Array(wasmEx.memory.buffer, outPtr, outLen).slice();
   wasmEx.clear_out();
   resetWasmIfBloated();
@@ -152,7 +152,12 @@ async function handleImg(params) {
     const exts = (params.get('ext') || '').split(',');
     const allowAstc = exts.includes('astc');
     const allowEtc = exts.includes('etc');
-    if ((allowAstc || allowEtc) && raw.byteLength >= 34) {
+    const allowBptc = exts.includes('bptc');
+    const allowS3tc = exts.includes('s3tc');
+    // Only pass raw ETC2 straight through when native ASTC is also present (Apple Silicon / Intel / mobile);
+    // desktop AMD/NVIDIA GPUs without ASTC prefer hardware-native BC7 (BPTC) or BC3 (S3TC) over emulated ETC2.
+    const nativeEtc = allowEtc && (allowAstc || (!allowBptc && !allowS3tc));
+    if ((allowAstc || nativeEtc) && raw.byteLength >= 34) {
       const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
       if (dv.getInt32(0, true) === SCT2_SIG) {
         const dataOff = dv.getInt32(12, true);
@@ -163,7 +168,7 @@ async function handleImg(params) {
         const th = dv.getUint16(30, true);
         const flags = raw[32];
         const info = (w && h && dataOff >= 34 && dataOff < raw.byteLength)
-          ? gpuFormatInfo(fmt, allowAstc, allowEtc)
+          ? gpuFormatInfo(fmt, allowAstc, nativeEtc)
           : null;
         if (info) {
           const expected = Math.ceil(w / info.bw) * Math.ceil(h / info.bh) * 16;
@@ -193,6 +198,17 @@ async function handleImg(params) {
           }
         }
       }
+    }
+    // Desktop hardware-compressed GPU transcode: prefer BC7 Mode 6 (8-bit RGBA precision, no 5:6:5 banding),
+    // falling back to BC3/DXT5 when only S3TC is available (4x VRAM reduction vs uncompressed RGBA8888).
+    if (allowBptc && typeof wasmEx.decode_sct_bc7 === 'function') {
+      try {
+        return okResp(wasmCall('decode_sct_bc7', raw), 'application/x-czn-tex');
+      } catch (_) {}
+    } else if (allowS3tc && typeof wasmEx.decode_sct_bc3 === 'function') {
+      try {
+        return okResp(wasmCall('decode_sct_bc3', raw), 'application/x-czn-tex');
+      } catch (_) {}
     }
   }
 

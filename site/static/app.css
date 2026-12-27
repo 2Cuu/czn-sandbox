@@ -382,7 +382,7 @@ body.busy #endturn{filter:grayscale(.8) brightness(.7)}
 #board.cutting #cardlink,#board.hudoff #cardlink,#board.slideout #cardlink,#board.cutting #cardlink2d,#board.hudoff #cardlink2d,#board.slideout #cardlink2d{opacity:0}
 /* B57 (EV-197): animated card faces (held card) on their own canvas, after #cardglow in the page = above the outline glow,
    below the hand (#handwrap z 20). On #overlay (z 19, before #cardglow) the glow's card-sized inner light covered the art */
-#cardface{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999}
+#cardface{position:absolute;left:0;top:0;pointer-events:none;z-index:9999;will-change:transform}
 .dk-sup-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;user-select:none}
 .dk-sup-hd:hover .dk-sup-tog{color:#f5f7ff;border-color:#5a6584}
 .dk-sup-tog{font-size:11px;padding:1px 7px;border-radius:4px;background:rgba(255,255,255,.04);border:1px solid #2e3447;color:#a8b2cb;cursor:pointer}

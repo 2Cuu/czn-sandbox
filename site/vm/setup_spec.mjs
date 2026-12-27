@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.2';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.3';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.3.2';
+} from './domain_core.mjs?v=0.3.3';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.3.2';
-import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.2';
+} from './stages.mjs?v=0.3.3';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.3';
 import {
   activeSynergies, allSparks, applySparks, cardGrades, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId, dishCourseNo,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   limitBreakCsChanges, luxUmbra, markup, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.3.2';
+} from './describe.mjs?v=0.3.3';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -1361,6 +1361,7 @@ export function buildBattleSpec(cat, config = {}, { substat = null } = {}) {
 }
 
 const T_POINTS = 'savedata_point_define', POINT_SHOW = 10, CAP_SHOWN = 180, MAX_COPIES = 3, MAX_REMOVALS = 5;
+export const FAINT_CAP = CAP_SHOWN;
 const ONE_PER_DECK = { SORT_EIDOLON: 'Persona', SORT_DESIRE: 'Desire', SORT_MEMORY: 'Memory' };
 const NO_COPY_TALENTS = ['TALENT_MEMORY', 'TALENT_MEMORY_SHARD', 'TALENT_COOKING'];
 function pointVal(data, key, def = 0) {

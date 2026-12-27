@@ -166,6 +166,31 @@ function _fastClone(v, depth, seen) {
     }
     return out;
   }
+  if (v instanceof Map && Object.getPrototypeOf(v) === Map.prototype) {
+    const out = new Map();
+    seen.set(v, out);
+    for (const [mk, mv] of v) {
+      const ck = (mk !== null && (typeof mk === "object" || typeof mk === "function" || typeof mk === "symbol"))
+        ? _fastClone(mk, depth + 1, seen)
+        : mk;
+      const cv = (mv !== null && (typeof mv === "object" || typeof mv === "function" || typeof mv === "symbol"))
+        ? _fastClone(mv, depth + 1, seen)
+        : mv;
+      out.set(ck, cv);
+    }
+    return out;
+  }
+  if (v instanceof Set && Object.getPrototypeOf(v) === Set.prototype) {
+    const out = new Set();
+    seen.set(v, out);
+    for (const sv of v) {
+      const cv = (sv !== null && (typeof sv === "object" || typeof sv === "function" || typeof sv === "symbol"))
+        ? _fastClone(sv, depth + 1, seen)
+        : sv;
+      out.add(cv);
+    }
+    return out;
+  }
   const proto = Object.getPrototypeOf(v);
   if (proto !== Object.prototype && proto !== null) {
     if (_objToString.call(v) !== "[object Object]") {
@@ -475,6 +500,7 @@ export class GamecoreVM {
     const fnMap = new Map(ir.fns.map((f) => [f.id, f]));
     const topFn = ir.fns.find((f) => f.top);
     const mi = this.parseModuleInfo(topFn);
+    if (topFn) topFn.scope = null;
 
     const mod = {
       path: normPath,
@@ -488,6 +514,9 @@ export class GamecoreVM {
       modCtx: { parent: null, slots: new Array(128).fill(HOLE), mod: null },
       phase1Done: false,
       phase2Done: false,
+      _inTopInit: false,
+      _nsKeys: null,
+      _nsKeySet: null,
       ns: null,
     };
     mod.modCtx.mod = mod;
@@ -549,6 +578,8 @@ export class GamecoreVM {
     if (found) return found;
     const box = { v: undefined };
     mod.exportsByName.set(name, box);
+    mod._nsKeys = null;
+    mod._nsKeySet = null;
     return box;
   }
 
@@ -564,6 +595,23 @@ export class GamecoreVM {
       for (const dep of m.starReexports) collectKeys(dep, out, seen, true);
       return out;
     };
+    const getKeys = () => {
+      if (mod.phase2Done && mod._nsKeys) return mod._nsKeys;
+      const ks = collectKeys(mod);
+      const arr = [...ks];
+      if (mod.phase2Done) {
+        mod._nsKeySet = ks;
+        mod._nsKeys = arr;
+      }
+      return arr;
+    };
+    const hasKey = (prop) => {
+      if (mod.phase2Done) {
+        if (!mod._nsKeySet) getKeys();
+        return mod._nsKeySet.has(prop);
+      }
+      return collectKeys(mod).has(prop);
+    };
     mod.ns = new Proxy({}, {
       get(_, prop) {
         if (prop === Symbol.toStringTag) return "Module";
@@ -572,17 +620,17 @@ export class GamecoreVM {
         return box?.v === HOLE ? undefined : box?.v;
       },
       ownKeys() {
-        return [...collectKeys(mod)];
+        return getKeys().slice();
       },
       getOwnPropertyDescriptor(_, prop) {
-        if (typeof prop === "string" && collectKeys(mod).has(prop)) {
+        if (typeof prop === "string" && hasKey(prop)) {
           const box = vm._findExportBox(mod, prop);
           return { enumerable: true, configurable: true, value: box?.v === HOLE ? undefined : box?.v };
         }
         return undefined;
       },
       has(_, prop) {
-        return typeof prop === "string" && collectKeys(mod).has(prop);
+        return typeof prop === "string" && hasKey(prop);
       },
     });
     return mod.ns;
@@ -605,16 +653,28 @@ export class GamecoreVM {
 
   execTopPhase(mod, phase) {
     const fn = mod.topFn;
-    if (phase === 1) {
-      const genState = { r: new Array(fn.regs + 4).fill(undefined), ctx: mod.modCtx, resumePc: 0 };
-      mod._topState = genState;
-      this.runBytecode(mod, fn, undefined, [], mod.modCtx, null, 0, genState, 1);
-    } else {
-      const genState = mod._topState;
-      this.runBytecode(mod, fn, undefined, [], genState.ctx, null, genState.resumePc, genState, 2);
-      // Top-level module init runs once; release top-level IR & frame state immediately.
-      mod._topState = null;
-      if (fn) { fn.ins = null; fn._offMap = null; }
+    mod._inTopInit = true;
+    try {
+      if (phase === 1) {
+        const genState = { r: new Array(fn.regs + 4).fill(undefined), ctx: mod.modCtx, resumePc: 0 };
+        mod._topState = genState;
+        this.runBytecode(mod, fn, undefined, [], mod.modCtx, null, 0, genState, 1);
+      } else {
+        const genState = mod._topState;
+        this.runBytecode(mod, fn, undefined, [], genState.ctx, null, genState.resumePc, genState, 2);
+        // Top-level module init runs once; release top-level IR, constant pool, handlers, and frame state immediately.
+        mod._topState = null;
+        if (fn) {
+          fn.ins = null;
+          fn._offMap = null;
+          fn.cp = null;
+          fn._cpCache = null;
+          fn.handlers = null;
+          fn.scope = null;
+        }
+      }
+    } finally {
+      mod._inTopInit = false;
     }
   }
 
@@ -713,29 +773,65 @@ export class GamecoreVM {
       }
     }
     let usesArgs = false;
+    let maxOwnCtxSlot = 0;
+    let childSfis = null;
     const fp = layout ? layout.first_param : -1000000;
     const arity = Math.max(0, (fn.params || 1) - 1);
+    const loopRanges = fn.top ? [] : null;
     for (let i = 0; i < insList.length; i++) {
       const ins = insList[i];
       const op = ins._op;
-      if (op === "CreateRestParameter" || op === "CreateUnmappedArguments" ||
-          op === "ConstructForwardAllArgs" || op === "FindNonDefaultConstructorOrConstruct") {
-        usesArgs = true;
-        break;
+      const a = ins.a;
+      if (op === "LdaCurrentContextSlot" || op === "LdaImmutableCurrentContextSlot" || op === "StaCurrentContextSlot") {
+        const sl = a[0][1];
+        if (sl > maxOwnCtxSlot) maxOwnCtxSlot = sl;
+      } else if (op === "LdaContextSlot" || op === "LdaImmutableContextSlot" || op === "StaContextSlot") {
+        const sl = a[1][1];
+        if (sl > maxOwnCtxSlot) maxOwnCtxSlot = sl;
+      } else if (op === "CreateClosure") {
+        const sfi = cp[a[0][1]];
+        if (sfi && sfi.id !== undefined) {
+          if (childSfis === null) childSfis = [];
+          childSfis.push(sfi.id);
+        }
       }
-      if (layout && ins.a) {
-        const a = ins.a;
-        for (let k = 0; k < a.length; k++) {
-          const t = a[k][0];
-          if (t === "reg") {
-            const idx = a[k][1];
-            if (idx <= fp && (fp - idx) > arity) { usesArgs = true; break; }
-          } else if (t === "rlist") {
-            const first = a[k][1], cnt = a[k][2];
-            if (cnt > 0 && first <= fp && (fp - first) > arity) { usesArgs = true; break; }
+      if (loopRanges !== null) {
+        if (ins._jIdx !== undefined && ins._jIdx <= i) loopRanges.push([ins._jIdx, i]);
+        if (ins._swMap) {
+          for (const tIdx of ins._swMap.values()) {
+            if (tIdx <= i) loopRanges.push([tIdx, i]);
           }
         }
-        if (usesArgs) break;
+      }
+      if (!usesArgs) {
+        if (op === "CreateRestParameter" || op === "CreateUnmappedArguments" ||
+            op === "ConstructForwardAllArgs" || op === "FindNonDefaultConstructorOrConstruct") {
+          usesArgs = true;
+        } else if (layout && a) {
+          for (let k = 0; k < a.length; k++) {
+            const t = a[k][0];
+            if (t === "reg") {
+              const idx = a[k][1];
+              if (idx <= fp && (fp - idx) > arity) { usesArgs = true; break; }
+            } else if (t === "rlist") {
+              const first = a[k][1], cnt = a[k][2];
+              if (cnt > 0 && first <= fp && (fp - first) > arity) { usesArgs = true; break; }
+            }
+          }
+        }
+      }
+    }
+    let loopBlockIps = null;
+    if (loopRanges !== null && loopRanges.length > 0) {
+      for (let i = 0; i < insList.length; i++) {
+        if (insList[i]._op !== "CreateBlockContext") continue;
+        for (let r = 0; r < loopRanges.length; r++) {
+          if (i >= loopRanges[r][0] && i <= loopRanges[r][1]) {
+            if (loopBlockIps === null) loopBlockIps = new Set();
+            loopBlockIps.add(i);
+            break;
+          }
+        }
       }
     }
     fn._offMap = offMap;
@@ -744,11 +840,15 @@ export class GamecoreVM {
     fn._isAsync = isAsync;
     fn._usesArgs = usesArgs;
     fn._arity = arity;
+    fn._maxOwnCtxSlot = maxOwnCtxSlot;
+    fn._childSfis = childSfis;
+    fn._loopBlockIps = loopBlockIps;
     fn._hits = 0;
     fn._allocs = 0;
     fn._jit = null;
     fn._jitFactory = null;
     fn._modDirect = null;
+    fn._modDirectCtx = null;
     fn._modDirectUsed = false;
     fn._usesNt = false;
     fn._noJit = false;
@@ -756,15 +856,44 @@ export class GamecoreVM {
     fn._prepared = true;
   }
 
+  _blockCtxSize(mod, fn) {
+    if (fn._blockCtxLen !== undefined) return fn._blockCtxLen;
+    let maxSlot = fn._maxOwnCtxSlot || 0;
+    const visited = new Set([fn.id]);
+    const walk = (cur) => {
+      const kids = cur._childSfis;
+      if (!kids) return;
+      for (let i = 0; i < kids.length; i++) {
+        const kidId = kids[i];
+        if (visited.has(kidId)) continue;
+        visited.add(kidId);
+        const kfn = mod.fnMap?.get(kidId);
+        if (!kfn) continue;
+        if (!kfn._prepared && kfn.ins) this.prepareFn(kfn, mod.ir.layout);
+        if ((kfn._maxOwnCtxSlot || 0) > maxSlot) maxSlot = kfn._maxOwnCtxSlot;
+        walk(kfn);
+      }
+    };
+    walk(fn);
+    const sz = Math.max(8, maxSlot + 2);
+    fn._blockCtxLen = sz;
+    return sz;
+  }
+
   createClosure(mod, sfiId, outerCtx) {
     const fn = mod.fnMap.get(sfiId);
     if (!fn) throw new Error(`Missing SFI #${sfiId} in ${mod.path}`);
     if (!fn._prepared) this.prepareFn(fn, mod.ir.layout);
+    const isTopSingleton = Boolean(
+      fn.name && (
+        outerCtx === mod.modCtx
+        || (mod._inTopInit && outerCtx && outerCtx.isTopBlock === true)
+      )
+    );
     if (fn._jitFactory === null && !fn._jit && !fn._noJit && this.eagerJit && !this._jitDisabled) {
-      const modSingleton = (fn.name && outerCtx === mod.modCtx) ? outerCtx : null;
-      this.compileFn(mod, fn, modSingleton);
+      this.compileFn(mod, fn, isTopSingleton ? outerCtx : null);
     }
-    if (fn._modDirect !== null && outerCtx === mod.modCtx) {
+    if (fn._modDirect !== null && outerCtx === fn._modDirectCtx) {
       if (!fn._modDirectUsed) {
         fn._modDirectUsed = true;
         return fn._modDirect;
@@ -958,18 +1087,10 @@ export class GamecoreVM {
         while (ip < insList.length) {
           const ins = insList[ip];
           if (--stepBudget <= 0) {
-            totalSteps += chunkSize;
-            if (this.onLoopBudget) {
-              const grant = this.onLoopBudget(mod.path, fn.name, totalSteps, ins, loopState);
-              if (grant && grant.ok) {
-                loopState = grant.state;
-                stepBudget = grant.next || chunkSize;
-              } else {
-                throw _internalErr(grant?.reason || `Infinite loop guard in ${mod.path}::${fn.name} @${ins.o} (${ins.op}) acc=${String(acc)?.slice(0,40)}`, { isInfiniteLoop: true });
-              }
-            } else {
-              throw _internalErr(`Infinite loop guard in ${mod.path}::${fn.name} @${ins.o} (${ins.op}) acc=${String(acc)?.slice(0,40)}`, { isInfiniteLoop: true });
-            }
+            const res = this._checkLoop(mod, fn, totalSteps, chunkSize, ins.o, loopState, acc);
+            totalSteps = res[0];
+            loopState = res[1];
+            stepBudget = res[2];
           }
           const op = ins._op;
           const a = ins.a;
@@ -1023,7 +1144,10 @@ export class GamecoreVM {
               acc = { parent: ctx, slots: new Array(a[1][1] + 8).fill(HOLE), mod: ctx?.mod || mod };
               break;
             case "CreateBlockContext":
-              acc = { parent: ctx, slots: new Array(128).fill(HOLE), mod: ctx?.mod || mod };
+              acc = { parent: ctx, slots: new Array(this._blockCtxSize(mod, fn)).fill(HOLE), mod: ctx?.mod || mod };
+              if (fn === mod.topFn && (!fn._loopBlockIps || !fn._loopBlockIps.has(ip - 1)) && (ctx === mod.modCtx || ctx?.isTopBlock === true)) {
+                acc.isTopBlock = true;
+              }
               break;
             case "CreateCatchContext": {
               const exc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args);
@@ -1073,12 +1197,16 @@ export class GamecoreVM {
               _defineOwn(_readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args), (cpCache[a[1][1]] === NOT_CACHED ? this.materializeConst(cp[a[1][1]]) : cpCache[a[1][1]]), acc);
               break;
             case "SetKeyedProperty":
-            case "DefineKeyedOwnProperty":
-            case "DefineKeyedOwnPropertyInLiteral":
-              _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)[_readReg(r, a[1][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)] = acc;
-              break;
             case "StaInArrayLiteral":
               _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)[_readReg(r, a[1][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)] = acc;
+              break;
+            case "DefineKeyedOwnProperty":
+            case "DefineKeyedOwnPropertyInLiteral":
+              _defineOwn(
+                _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args),
+                _readReg(r, a[1][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args),
+                acc,
+              );
               break;
             case "DeletePropertyStrict":
               acc = delete _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args)[acc];
@@ -1512,13 +1640,9 @@ export class GamecoreVM {
     if (this.onLoopBudget) {
       const grant = this.onLoopBudget(mod.path, fn.name, nextTotal, ins, loopState);
       if (grant && grant.ok) return [nextTotal, grant.state, grant.next || chunkSize];
-      const err = new Error(grant?.reason || `Infinite loop guard in ${mod.path}::${fn.name} @${off} (${ins.op}) acc=${String(acc)?.slice(0, 40)}`);
-      err.isInfiniteLoop = true;
-      throw err;
+      throw _internalErr(grant?.reason || `Infinite loop guard in ${mod.path}::${fn.name} @${off} (${ins.op}) acc=${String(acc)?.slice(0, 40)}`, { isInfiniteLoop: true });
     }
-    const err = new Error(`Infinite loop guard in ${mod.path}::${fn.name} @${off} (${ins.op}) acc=${String(acc)?.slice(0, 40)}`);
-    err.isInfiniteLoop = true;
-    throw err;
+    throw _internalErr(`Infinite loop guard in ${mod.path}::${fn.name} @${off} (${ins.op}) acc=${String(acc)?.slice(0, 40)}`, { isInfiniteLoop: true });
   }
 
   _ldMod(mod, cellIdx) {
@@ -1580,9 +1704,7 @@ export class GamecoreVM {
   }
 
   _defineOwn(obj, key, val) {
-    _ownDesc.value = val;
-    try { Object.defineProperty(obj, key, _ownDesc); }
-    finally { _ownDesc.value = undefined; }
+    _defineOwn(obj, key, val);
   }
 
   _compileLitVal(v, extra) {
@@ -1984,9 +2106,15 @@ export class GamecoreVM {
     };
 
     const extra = [];
+    let needsCp = false;
+    const cpSlot = (idx) => {
+      const kIdx = extra.length;
+      extra.push(cp[idx]);
+      return `_k[${kIdx}]`;
+    };
     const cpExpr = (idx) => cpCache[idx] !== NOT_CACHED
       ? this._compileLitVal(cpCache[idx], extra)
-      : `_vm.materializeConst(_cp[${idx}])`;
+      : `_vm.materializeConst(${cpSlot(idx)})`;
     const propExpr = (obj, cpIdx) => {
       const cv = cpCache[cpIdx];
       if (cv !== NOT_CACHED && typeof cv === "string") {
@@ -2008,9 +2136,133 @@ export class GamecoreVM {
     const smiLit = (n) => (n < 0 ? `(${n})` : String(n));
     const emitBackCheck = (cost, off) =>
       `if((_sb-=${cost})<=0){const _r=_vm._checkLoop(_mod,_fn,_ts,_cs,${off},_ls,a);_ts=_r[0];_ls=_r[1];_sb=_r[2];}`;
+    const undefCall = (f, argStr) => (f.indexOf("[") !== -1 ? `(0,${f})(${argStr})` : `${f}(${argStr})`);
 
+    // Peephole-fuse `GetNamedProperty recv, prop -> Star rF -> [pure loads] -> CallProperty* rF, recv, ...`
+    // into direct `a=recv.prop(...)` calls, strictly enforcing all 4+ safety guards:
+    //  1) rF !== recv and rF is provably dead after the call (so GetNamedProperty + Star rF are elided),
+    //  2) accumulator `a` is overwritten before any read between Star rF and call,
+    //  3) intervening ops are strictly pure non-throwing loads not touching recv/rF,
+    //  4) call arguments don't read rF and all fused ops share the same try/catch handlerAt.
+    const skipIns = new Set();
+    const fusedPropCall = new Map();
+    const starDstReg = (ins) => {
+      const op = ins._op;
+      if (op === "Star") return ins.a[0][1];
+      if (op.length > 4 && op.startsWith("Star")) return Number(op.slice(4));
+      return null;
+    };
+    const isRegDeadAfter = (reg, fromIdx, bEnd, isLastBlock) => {
+      for (let k = fromIdx; k < bEnd; k++) {
+        const ki = insList[k];
+        const kop = ki._op;
+        const ka = ki.a;
+        if (kop === "Return") return true;
+        if (kop === "Throw" || kop === "ReThrow") return handlers.length === 0;
+        const sd = starDstReg(ki);
+        if (sd !== null) { if (sd === reg) return true; continue; }
+        if (kop === "Mov") {
+          if (ka[0][1] === reg) return false;
+          if (ka[1][1] === reg) return true;
+          continue;
+        }
+        if (kop === "PushContext" || kop === "ToObject") {
+          if (ka[0][1] === reg) return true;
+          continue;
+        }
+        if (kop === "ForInPrepare") {
+          const d = ka[0][1];
+          if (reg >= d && reg <= d + 2) return true;
+          continue;
+        }
+        if (ka) {
+          for (let ai = 0; ai < ka.length; ai++) {
+            const t = ka[ai][0];
+            if (t === "reg") { if (ka[ai][1] === reg) return false; }
+            else if (t === "rlist") {
+              const rf = ka[ai][1], rc = ka[ai][2];
+              if (reg >= rf && reg < rf + rc) return false;
+            }
+          }
+        }
+        if (ki.j !== undefined || kop === "SwitchOnSmiNoFeedback") return false;
+      }
+      return isLastBlock;
+    };
+    for (let b = 0; b < blockStarts.length; b++) {
+      const bStart = blockStarts[b];
+      const bEnd = b + 1 < blockStarts.length ? blockStarts[b + 1] : insList.length;
+      const isLastBlock = b === blockStarts.length - 1;
+      for (let i = bStart; i + 2 < bEnd; i++) {
+        if (skipIns.has(i)) continue;
+        const gIns = insList[i];
+        if (gIns._op !== "GetNamedProperty") continue;
+        const propCpIdx = gIns.a[1][1];
+        const propVal = cpCache[propCpIdx];
+        if (propVal === NOT_CACHED || typeof propVal !== "string") continue;
+        const recvIdx = gIns.a[0][1];
+        const sIns = insList[i + 1];
+        const rF = starDstReg(sIns);
+        if (rF === null || rF < 0 || rF === recvIdx) continue;
+        const hi0 = handlerAt !== null ? handlerAt[i] : -1;
+        if (handlerAt !== null && handlerAt[i + 1] !== hi0) continue;
+        let accOverwritten = false;
+        const maxScan = Math.min(bEnd, i + 14);
+        for (let j = i + 2; j < maxScan; j++) {
+          if (handlerAt !== null && handlerAt[j] !== hi0) break;
+          const cIns = insList[j];
+          const cop = cIns._op;
+          const ca = cIns.a;
+          if (cop === "CallProperty0" || cop === "CallProperty1" || cop === "CallProperty2" || cop === "CallProperty") {
+            let match = ca[0][1] === rF && ca[1][1] === recvIdx;
+            if (match && cop === "CallProperty") match = ca[1][2] >= 1;
+            if (match) {
+              // Verify call args do not read rF
+              if (cop === "CallProperty1" && ca[2][1] === rF) match = false;
+              else if (cop === "CallProperty2" && (ca[2][1] === rF || ca[3][1] === rF)) match = false;
+              else if (cop === "CallProperty") {
+                const f0 = ca[1][1], cnt = ca[1][2];
+                for (let k = 1; k < cnt; k++) if (f0 + k === rF) { match = false; break; }
+              }
+            }
+            if (match && (j === i + 2 || accOverwritten) && isRegDeadAfter(rF, j + 1, bEnd, isLastBlock)) {
+              skipIns.add(i);
+              skipIns.add(i + 1);
+              fusedPropCall.set(j, { recvIdx, propCpIdx });
+            }
+            break;
+          }
+          // Strictly pure non-throwing intervening loads that neither touch recv/rF nor read stale acc
+          if (cop === "LdaZero" || cop === "LdaSmi" || cop === "LdaUndefined" || cop === "LdaNull" ||
+              cop === "LdaTrue" || cop === "LdaFalse" || cop === "LdaTheHole") {
+            accOverwritten = true;
+            continue;
+          }
+          if (cop === "LdaConstant" && cpCache[ca[0][1]] !== NOT_CACHED) {
+            accOverwritten = true;
+            continue;
+          }
+          if (cop === "Ldar" && ca[0][1] !== rF) {
+            accOverwritten = true;
+            continue;
+          }
+          const isd = starDstReg(cIns);
+          if (isd !== null) {
+            if (!accOverwritten || isd === recvIdx || isd === rF) break;
+            continue;
+          }
+          if (cop === "Mov") {
+            if (ca[0][1] === rF || ca[1][1] === recvIdx || ca[1][1] === rF) break;
+            continue;
+          }
+          break;
+        }
+      }
+    }
+
+    const isDag = !straightLine && !hasBackEdge && handlers.length === 0;
     const body = [];
-    if (!straightLine) {
+    if (!straightLine && !isDag) {
       body.push("for(;;){");
       if (handlers.length > 0) body.push("try{");
       body.push("_sw:switch(_pc){");
@@ -2020,10 +2272,13 @@ export class GamecoreVM {
     for (let b = 0; b < blockStarts.length; b++) {
       const bStart = blockStarts[b];
       const bEnd = b + 1 < blockStarts.length ? blockStarts[b + 1] : insList.length;
-      if (!straightLine) body.push(`case ${b}:`);
+      const brkLabel = isDag ? `_b${b}` : "_sw";
+      if (isDag) body.push(`_b${b}:if(_pc===${b}){`);
+      else if (!straightLine) body.push(`case ${b}:`);
       let curHi = -2;
       let blockTerminated = false;
       for (let i = bStart; i < bEnd; i++) {
+        if (skipIns.has(i)) continue;
         if (handlerAt !== null) {
           const hi = handlerAt[i];
           if (hi !== curHi) { body.push(`_hi=${hi};`); curHi = hi; }
@@ -2072,7 +2327,7 @@ export class GamecoreVM {
             body.push(`a={parent:_ctx,slots:new Array(${a[1][1] + 8}).fill(_H),mod:_ctx?_ctx.mod:_mod};`);
             break;
           case "CreateBlockContext":
-            body.push("a={parent:_ctx,slots:new Array(128).fill(_H),mod:_ctx?_ctx.mod:_mod};");
+            body.push(`a={parent:_ctx,slots:new Array(${this._blockCtxSize(mod, fn)}).fill(_H),mod:_ctx?_ctx.mod:_mod};`);
             break;
           case "CreateCatchContext": {
             const sr = regRead(a[0][1]); if (!sr) return bail();
@@ -2124,12 +2379,17 @@ export class GamecoreVM {
             break;
           }
           case "SetKeyedProperty":
-          case "DefineKeyedOwnProperty":
-          case "DefineKeyedOwnPropertyInLiteral":
           case "StaInArrayLiteral": {
             const s0 = regRead(a[0][1]), s1 = regRead(a[1][1]);
             if (!s0 || !s1) return bail();
             body.push(`${s0}[${s1}]=a;`);
+            break;
+          }
+          case "DefineKeyedOwnProperty":
+          case "DefineKeyedOwnPropertyInLiteral": {
+            const s0 = regRead(a[0][1]), s1 = regRead(a[1][1]);
+            if (!s0 || !s1) return bail();
+            body.push(`{const _o=${s0},_k=${s1};if(_o!==null&&typeof _o==="object"&&(typeof _k==="number"||(typeof _k==="string"&&_k!=="__proto__"))&&!(_k in _o))_o[_k]=a;else _vm._defineOwn(_o,_k,a);}`);
             break;
           }
           case "DeletePropertyStrict": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`a=delete ${sr}[a];`); break; }
@@ -2137,12 +2397,12 @@ export class GamecoreVM {
           case "CreateEmptyArrayLiteral": body.push("a=[];"); break;
           case "CreateObjectLiteral": {
             const bpExpr = this._compileBpNode(cp[a[0][1]], "obj_bp", extra);
-            body.push(bpExpr !== null ? `a=${bpExpr};` : `a=_vm.materializeObjBp(_cp[${a[0][1]}]);`);
+            body.push(bpExpr !== null ? `a=${bpExpr};` : `a=_vm.materializeObjBp(${cpSlot(a[0][1])});`);
             break;
           }
           case "CreateArrayLiteral": {
             const bpExpr = this._compileBpNode(cp[a[0][1]], "arr_bp", extra);
-            body.push(bpExpr !== null ? `a=${bpExpr};` : `a=_vm.materializeArrBp(_cp[${a[0][1]}]);`);
+            body.push(bpExpr !== null ? `a=${bpExpr};` : `a=_vm.materializeArrBp(${cpSlot(a[0][1])});`);
             break;
           }
           case "CreateRegExpLiteral":
@@ -2166,18 +2426,38 @@ export class GamecoreVM {
           case "CreateRestParameter": body.push(`a=_args.slice(${arity});`); break;
           case "CreateUnmappedArguments": body.push("a=Array.from(_args);"); break;
           case "CallProperty0": {
+            const fc = fusedPropCall.get(i);
+            if (fc) {
+              const rv = regRead(fc.recvIdx); if (!rv) return bail();
+              body.push(`a=${propExpr(rv, fc.propCpIdx)}();`);
+              break;
+            }
             const f = regRead(a[0][1]), rv = regRead(a[1][1]);
             if (!f || !rv) return bail();
             body.push(`a=${f}.call(${rv});`);
             break;
           }
           case "CallProperty1": {
+            const fc = fusedPropCall.get(i);
+            if (fc) {
+              const rv = regRead(fc.recvIdx), x0 = regRead(a[2][1]);
+              if (!rv || !x0) return bail();
+              body.push(`a=${propExpr(rv, fc.propCpIdx)}(${x0});`);
+              break;
+            }
             const f = regRead(a[0][1]), rv = regRead(a[1][1]), x0 = regRead(a[2][1]);
             if (!f || !rv || !x0) return bail();
             body.push(`a=${f}.call(${rv},${x0});`);
             break;
           }
           case "CallProperty2": {
+            const fc = fusedPropCall.get(i);
+            if (fc) {
+              const rv = regRead(fc.recvIdx), x0 = regRead(a[2][1]), x1 = regRead(a[3][1]);
+              if (!rv || !x0 || !x1) return bail();
+              body.push(`a=${propExpr(rv, fc.propCpIdx)}(${x0},${x1});`);
+              break;
+            }
             const f = regRead(a[0][1]), rv = regRead(a[1][1]), x0 = regRead(a[2][1]), x1 = regRead(a[3][1]);
             if (!f || !rv || !x0 || !x1) return bail();
             body.push(`a=${f}.call(${rv},${x0},${x1});`);
@@ -2185,6 +2465,15 @@ export class GamecoreVM {
           }
           case "CallProperty":
           case "CallAnyReceiver": {
+            const fc = op === "CallProperty" ? fusedPropCall.get(i) : null;
+            if (fc) {
+              const first = a[1][1], count = a[1][2];
+              const rv = regRead(fc.recvIdx); if (!rv) return bail();
+              const cargs = [];
+              for (let k = 1; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); cargs.push(x); }
+              body.push(`a=${propExpr(rv, fc.propCpIdx)}(${cargs.join(",")});`);
+              break;
+            }
             const f = regRead(a[0][1]); if (!f) return bail();
             const first = a[1][1], count = a[1][2];
             const rv = count > 0 ? regRead(first) : "undefined";
@@ -2194,25 +2483,25 @@ export class GamecoreVM {
             body.push(`a=${f}.call(${cargs.join(",")});`);
             break;
           }
-          case "CallUndefinedReceiver0": { const f = regRead(a[0][1]); if (!f) return bail(); body.push(`a=${f}.call(undefined);`); break; }
+          case "CallUndefinedReceiver0": { const f = regRead(a[0][1]); if (!f) return bail(); body.push(`a=${undefCall(f, "")};`); break; }
           case "CallUndefinedReceiver1": {
             const f = regRead(a[0][1]), x0 = regRead(a[1][1]);
             if (!f || !x0) return bail();
-            body.push(`a=${f}.call(undefined,${x0});`);
+            body.push(`a=${undefCall(f, x0)};`);
             break;
           }
           case "CallUndefinedReceiver2": {
             const f = regRead(a[0][1]), x0 = regRead(a[1][1]), x1 = regRead(a[2][1]);
             if (!f || !x0 || !x1) return bail();
-            body.push(`a=${f}.call(undefined,${x0},${x1});`);
+            body.push(`a=${undefCall(f, `${x0},${x1}`)};`);
             break;
           }
           case "CallUndefinedReceiver": {
             const f = regRead(a[0][1]); if (!f) return bail();
             const first = a[1][1], count = a[1][2];
-            const cargs = ["undefined"];
+            const cargs = [];
             for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); cargs.push(x); }
-            body.push(`a=${f}.call(${cargs.join(",")});`);
+            body.push(`a=${undefCall(f, cargs.join(","))};`);
             break;
           }
           case "CallWithSpread": {
@@ -2310,68 +2599,73 @@ export class GamecoreVM {
           case "JumpLoop":
           case "JumpConstant": {
             const t = ins._jIdx;
-            body.push(`${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;`);
+            const tb = ipToBlock.get(t);
+            if (t > i && tb === b + 1 && i === bEnd - 1) {
+              if (isDag) body.push(`_pc=${tb};`);
+            } else {
+              body.push(`${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${tb};break ${brkLabel};`);
+            }
             blockTerminated = true;
             break;
           }
           case "JumpIfTrue":
           case "JumpIfTrueConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===true){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a===true){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfFalse":
           case "JumpIfFalseConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===false){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a===false){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfToBooleanTrue":
           case "JumpIfToBooleanTrueConstant": {
             const t = ins._jIdx;
-            body.push(`if(a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfToBooleanFalse":
           case "JumpIfToBooleanFalseConstant": {
             const t = ins._jIdx;
-            body.push(`if(!a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(!a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfUndefined":
           case "JumpIfUndefinedConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a===undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfNotUndefined":
           case "JumpIfNotUndefinedConstant": {
             const t = ins._jIdx;
-            body.push(`if(a!==undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a!==undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfNull":
           case "JumpIfNullConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfNotNull":
           case "JumpIfNotNullConstant": {
             const t = ins._jIdx;
-            body.push(`if(a!==null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a!==null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfUndefinedOrNull":
           case "JumpIfUndefinedOrNullConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===undefined||a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a===undefined||a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "JumpIfJSReceiver":
           case "JumpIfJSReceiverConstant": {
             const t = ins._jIdx;
-            body.push(`if(a!==null&&(typeof a==="object"||typeof a==="function")){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;}`);
+            body.push(`if(a!==null&&(typeof a==="object"||typeof a==="function")){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
             break;
           }
           case "SwitchOnSmiNoFeedback": {
@@ -2383,7 +2677,7 @@ export class GamecoreVM {
                 if (seen.has(sv)) continue;
                 seen.add(sv);
                 const t = ins._swMap.get(sv);
-                cases.push(`case ${sv}:${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break _sw;`);
+                cases.push(`case ${sv}:${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};`);
               }
               body.push(`if(typeof a==="number")switch(a){${cases.join("")}}`);
             }
@@ -2429,7 +2723,12 @@ export class GamecoreVM {
           case "CallRuntime": {
             const rtName = a[0][2], first = a[1][1], count = a[1][2], rargs = [];
             for (let k = 0; k < count; k++) { const x = regRead(first + k); if (!x) return bail(); rargs.push(x); }
-            body.push(`a=_vm._callRuntime(_mod,_cp,${JSON.stringify(rtName)},[${rargs.join(",")}]);`);
+            if (rtName === "DefineClass") {
+              needsCp = true;
+              body.push(`a=_vm._callRuntime(_mod,_cp,"DefineClass",[${rargs.join(",")}]);`);
+            } else {
+              body.push(`a=_vm._callRuntime(_mod,null,${JSON.stringify(rtName)},[${rargs.join(",")}]);`);
+            }
             break;
           }
           case "CallJSRuntime": {
@@ -2468,12 +2767,18 @@ export class GamecoreVM {
         }
         if (blockTerminated) break;
       }
+      if (isDag) {
+        if (!blockTerminated && b + 1 < blockStarts.length) body.push(`_pc=${b + 1};`);
+        body.push("}");
+      }
       if (straightLine) straightTerminated = blockTerminated;
     }
 
     const retStmt = isAsync ? "if(_ad===2)throw _ar;return _ad===1?_ar:a;" : "return a;";
     if (straightLine) {
       if (!straightTerminated) body.push(retStmt);
+    } else if (isDag) {
+      body.push(retStmt);
     } else {
       body.push(`default:${retStmt}}`);
       if (handlers.length > 0) {
@@ -2515,6 +2820,7 @@ export class GamecoreVM {
         for (let c = 0; c < cellArr.length; c++) decls.push(`_m${c}=_c[${c}]`);
         cellHead.push(`const ${decls.join(",")};`);
       }
+      const cpArg = needsCp ? cp : null;
       let compiled;
       if (modDirectCtx !== null) {
         // 1-level direct native function for module-scope functions & class methods (zero wrapper, zero _callJit, zero 2-level PreParseData bloat)
@@ -2533,8 +2839,9 @@ export class GamecoreVM {
           `${ntInit}let _ctx=_octx,${locals.join(",")};\n` +
           bodyStr + `\n};\n${lenDef}${nameDef}return _f;`;
         const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", "_octx", dCode);
-        const directFn = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ, modDirectCtx);
+        const directFn = factory(this, mod, fn, cpArg, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ, modDirectCtx);
         fn._modDirect = directFn;
+        fn._modDirectCtx = modDirectCtx;
         if (usesNt) {
           compiled = usesArgs
             ? function (_ctx, _clo, _nt, argArr) { return _nt !== undefined ? Reflect.construct(directFn, argArr, _nt) : directFn.apply(this, argArr); }
@@ -2552,7 +2859,7 @@ export class GamecoreVM {
           `let _ctx=_octx,${locals.join(",")};\n` +
           bodyStr + "\n};\n};";
         const outerFactory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", fCode);
-        const boundFactory = outerFactory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
+        const boundFactory = outerFactory(this, mod, fn, cpArg, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
         fn._jitFactory = boundFactory;
         compiled = function (_ctx, _clo, ...rest) { return boundFactory(_ctx).apply(this, rest); };
       } else {
@@ -2565,13 +2872,19 @@ export class GamecoreVM {
           `let ${locals.join(",")};\n` +
           bodyStr + "\n};";
         const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", code);
-        compiled = factory(this, mod, fn, cp, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
+        compiled = factory(this, mod, fn, cpArg, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
       }
       fn._usesNt = usesNt;
       fn._jit = compiled;
-      // Both normal calls, async calls, and constructor calls now execute compiled JS; evict decoded IR arrays to reclaim heap.
+      // Both normal calls, async calls, and constructor calls now execute compiled JS; evict decoded IR arrays & unused CP/handlers.
       fn.ins = null;
       fn._offMap = null;
+      if (!needsCp) {
+        fn.cp = null;
+        fn._cpCache = null;
+        fn.handlers = null;
+        fn.scope = null;
+      }
       return compiled;
     } catch (e) {
       if (e && (e.name === "EvalError" || /unsafe-eval|Content Security Policy/i.test(String(e.message)))) {

@@ -8,7 +8,10 @@ const ART = { ok:false, scene:null, build:null, docs:{} };
 const EGO_COLOR = {creed:"#a26bff", instinct:"#ff9a3c", love:"#ff4b6e", narcissism:"#3d8bff", norms:"#2fd08a", basic:"#c9cbd6"};
 const CAT_LABEL = {atk:"Attack", skill:"Skill", power:"Upgrade", curse:"Curse", abnorm:"Status", potion:"Item", collapse:"Collapse", cook1:"Seeded", cook2:"Spiritbeast", cook3:"Swarm"};
 const img = p => CSB.imgUrl(p);
-function linkGlProgram(gl, vsSrc, fsSrc, label){
+function linkGlProgram(gl, vsSrc, fsSrc, label, attribBindings){
+  if(typeof spine !== "undefined" && spine.webgl && spine.webgl.compileProgram){
+    return spine.webgl.compileProgram(gl, vsSrc, fsSrc, label, attribBindings);
+  }
   const compile = (type, src) => {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
@@ -27,6 +30,7 @@ function linkGlProgram(gl, vsSrc, fsSrc, label){
     pg = gl.createProgram();
     gl.attachShader(pg, vs);
     gl.attachShader(pg, fs);
+    if(attribBindings) for(const [idx, name] of attribBindings) gl.bindAttribLocation(pg, idx, name);
     gl.linkProgram(pg);
     if(!gl.getProgramParameter(pg, gl.LINK_STATUS)){
       const log = gl.getProgramInfoLog(pg);
@@ -47,6 +51,8 @@ const GPU_TEX_EXTS = (() => {
     const ex = [];
     if (gl.getExtension("WEBGL_compressed_texture_astc")) ex.push("astc");
     if (gl.getExtension("WEBGL_compressed_texture_etc")) ex.push("etc");
+    if (gl.getExtension("EXT_texture_compression_bptc")) ex.push("bptc");
+    if (gl.getExtension("WEBGL_compressed_texture_s3tc")) ex.push("s3tc");
     const lose = gl.getExtension("WEBGL_lose_context");
     if (lose) try { lose.loseContext(); } catch (_) {}
     return ex.join(",");
@@ -58,11 +64,14 @@ const imgRaw = p => p ? (p.endsWith(".sct")
       : `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=rgba`)
   : img(p)) : "";
 
+function clearDocs(){
+  for(const k of Object.keys(ART.docs)) delete ART.docs[k];
+}
 function loadDoc(path){
   const hit = ART.docs[path];
   if(hit){ delete ART.docs[path]; ART.docs[path] = hit; return hit; }
   const keys = Object.keys(ART.docs);
-  if(keys.length >= 96) delete ART.docs[keys[0]];
+  if(keys.length >= 16) delete ART.docs[keys[0]];
   const pending = fetch(`api/art/spine?path=${encodeURIComponent(path)}&b=${ART.build||0}`)
     .then(async r => {
       if(!r.ok) throw new Error(path + ": HTTP " + r.status);
@@ -115,28 +124,46 @@ function loadTex(path){
 }
 
 class SpineView {
-  constructor(canvas){
+  constructor(canvas, opts = {}){
     this.canvas = canvas;
-    const glOpts = {alpha:true, premultipliedAlpha:true, antialias:true, stencil:true};
+    this._maxDpr = opts.maxDpr ?? 2;
+    this._cssW = 0; this._cssH = 0; this._sizeDirty = true;
+    this._targetFb = null;
+    if(typeof ResizeObserver !== "undefined" && canvas){
+      this._ro = new ResizeObserver(entries => {
+        const cr = entries[0] && entries[0].contentRect;
+        if(cr){ this._cssW = Math.round(cr.width); this._cssH = Math.round(cr.height); this._sizeDirty = false; }
+      });
+      this._ro.observe(canvas);
+    }
+    const glOpts = {
+      alpha: opts.alpha ?? true,
+      premultipliedAlpha: opts.premultipliedAlpha ?? true,
+      antialias: opts.antialias ?? true,
+      depth: false,
+      stencil: opts.stencil ?? true,
+    };
     const gl = canvas.getContext("webgl2", glOpts) || canvas.getContext("webgl", glOpts) || canvas.getContext("experimental-webgl", glOpts);
     if(!gl) throw new Error("WebGL is not available");
+    this.isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
     if(GPU_TEX_EXTS){
       try { gl.getExtension("WEBGL_compressed_texture_astc"); } catch (_) {}
       try { gl.getExtension("WEBGL_compressed_texture_etc"); } catch (_) {}
+      try { gl.getExtension("EXT_texture_compression_bptc"); } catch (_) {}
+      try { gl.getExtension("WEBGL_compressed_texture_s3tc"); } catch (_) {}
     }
     this.gl = gl; this.ctx = new spine.webgl.ManagedWebGLRenderingContext(gl);
     this._drawList = []; this._scrList = []; this._casters = [];
-    this._rotMat = new spine.webgl.Matrix4(); this._shadowMat = new spine.webgl.Matrix4();
     this._shadowS = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
     this._shadowMul = new Float32Array(16); this._shadowHid = [];
     this._clipPts = new Float32Array(12); this._savedMvp = new Float32Array(16);
     this.shader = spine.webgl.Shader.newTwoColoredTextured(this.ctx);
     // COLOR_BLEND shader (EV-147, game u_blendColor): the final pixel moves toward the blend colour by its alpha, so a
     // full-alpha White / Black / red stop turns the unit into a flat silhouette of that colour (hit flashes)
-    const twoColorVs = `
-attribute vec4 a_position; attribute vec4 a_color; attribute vec4 a_color2; attribute vec2 a_texCoords;
+    const twoColorVs = spine.webgl.TWO_COLOR_VS || `
+attribute vec2 a_position; attribute vec4 a_color; attribute vec4 a_color2; attribute vec2 a_texCoords;
 uniform mat4 u_projTrans; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords;
-void main(){ v_light = a_color; v_dark = a_color2; v_texCoords = a_texCoords; gl_Position = u_projTrans * a_position; }`;
+void main(){ v_light = a_color; v_dark = a_color2; v_texCoords = a_texCoords; gl_Position = u_projTrans * vec4(a_position, 0.0, 1.0); }`;
     const twoColorFsHdr = `
 #ifdef GL_ES
 precision mediump float;
@@ -149,6 +176,8 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); vec4 c;
     this.alphaMaskShader = new spine.webgl.Shader(this.ctx, twoColorVs, twoColorFsHdr + ` uniform vec4 u_alpha;
 void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light.a;
   if(a <= u_alpha.x) discard; gl_FragColor = vec4(t.rgb + v_dark.rgb * 0.0, a); }`);
+    this.shadowR8Shader = this.isGL2 ? new spine.webgl.Shader(this.ctx, twoColorVs, twoColorFsHdr + `
+void main(){ float a = texture2D(u_texture, v_texCoords).a * v_light.a; gl_FragColor = vec4(a, 0.0, 0.0, 1.0); }`) : null;
     this.batcher = new spine.webgl.PolygonBatcher(this.ctx);
     this.renderer = new spine.webgl.SkeletonRenderer(this.ctx); this.renderer.premultipliedAlpha = true;   // EV-031
     this.mvp = new spine.webgl.Matrix4(); this.data = {}; this.tex = {}; this.actors = [];
@@ -158,17 +187,32 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     canvas.addEventListener("webglcontextlost", e => {
       e.preventDefault(); this.gpuLost = true; this.gpuRecovering = true; this.gpuEpoch++;
       this.gpuReady = new Promise(resolve => { this.gpuReadyResolve = resolve; });
-      this.sfb = null; this.sbp = null; this._clipProg = null;
-      if(typeof HFX !== "undefined" && HFX.prog && HFX.prog.gl === this.gl) HFX.prog = null;
+      this.sfb = null; this.sbp = null; this.sbpR8 = null; this._clipProg = null; this._whiteTex = null;
+      if(typeof this.onContextLost === "function") try{ this.onContextLost(); }catch(_){}
     });
-    canvas.addEventListener("webglcontextrestored", () => { this.restoreGPU().catch(e => console.error("[WebGL restore]", e)); });
+    canvas.addEventListener("webglcontextrestored", () => {
+      this.restoreGPU().then(() => { if(typeof this.onContextRestored === "function") try{ this.onContextRestored(); }catch(_){} })
+        .catch(e => console.error("[WebGL restore]", e));
+    });
+  }
+  whiteTex(){
+    if(this._whiteTex && this._whiteTex.texture) return this._whiteTex;
+    const t = new spine.webgl.GLTexture(this.ctx, {width:1, height:1, data:new Uint8Array([255, 255, 255, 255])});
+    if(this.ctx.removeRestorable) this.ctx.removeRestorable(t);
+    t._image = {width:1, height:1};
+    return this._whiteTex = t;
   }
   async waitGPU(){ if(this.gpuLost) await this.gpuReady; }
   async restoreGPU(){
     const epoch = this.gpuEpoch, assetEpoch = this.assetEpoch;
     try{
       // Spine's texture restorable list intentionally excludes released ImageBitmaps; other resources stay registered.
-      if(GPU_TEX_EXTS){ try{ this.gl.getExtension('WEBGL_compressed_texture_astc'); }catch(_){} try{ this.gl.getExtension('WEBGL_compressed_texture_etc'); }catch(_){} }
+      if(GPU_TEX_EXTS){
+        try{ this.gl.getExtension('WEBGL_compressed_texture_astc'); }catch(_){}
+        try{ this.gl.getExtension('WEBGL_compressed_texture_etc'); }catch(_){}
+        try{ this.gl.getExtension('EXT_texture_compression_bptc'); }catch(_){}
+        try{ this.gl.getExtension('WEBGL_compressed_texture_s3tc'); }catch(_){}
+      }
       for(const resource of this.ctx.restorables.slice()) resource.restore();
       this.gpuLost = false;
       const ready = this.gpuReadyResolve; this.gpuReadyResolve = null; if(ready) ready();
@@ -229,8 +273,8 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     this.tex[path] = pending; }
     return this.tex[path];
   }
-  skeletonData(path, additive){
-    const key = path + (additive ? "#add" : "");
+  skeletonData(path){
+    const key = path;
     if(this.dataUsed) this.dataUsed.set(key, this.useGen || 0);
     if(!this.data[key]) { const assetEpoch = this.assetEpoch;
     const pending = (async () => {
@@ -243,9 +287,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
       const first = Object.values(pages)[0];
       const atlas = new spine.TextureAtlas(doc.atlas, name => pages[name] || first);
       const json = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas));
-      const data = json.readSkeletonData(doc.skeleton);
-      if(additive) data.slots.forEach(s => s.blendMode = spine.BlendMode.Additive);
-      return data;
+      return json.readSkeletonData(doc.skeleton);
     })().catch(e => { if(this.data[key] === pending) delete this.data[key]; if(this.dataPages) this.dataPages.delete(key); throw e; });
     this.data[key] = pending; }
     return this.data[key];
@@ -253,11 +295,9 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
   touchDoc(path){
     if(!path) return;
     const g = this.useGen || 0;
-    for(const k of [path, path + "#add"]){
-      if(this.data[k]){
-        if(this.dataUsed) this.dataUsed.set(k, g);
-        for(const pg of (this.dataPages && this.dataPages.get(k)) || []) if(this.texUsed) this.texUsed.set(pg, g);
-      }
+    if(this.data[path]){
+      if(this.dataUsed) this.dataUsed.set(path, g);
+      for(const pg of (this.dataPages && this.dataPages.get(path)) || []) if(this.texUsed) this.texUsed.set(pg, g);
     }
   }
   touchActorAssets(a){
@@ -317,39 +357,45 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     this.gpuTextures.clear();
     if(FX.resetViewPreloads) FX.resetViewPreloads(this);
   }
-  resize(){
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), c = this.canvas;
-    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+  cssSize(){
+    const c = this.canvas;
+    if(this._sizeDirty || (!this._cssW && !this._cssH)){
+      this._cssW = c.clientWidth;
+      this._cssH = c.clientHeight;
+      this._sizeDirty = false;
+    }
+    return [this._cssW, this._cssH];
+  }
+  resize(forceW, forceH){
+    const dpr = Math.min(window.devicePixelRatio || 1, this._maxDpr), c = this.canvas;
+    let cw, ch;
+    if(forceW != null && forceH != null){
+      cw = forceW; ch = forceH;
+      this._cssW = cw; this._cssH = ch; this._sizeDirty = false;
+    } else {
+      [cw, ch] = this.cssSize();
+    }
+    const w = Math.max(1, Math.round(cw * dpr)), h = Math.max(1, Math.round(ch * dpr));
     if(c.width !== w || c.height !== h){ c.width = w; c.height = h; }
-    return [c.clientWidth, c.clientHeight];
+    return [cw, ch];
   }
   // cam = {x, y, w, h} in world units (y up). clip(actor) may return a scissor rect in CSS px.
   // scam: the fixed screen camera (no zoom / move / shake) for screen-layer effects, with .design = visible design view
   draw(cam, dt, scam){
     if(this.gpuLost || this.gpuRecovering || this.gl.isContextLost()) return;
     const gl = this.gl; this.resize();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this._targetFb || null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     this.mvp.ortho2d(cam.x, cam.y, cam.w, cam.h);
     // CAM_SPINE NODE path rotation (B42 / U83, EV-185): path_node.setRotation(bone) turns the whole board about the
     // screen centre, counter-clockwise by the bone's spine angle -- world' = R(about the view centre) x world
     const pr = scam && typeof FX !== "undefined" && FX.cam ? (FX.cam.pr || 0) : 0;
-    if(pr){
-      const a = pr * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2;
-      const R = this._rotMat.identity(), v = R.values;
-      v[0] = c; v[1] = sn; v[4] = -sn; v[5] = c; v[12] = cx - c * cx + sn * cy; v[13] = cy - sn * cx - c * cy;
-      this.mvp.multiply(R);
-    }
+    if(pr) this.mvp.rotateAround(cam.x + cam.w / 2, cam.y + cam.h / 2, pr);
     // B86 CAM_ROTATE: camera_node (inside camera_root at -(640, 360)) turns clockwise by cam.rot degrees about its
     // origin = the design screen's bottom-left corner at rest (screen = c + zoom (R (m + (640, 360)) + p - (640, 360)))
     const cr = scam && typeof FX !== "undefined" && FX.cam ? (FX.cam.rot || 0) : 0;
-    if(cr){
-      const a = -cr * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
-      const cx = scam.x + scam.w / 2 - 640, cy = scam.y + scam.h / 2 - 360;
-      const R = this._rotMat.identity(), v = R.values;
-      v[0] = c; v[1] = sn; v[4] = -sn; v[5] = c; v[12] = cx - c * cx + sn * cy; v[13] = cy - sn * cx - c * cy;
-      this.mvp.multiply(R);
-    }
+    if(cr) this.mvp.rotateAround(scam.x + scam.w / 2 - 640, scam.y + scam.h / 2 - 360, -cr);
     this.shader.bind(); this.shader.setUniformi(spine.webgl.Shader.SAMPLER, 0);
     this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
     // B85 (U107) srmd parts (createSubPart): follow their unit -- place, scale, tint, flashes, visibility; drawn just
@@ -442,8 +488,9 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
       if(a.clip){
         this.batcher.end();
         const r = a.clip, rot = r.rot || 0;
-        const kx = this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1;
-        const ky = this.canvas.clientHeight ? this.canvas.height / this.canvas.clientHeight : 1;
+        const [cw, ch] = this.cssSize();
+        const kx = cw ? this.canvas.width / cw : 1;
+        const ky = ch ? this.canvas.height / ch : 1;
         if(Math.abs(rot) > 0.25 && r.cx != null && r.cy != null){
           clipMode = 2;
           if(!this._clipProg){
@@ -465,6 +512,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
           const pts = this._clipPts;
           pts[0]=x0; pts[1]=y0; pts[2]=x1; pts[3]=y1; pts[4]=x2; pts[5]=y2;
           pts[6]=x0; pts[7]=y0; pts[8]=x2; pts[9]=y2; pts[10]=x3; pts[11]=y3;
+          if(gl.bindVertexArray) gl.bindVertexArray(null);
           gl.enable(gl.STENCIL_TEST);
           gl.stencilMask(0xff); gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
           gl.colorMask(false, false, false, false);
@@ -480,10 +528,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
           gl.colorMask(true, true, true, true);
           gl.stencilFunc(gl.EQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
           savedMvp = this._savedMvp; savedMvp.set(this.mvp.values);
-          const R = this._rotMat.identity(), mv = R.values;
-          mv[0] = cs; mv[1] = sn; mv[4] = -sn; mv[5] = cs;
-          mv[12] = r.cx - cs * r.cx + sn * r.cy; mv[13] = r.cy - sn * r.cx - cs * r.cy;
-          this.mvp.multiply(R);
+          this.mvp.rotateAround(r.cx, r.cy, -rot);
           this.shader.bind();
           this.shader.setUniformi(spine.webgl.Shader.SAMPLER, 0);
           this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
@@ -499,11 +544,11 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
         if(B.c[3] > 0.003){   // colour stop: draw this unit with the blend shader
           this.batcher.end(); const S = this.blendShader; S.bind(); S.setUniformi(spine.webgl.Shader.SAMPLER, 0);
           S.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); S.setUniform4f("u_blend", B.c[0], B.c[1], B.c[2], B.c[3]);
-          this.batcher.begin(S); this.renderer.draw(this.batcher, a.skel); this.batcher.end();
+          this.batcher.begin(S); this.renderer.draw(this.batcher, a.skel, a.additive); this.batcher.end();
           this.shader.bind(); this.batcher.begin(this.shader);
-        } else this.renderer.draw(this.batcher, a.skel);
+        } else this.renderer.draw(this.batcher, a.skel, a.additive);
         c.a = al; } }
-      else this.renderer.draw(this.batcher, a.skel);
+      else this.renderer.draw(this.batcher, a.skel, a.additive);
       if(clipMode){
         this.batcher.end();
         if(clipMode === 1){ gl.disable(gl.SCISSOR_TEST); }
@@ -521,7 +566,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     if(scr.length && scam){
       this.batcher.end(); this.mvp.ortho2d(scam.x, scam.y, scam.w, scam.h);
       this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); this.batcher.begin(this.shader);
-      for(const a of scr){ if(a.custom) a.custom(this, this.batcher); else this.renderer.draw(this.batcher, a.skel); }
+      for(const a of scr){ if(a.custom) a.custom(this, this.batcher); else this.renderer.draw(this.batcher, a.skel, a.additive); }
     }
     this.batcher.end(); this.shader.unbind();
     // letterbox (game: SHOW_ALL on the 1280..1580 x 720 design view, getLetterWidth/Height): nothing outside it shows.
@@ -541,30 +586,49 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
   // squashed under its feet (root scaleY -0.47 x renderer scaleY 1.5 x map shadow_length) and skewed by -shadow_angle;
   // the layer is drawn black at alpha (u_force + 1) / 3 = 2/3 below every unit. Monsters with a built-in 'shadow'
   // attachment keep it instead (hasBuiltinShadow).
-  shadowFbo(){
-    // Full canvas resolution with a ping-pong target for a smooth 2-pass separable Gaussian blur.
-    // Avoids the stair-stepping and sparse 3x3 grid blocks caused by half-res single-pass blurs on vertically squashed shadows.
-    const gl = this.gl, cap = 2560;
-    const scale = Math.min(1, cap / Math.max(1, this.canvas.width, this.canvas.height));
-    const w = Math.max(1, Math.round(this.canvas.width * scale)), h = Math.max(1, Math.round(this.canvas.height * scale));
-    if(this.sfb && this.sfb.w === w && this.sfb.h === h) return this.sfb;
-    if(this.sfb){
+  freeShadowFbo(){
+    const gl = this.gl;
+    if(this.sfb && gl && !this.gpuLost && !gl.isContextLost()){
       gl.deleteTexture(this.sfb.tex); gl.deleteFramebuffer(this.sfb.fb);
       if(this.sfb.tex2) gl.deleteTexture(this.sfb.tex2);
       if(this.sfb.fb2) gl.deleteFramebuffer(this.sfb.fb2);
     }
-    const mk = () => {
+    this.sfb = null;
+  }
+  setShadowsEnabled(on){
+    this._shadowEnabled = !!on;
+    if(!this._shadowEnabled) this.freeShadowFbo();
+  }
+  shadowFbo(){
+    // Half-res (capped at 1280px) single-channel R8 ping-pong FBO on WebGL2 (16x less shadow VRAM & fill than
+    // full-res RGBA, with clean separable 13-tap Gaussian blur), falling back to RGBA if R8 FBO is unsupported.
+    const gl = this.gl, cap = 1280;
+    const scale = Math.min(0.5, cap / Math.max(1, this.canvas.width, this.canvas.height));
+    const w = Math.max(1, Math.round(this.canvas.width * scale)), h = Math.max(1, Math.round(this.canvas.height * scale));
+    if(this.sfb && this.sfb.w === w && this.sfb.h === h) return this.sfb;
+    this.freeShadowFbo();
+    const mk = (useR8) => {
       const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR));
-      [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE));
+      if(useR8) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       return {tex, fb};
     };
-    const a = mk(), b = mk();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.sfb = {tex:a.tex, fb:a.fb, tex2:b.tex, fb2:b.fb, w, h, fake:{bind(){ gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, a.tex); }}};
+    let isR8 = !!(this.isGL2 && this.shadowR8Shader && gl.R8 && gl.RED);
+    let a = mk(isR8);
+    if(isR8 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE){
+      gl.deleteTexture(a.tex); gl.deleteFramebuffer(a.fb);
+      isR8 = false;
+      a = mk(false);
+    }
+    const b = mk(isR8);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this._targetFb || null);
+    this.sfb = {tex:a.tex, fb:a.fb, tex2:b.tex, fb2:b.fb, w, h, isR8, fake:{bind(){ gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, a.tex); }}};
     return this.sfb;
   }
   drawShadows(list, cam){
@@ -572,7 +636,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
       this._shadowEnabled = lsGet("czn_shadow") !== "0";
       if(typeof window !== "undefined" && !this._shadowStorageBound){
         this._shadowStorageBound = true;
-        window.addEventListener("storage", e => { if(!e || !e.key || e.key === "czn_shadow") this._shadowEnabled = lsGet("czn_shadow") !== "0"; });
+        window.addEventListener("storage", e => { if(!e || !e.key || e.key === "czn_shadow") this.setShadowsEnabled(lsGet("czn_shadow") !== "0"); });
       }
     }
     if(!this.shadows || !this._shadowEnabled) return false;
@@ -584,6 +648,8 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
     }
     if(!casters.length) return false;
     const gl = this.gl, F = this.shadowFbo(), len = this.shadows.length, ang = this.shadows.angle * Math.PI / 180;
+    const sh = F.isR8 ? this.shadowR8Shader : this.shader;
+    if(sh !== this.shader){ sh.bind(); sh.setUniformi(spine.webgl.Shader.SAMPLER, 0); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, F.fb); gl.viewport(0, 0, F.w, F.h);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     // cocos skew is applied in the renderer's own space before its scale: x' = x + tan(skewX) * y with skewX = -angle
@@ -595,7 +661,7 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
       // world -> world: x' = x + kx (y - fy), y' = fy + sY (y - fy)  (column-major 4x4)
       S[12] = -kx * fy; S[13] = fy - sY * fy;
       mul4Into(this.mvp.values, S, R);
-      this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, R);
+      sh.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, R);
       const c = sk.color, kr = c.r, kg = c.g, kb = c.b, ka = c.a;
       hid.length = 0;
       const slots = sk.slots;
@@ -604,64 +670,82 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
         if(sl.data.blendMode !== spine.BlendMode.Normal && sl.color.a > 0){ hid.push(sl, sl.color.a); sl.color.a = 0; }
       }
       c.set(0, 0, 0, ka * (a.shadowK ?? 1) * (a.bl ? blendNow(a).o : 1));
-      this.batcher.begin(this.shader); this.renderer.draw(this.batcher, sk); this.batcher.end();
+      this.batcher.begin(sh);
+      if(F.isR8) gl.blendEquation(gl.MAX);
+      this.renderer.draw(this.batcher, sk);
+      this.batcher.end();
+      if(F.isR8) gl.blendEquation(gl.FUNC_ADD);
       c.set(kr, kg, kb, ka);
       for(let hi = 0; hi < hid.length; hi += 2) hid[hi].color.a = hid[hi + 1];
       hid.length = 0;
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this._targetFb || null); gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    if(sh !== this.shader){ this.shader.bind(); this.shader.setUniformi(spine.webgl.Shader.SAMPLER, 0); }
     this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values);
     return true;
   }
-  shadowBlur(){
-    if(this.sbp) return this.sbp;
+  shadowBlur(isR8){
+    const key = isR8 ? "sbpR8" : "sbp";
+    if(this[key]) return this[key];
     const gl = this.gl;
-    // 13-tap bilinear-sampled separable Gaussian (7 texture fetches/pass, sigma = 2.4, normalized weights)
-    const pr = linkGlProgram(gl,
-      "attribute vec2 p; varying vec2 uv; void main(){ uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }",
-      `precision mediump float; uniform sampler2D t; uniform vec2 dir; uniform float k; varying vec2 uv;
-      void main(){
-        vec2 o1 = dir * 1.435261;
-        vec2 o2 = dir * 3.352598;
-        vec2 o3 = dir * 5.277908;
-        float a = texture2D(t, uv).a * 0.167292
-          + (texture2D(t, uv + o1).a + texture2D(t, uv - o1).a) * 0.271599
-          + (texture2D(t, uv + o2).a + texture2D(t, uv - o2).a) * 0.118306
-          + (texture2D(t, uv + o3).a + texture2D(t, uv - o3).a) * 0.026449;
-        gl_FragColor = vec4(0.0, 0.0, 0.0, a * k); }`,
-      "shadow blur");
+    const vs = "attribute vec2 p; varying vec2 uv; void main(){ uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }";
+    const mkProg = (ch, outExpr, label) => {
+      const pr = linkGlProgram(gl, vs,
+        `precision mediump float; uniform sampler2D t; uniform vec2 dir; uniform float k; varying vec2 uv;
+        void main(){
+          vec2 o1 = dir * 1.435261;
+          vec2 o2 = dir * 3.352598;
+          vec2 o3 = dir * 5.277908;
+          float a = texture2D(t, uv).${ch} * 0.167292
+            + (texture2D(t, uv + o1).${ch} + texture2D(t, uv - o1).${ch}) * 0.271599
+            + (texture2D(t, uv + o2).${ch} + texture2D(t, uv - o2).${ch}) * 0.118306
+            + (texture2D(t, uv + o3).${ch} + texture2D(t, uv - o3).${ch}) * 0.026449;
+          gl_FragColor = ${outExpr}; }`, label);
+      return {pr, p:gl.getAttribLocation(pr, "p"), t:gl.getUniformLocation(pr, "t"), dir:gl.getUniformLocation(pr, "dir"), k:gl.getUniformLocation(pr, "k")};
+    };
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), gl.STATIC_DRAW);
-    return this.sbp = {pr, buf, p:gl.getAttribLocation(pr, "p"), t:gl.getUniformLocation(pr, "t"), dir:gl.getUniformLocation(pr, "dir"), k:gl.getUniformLocation(pr, "k")};
+    if(isR8){
+      const hProg = mkProg("r", "vec4(a * k, 0.0, 0.0, 1.0)", "shadow blur r8 h");
+      const vProg = mkProg("r", "vec4(0.0, 0.0, 0.0, a * k)", "shadow blur r8 v");
+      return this.sbpR8 = {buf, h:hProg, v:vProg};
+    }
+    const p = mkProg("a", "vec4(0.0, 0.0, 0.0, a * k)", "shadow blur");
+    return this.sbp = {buf, h:p, v:p};
   }
   compositeShadows(){
     const F = this.sfb; if(!F) return;
-    // strength: the game's map shadow uniforms are an undecoded constant (UNK-092); 1/2, softened with a 2-pass separable Gaussian
+    // strength: the game's map shadow uniforms are an undecoded constant (UNK-092); 1/2, softened with a 1-pass separable Gaussian at half-res
     const gl = this.gl, b = this.batcher, k = 0.5;
     b.end();
-    let P = null; try{ P = this.shadowBlur(); }catch(e){ if(!this.sbErr){ this.sbErr = true; console.warn(String(e)); } }
+    let P = null; try{ P = this.shadowBlur(F.isR8); }catch(e){ if(!this.sbErr){ this.sbErr = true; console.warn(String(e)); } }
     if(P && F.fb2){
-      const dpr = F.w / Math.max(1, this.canvas.clientWidth || this.canvas.width);
-      const passes = dpr > 1.3 ? 2 : 1;
-      const step = Math.max(0.75, Math.min(1.25, dpr / Math.sqrt(passes)));
-      gl.useProgram(P.pr); gl.bindBuffer(gl.ARRAY_BUFFER, P.buf); gl.enableVertexAttribArray(P.p); gl.vertexAttribPointer(P.p, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform1i(P.t, 0); gl.activeTexture(gl.TEXTURE0);
+      if(gl.bindVertexArray) gl.bindVertexArray(null);
+      const step = 1.0;
+      gl.bindBuffer(gl.ARRAY_BUFFER, P.buf);
+      gl.activeTexture(gl.TEXTURE0);
       gl.disable(gl.BLEND);
-      for(let i = 0; i < passes; i++){
-        // Horizontal pass: F.tex -> F.fb2
-        gl.bindFramebuffer(gl.FRAMEBUFFER, F.fb2); gl.viewport(0, 0, F.w, F.h);
-        gl.bindTexture(gl.TEXTURE_2D, F.tex);
-        gl.uniform2f(P.dir, step / F.w, 0.0); gl.uniform1f(P.k, 1.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-        const last = i === passes - 1;
-        // Vertical pass: F.tex2 -> F.fb (intermediate) or default framebuffer (final)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : F.fb);
-        gl.viewport(0, 0, last ? this.canvas.width : F.w, last ? this.canvas.height : F.h);
-        if(last){ gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
-        gl.bindTexture(gl.TEXTURE_2D, F.tex2);
-        gl.uniform2f(P.dir, 0.0, step / F.h); gl.uniform1f(P.k, last ? k : 1.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      // Horizontal pass: F.tex -> F.fb2
+      const ph = P.h;
+      gl.useProgram(ph.pr); gl.enableVertexAttribArray(ph.p); gl.vertexAttribPointer(ph.p, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform1i(ph.t, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, F.fb2); gl.viewport(0, 0, F.w, F.h);
+      gl.bindTexture(gl.TEXTURE_2D, F.tex);
+      gl.uniform2f(ph.dir, step / F.w, 0.0); gl.uniform1f(ph.k, 1.0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      // Vertical composite pass: F.tex2 -> active stage target (FBO or default framebuffer)
+      const pv = P.v;
+      if(pv !== ph){
+        gl.disableVertexAttribArray(ph.p);
+        gl.useProgram(pv.pr); gl.enableVertexAttribArray(pv.p); gl.vertexAttribPointer(pv.p, 2, gl.FLOAT, false, 0, 0);
+        gl.uniform1i(pv.t, 0);
       }
-      gl.disableVertexAttribArray(P.p); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this._targetFb || null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindTexture(gl.TEXTURE_2D, F.tex2);
+      gl.uniform2f(pv.dir, 0.0, step / F.h); gl.uniform1f(pv.k, k);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.disableVertexAttribArray(pv.p); gl.bindBuffer(gl.ARRAY_BUFFER, null);
       this.shader.bind(); this.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, this.mvp.values); b.begin(this.shader);
       return;
     }
@@ -675,12 +759,12 @@ void main(){ vec4 t = texture2D(u_texture, v_texCoords); float a = t.a * v_light
   async actor(path, o = {}){
     // A scene may have been replaced while its skeleton/texture request was in flight (EV-448).
     if(o.guard && !o.guard()) return null;
-    const data = await this.skeletonData(path, o.additive);
+    const data = await this.skeletonData(path);
     if(o.guard && !o.guard()) return null;
     const skel = new spine.Skeleton(data);
     // the game never sets a mix (spine default 0): every switch is a cut (EV-145)
     const sd = new spine.AnimationStateData(data); sd.defaultMix = 0;
-    const a = {path, data, skel, state:new spine.AnimationState(sd), z:o.z || 0, baseZ:o.z || 0, baseTint:o.tint ? o.tint.slice() : null, baseRot:o.rot || 0, uid:o.uid, kind:o.kind, view:this};
+    const a = {path, data, skel, state:new spine.AnimationState(sd), z:o.z || 0, baseZ:o.z || 0, baseTint:o.tint ? o.tint.slice() : null, baseRot:o.rot || 0, additive:!!o.additive, uid:o.uid, kind:o.kind, view:this};
     if(o.kind === "member" || o.kind === "monster" || o.kind === "ready") gameAnimState(a);
     skel.x = o.x || 0; skel.y = o.y || 0; skel.scaleX = (o.flip ? -1 : 1) * (o.scale || 1); skel.scaleY = o.scale || 1;
     if(o.rot) skel.getRootBone().rotation += o.rot;
@@ -738,9 +822,6 @@ function mul4Into(A, B, R){   // column-major 4x4: A * B -> R
     for(let r = 0; r < 4; r++) R[c4 + r] = A[r] * b0 + A[4 + r] * b1 + A[8 + r] * b2 + A[12 + r] * b3;
   }
   return R;
-}
-function mul4(A, B){   // column-major 4x4: A * B
-  return mul4Into(A, B, new Array(16));
 }
 function hasAnim(a, n){ return !!(a && n && a.data.findAnimation(n)); }
 function playSeq(a, names, idle){

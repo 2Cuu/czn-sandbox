@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.2';
-import { gearStats } from './domain_core.mjs?v=0.3.2';
-import { gFloor, gRound } from './stages.mjs?v=0.3.2';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.3';
+import { gearStats } from './domain_core.mjs?v=0.3.3';
+import { gFloor, gRound } from './stages.mjs?v=0.3.3';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -74,7 +74,7 @@ function humanize(s) {
 }
 
 function baseCardId(cid) {
-  return String(cid || '').replace(/(_rsp\d|_pot)?(_lbk)?$/, '');
+  return String(cid || '').replace(/(_rsp\d+|_pot)?(_lbk)?$/, '');
 }
 
 export class GameData {
@@ -247,10 +247,6 @@ const T_ARCH_SEASON = 'archive_card(season)@archive_card';
 const T_MEM_GRADE = 'memory_grade_define@memory_grade_define';
 
 export const DESIRE_TALENTS = ['TALENT_EXPLORATION', 'TALENT_CONTROL', 'TALENT_POSSESSION', 'TALENT_SURVIVAL'];
-const DESIRE_NAMES = {
-  TALENT_EXPLORATION: 'Inquiry', TALENT_CONTROL: 'Control',
-  TALENT_POSSESSION: 'Claim', TALENT_SURVIVAL: 'Survival',
-};
 const DES = 'des:';
 const SEASON_NAMES = {
   0: 'No season', 1: 'Season 1 · Forbidden', 2: "Season 2 · God's Hammer",
@@ -285,7 +281,7 @@ function desireName(talent, src = null) {
     const t = gameDataFor(src).talentTitle(talent);
     if (t) return t;
   }
-  return DESIRE_NAMES[talent] || talent;
+  return humanize(String(talent || '').replace(/^TALENT_/, '')) || talent;
 }
 function iconPath(name) {
   if (!name || name === 'none') return '';
@@ -364,9 +360,10 @@ export function checkCard(cat, cardId, rids, klass, name) {
   return out;
 }
 function personaSlots(cat) {
+  if (cat.extras._personaSlots) return cat.extras._personaSlots;
   const out = {};
   for (const r of _srows(cat, T_SLOT)) out[r.link_card_id] = intNum(r.eidolon_card_slot, 2);
-  return out;
+  return (cat.extras._personaSlots = out);
 }
 function tagSeason(row) {
   for (const t of lst(row?.link_extra_tag_id)) { const m = /^ds0*(\d+)$/.exec(String(t)); if (m) return Number(m[1]); }
@@ -402,7 +399,12 @@ function rrSeason(src, rid) {
 export function memoryGrades(src, cardId) {
   const m = MEM_RE.exec(cardId || '');
   if (!m) return null;
-  const rows = _srows(src, T_MEM_GRADE).slice().sort((a, b) => num(a.grade_step, 0) - num(b.grade_step, 0));
+  const cat = _catOf(src);
+  let rows = cat?.extras?._memGradeSorted;
+  if (!rows) {
+    rows = _srows(src, T_MEM_GRADE).slice().sort((a, b) => num(a.grade_step, 0) - num(b.grade_step, 0));
+    if (cat?.extras) cat.extras._memGradeSorted = rows;
+  }
   const out = [];
   for (const g of rows) {
     const step = intNum(g.grade_step, 0);
@@ -558,10 +560,10 @@ export function desireCard(src, cardId) {
   return native ? { native, level: Number(m[2]), base: m[1], max: DESIRE_MAX } : null;
 }
 export function desireDefault(info) { return { [info.native]: info.level }; }
-function desireRules(info, counts) {
+function desireRules(info, counts, src = null) {
   const tot = Object.values(counts || {}).reduce((s, v) => s + intNum(v, 0), 0);
   const out = [];
-  if (intNum(counts?.[info.native], 0) < 1) out.push(`needs at least 1 ${desireName(info.native)}`);
+  if (intNum(counts?.[info.native], 0) < 1) out.push(`needs at least 1 ${desireName(info.native, src)}`);
   if (tot > info.max) out.push(`Desire total ${tot} is over ${info.max}`);
   if (tot !== info.level) out.push(`Desire total ${tot} but the card is level ${info.level}`);
   return out;
@@ -621,7 +623,7 @@ export function seasonWarnings(cat, cards, gear, season, who = '') {
   for (const ent of cards || []) {
     if (!ent || typeof ent !== 'object' || ent.removed) continue;
     const info = desireCard(cat, String(ent.id || ''));
-    if (info && ent.desire) for (const w of desireRules(info, ent.desire)) out.push(`${pre}${data.cardName(ent.id)}: ${w}`);
+    if (info && ent.desire) for (const w of desireRules(info, ent.desire, cat)) out.push(`${pre}${data.cardName(ent.id)}: ${w}`);
   }
   const lu = luxUmbra(cat, cards, gear);
   for (const k of ['lux', 'umbra']) {
@@ -945,7 +947,7 @@ export function applySparks(data, card, ids) {
 }
 function sparkText(data, sid) {
   const d = gameDataFor(data);
-  if (String(sid).startsWith(DES)) { const p = String(sid).split(':'); return p.length === 3 ? `Desire: ${desireName(p[1])} x${p[2]}` : sid; }
+  if (String(sid).startsWith(DES)) { const p = String(sid).split(':'); return p.length === 3 ? `Desire: ${desireName(p[1], d)} x${p[2]}` : sid; }
   if (reward(d, sid)) return rewardPlain(d, sid);
   const row = sparkRow(d, sid);
   if (!row) return sid;
@@ -1015,8 +1017,6 @@ export function resolveSparkText(data, sid) {
   cache.set(key, raw);
   return raw;
 }
-const GOD_KNOWN = new Set(['vitor', 'diallos', 'circen', 'secred', 'nihilum', 'caligo']);
-const GOD_LABELS = { vitor: 'Vytor', diallos: 'Diallos', circen: 'Kyrken', secred: 'Sekred', nihilum: 'Nihilum', caligo: 'Caligo' };
 export function stripMarkup(txt) {
   if (!txt) return '';
   let out = String(txt).trim();
@@ -1027,25 +1027,49 @@ export function stripMarkup(txt) {
 export function divineMeta(data, spIds) {
   if (!spIds?.length) return null;
   const d = gameDataFor(data);
+  const hasAsset = typeof d.src?.exists === 'function' ? (p) => d.src.exists(p) : null;
   for (const sid of spIds) {
     if (!sid) continue;
     const r = sparkRow(d, sid);
     if (!r || !isDivine(r)) continue;
-    const gtUp = String(r.god_type || '').trim().toUpperCase(), g = gtUp.toLowerCase(), known = GOD_KNOWN.has(g);
-    const gnm = GOD_LABELS[g] || (g ? d.text('faction_' + g) : '') || (g ? g[0].toUpperCase() + g.slice(1) : '');
+    const gtUp = String(r.god_type || '').trim().toUpperCase(), g = gtUp.toLowerCase();
+    const gnm = (g ? d.text('faction_' + g) : '') || (g ? g[0].toUpperCase() + g.slice(1) : '');
     const gr = d.row('r_spark_god_type_define', gtUp);
     const title = (gr?.name ? d.text(gr.name) : '') || `${gnm}’s Epiphany`;
     const rawT = resolveSparkText(d, sid);
     let htmlT = rawT;
     try { htmlT = markup(rawT, d); } catch (_) {}
+    const iconCand = g ? `card/icon_card_battle_expand_${g}.sct` : '';
+    const itxtCand = g ? `card/itxt_card_battle_expand_${g}.sct` : '';
+    const hasIcon = Boolean(iconCand && (hasAsset ? hasAsset(iconCand) : true));
+    const hasItxt = Boolean(itxtCand && (hasAsset ? hasAsset(itxtCand) : true));
     return {
       id: String(sid), god: g, god_name: gnm, title,
-      icon: known ? `card/icon_card_battle_expand_${g}.sct` : 'card/icon_card_battle_expand_default.sct',
-      itxt: known ? `card/itxt_card_battle_expand_${g}.sct` : 'card/icon_card_god_spark.sct',
+      icon: hasIcon ? iconCand : 'card/icon_card_battle_expand_default.sct',
+      itxt: hasItxt ? itxtCand : 'card/icon_card_god_spark.sct',
       text: htmlT, plain: stripMarkup(htmlT.replace(/<br\s*\/?>/gi, ' · ')),
     };
   }
   return null;
+}
+export function godLabels(data) {
+  const d = gameDataFor(data);
+  const hasAsset = typeof d.src?.exists === 'function' ? (p) => d.src.exists(p) : null;
+  const out = {};
+  for (const r of d.rows('r_spark_god_type_define')) {
+    const gtUp = String(r.id || '').trim().toUpperCase();
+    if (!gtUp || gtUp === 'NONE' || gtUp === 'GOD_NONE') continue;
+    const g = gtUp.toLowerCase();
+    const gnm = d.text('faction_' + g) || (g[0].toUpperCase() + g.slice(1));
+    const iconCand = `card/icon_card_battle_expand_${g}.sct`;
+    const itxtCand = `card/itxt_card_battle_expand_${g}.sct`;
+    out[g] = {
+      name: gnm,
+      icon: (hasAsset ? hasAsset(iconCand) : true) ? iconCand : 'card/icon_card_battle_expand_default.sct',
+      itxt: (hasAsset ? hasAsset(itxtCand) : true) ? itxtCand : 'card/icon_card_god_spark.sct',
+    };
+  }
+  return out;
 }
 
 // ============================================================================
@@ -1062,18 +1086,24 @@ const COEFF_PCT = new Set([
   'SKILL_EFF_SHIELD', 'SKILL_EFF_EXTRA_SHIELD', 'SKILL_EFF_SHIELD_IGNORE_COND',
   'SKILL_EFF_CURE', 'SKILL_EFF_CURE_IGNORE_COND',
 ]);
-const HEAL_EFFS = new Set(['SKILL_EFF_HEAL', 'SKILL_EFF_HEAL_IGNORE_COND']);
+export const HEAL_EFFS = new Set(['SKILL_EFF_HEAL', 'SKILL_EFF_HEAL_IGNORE_COND']);
 const TOKEN_RE = /#([A-Za-z0-9_]+)#/g;
 const FIELD_RE = /^(?:mark_|result_|final_|basic_|nrd_|n_)*(coeff_pct_off_ev|damage_pct_off|coeff_ecdv0|damage_noecv|coeff_ev|damage|vt_ecv_mul|vt_mul|vt_add|ecdcv0|ecdcv1|ecdv0|ecdv1|ectc|ecv|ev|value|run_pct|condition_count_value_stack(?:_max|_nbz)?|condition_value_stack(?:_max|_nbz)?|dmg_attr_leech_shield|dmg_attr_leech_hp)_(\d+)(?:_(\d+))?$/;
 const AUTO_ECV_SRC = /#(?:result_coeff_ev|result_coeff_pct_off_ev|result_damage_pct_off|result_damage)_(\d+)#/g;
 const SPECIAL_AFTER = /^((?:\s*(?:\[\/\]|<\/>)?\s*(?:%|%\s*(?:\[\/\]|<\/>)?|\s*#n_result_damage_(?:pct_off_)?\d+#|\([^)]*\))?\s*(?:\[(?:fc|cfc|nfc|ncfc)\]|<[A-Za-z_/][^>]*>|\$)?\s*(?:#dmg_attr_class_\d+#|Defense-based Damage|Defense-Based Damage|Piercing Damage|Fixed Damage|Shield|Damage|Extra Attack)(?:\$|\[\/\]|<\/>)?))/i;
 const VT_RE = /^(n_)?(?:result_)?vt_(mul|add|ecv_mul)_(\d+)_(\d+)$/;
 const UP = '\x03', DOWN = '\x04', END = '\x05', SKY = '\x06';
+const ECV_AFTER_RE = /\s*(?:x|×)\s*(?:<[^>]*>|\[(?:fc|cfc|nfc|ncfc)\])*\s*(?:#(?:result_ecv|final_ecv|ecv)_\d+#|\{cal\}|\d+|\$?[Xx]\$?)/;
 
 function hasEcvAfter(rest, idx) {
-  const clause = rest.split(/<br>|\n/, 1)[0];
-  if (new RegExp(`#n_final_ecv_(?:auto_)?${idx}#`).test(rest)) return true;
-  return /\s*(?:x|×)\s*(?:<[^>]*>|\[(?:fc|cfc|nfc|ncfc)\])*\s*(?:#(?:result_ecv|final_ecv|ecv)_\d+#|\{cal\}|\d+|\$?[Xx]\$?)/.test(clause);
+  if (rest.includes(`#n_final_ecv_${idx}#`) || rest.includes(`#n_final_ecv_auto_${idx}#`)) return true;
+  const iBr = rest.indexOf('<br>');
+  const iNl = rest.indexOf('\n');
+  let cut = rest.length;
+  if (iBr >= 0 && iBr < cut) cut = iBr;
+  if (iNl >= 0 && iNl < cut) cut = iNl;
+  const clause = cut < rest.length ? rest.slice(0, cut) : rest;
+  return ECV_AFTER_RE.test(clause);
 }
 function addNFinalEcv(raw, card, effRowFn) {
   const effIds = card.eff_ids || [];
@@ -1492,14 +1522,14 @@ export class Tips {
     r = resolved.row;
     const cid = resolved.cid;
     if (!r) return null;
-    let liveKey = '';
-    if (live) {
-      let nKeys = 0;
-      for (const _ in lv) if (++nKeys > 1) break;
-      liveKey = (nKeys === 1 && Object.prototype.hasOwnProperty.call(lv, 'tv')) ? `tv:${lv.tv}` : `j:${JSON.stringify(lv)}`;
-    }
+    const liveKey = live ? _liveTipKey(lv) : '';
     const ckey = `${r.id || ''}|${cid || ''}|${monster ? 1 : 0}|${liveKey}`;
-    if (this._cache.has(ckey)) return this._cache.get(ckey);
+    if (this._cache.has(ckey)) {
+      const hit = this._cache.get(ckey);
+      this._cache.delete(ckey);
+      this._cache.set(ckey, hit);
+      return hit;
+    }
     const d = this.data, title = (r.title && r.title !== 'none') ? d.text(r.title) : '';
     let raw = '';
     for (const col of (monster ? ['desc_battle_monster', 'desc_battle', 'desc'] : ['desc_battle', 'desc'])) {
@@ -1507,26 +1537,17 @@ export class Tips {
     }
     const effs = cid ? lst((d.cs(cid) || {}).link_skill_eff_id) : [];
     const eff = i => (i >= 0 && i < effs.length) ? (d.eff(effs[i]) || {}) : {};
+    const cmods = (lv.csMods && typeof lv.csMods === 'object') ? lv.csMods : null;
+    const findEffMod = (eid, cId = null) => _findCsEffMod(cmods, eid, cId);
     const repl = (_, tok) => {
       if (tok === 'tv' && lv.tv !== undefined && lv.tv !== null) return fmtNum(lv.tv);
-      if (['tipera_count', 'tipera_max_count', 'olga_count', 'olga_max_count', 'bind_count', 'bind_max_count', 'exhaust_count', 'remove_count', 'recall_count', 'connect_count', 'cook_order', 'cook_total', 'course_no'].includes(tok) && lv[tok] != null) return fmtNum(lv[tok]);
+      if (LIVE_NUM_TOKS.has(tok) && lv[tok] != null) return fmtNum(lv[tok]);
       if (tok === 'changed_from_card_name' && lv.changed_from_card_name) return String(lv.changed_from_card_name);
       if (tok === 'lead_pct') {
-        const lp = d.constVal('lead_pct');
-        return fmtNum(lp !== null && lp !== undefined && lp !== '' ? num(lp, 50) : 50) + '%';
+        return fmtNum(d.constVal('lead_pct', 50)) + '%';
       }
       if (tok === 'bind_count') return '1';
       if (tok === 'bind_max_count') return 'X';
-      const cmods = (lv.csMods && typeof lv.csMods === 'object') ? lv.csMods : null;
-      const findEffMod = (eid, cId = null) => {
-        if (!cmods || !eid) return null;
-        if (cId && cmods[cId]?.eff && Object.prototype.hasOwnProperty.call(cmods[cId].eff, eid)) return cmods[cId].eff[eid];
-        for (const k in cmods) {
-          const em = cmods[k]?.eff;
-          if (em && Object.prototype.hasOwnProperty.call(em, eid)) return em[eid];
-        }
-        return null;
-      };
       if (tok === 'tv_max' && cid) {
         if (cmods?.[cid]?.max != null) return fmtNum(cmods[cid].max);
         const mx = (d.cs(cid) || {}).overlay_value_max;
@@ -1605,7 +1626,7 @@ export class Tips {
       : title;
     const cleanTitle = rawTitle ? rawTitle.replace(TOKEN_RE, repl).replace(/\$([^$#]+?)(?:#\d+)?\$/g, '$1').replace(/<[^>]*>/g, '') : '';
     const tip = (cleanTitle || text) ? { title: cleanTitle, desc: text } : null;
-    if (this._cache.size > 4096) this._cache.clear();
+    if (this._cache.size >= 4096) this._cache.delete(this._cache.keys().next().value);
     this._cache.set(ckey, tip);
     return tip;
   }
@@ -1704,8 +1725,16 @@ export class Tips {
     const baseLive = (hasMods || hasLb)
       ? { ...(hasMods ? { csMods } : {}), ...(hasLb ? { lbCsMap } : {}) }
       : null;
-    const custom = raw !== null || effIds !== null || counts !== null || hasMods || hasLb || talents !== null, ckey = `card|${cardId}`;
-    if (!custom && this._cache.has(ckey)) return this._cache.get(ckey);
+    const cacheable = raw === null && effIds === null && counts === null;
+    const ckey = cacheable
+      ? `card|${cardId}|${hasMods ? _memoObjSig(csMods) : ''}|${hasLb ? _memoObjSig(lbCsMap) : ''}|${Array.isArray(talents) ? '[' + talents.join(',') + ']' : ''}`
+      : null;
+    if (ckey !== null && this._cache.has(ckey)) {
+      const hit = this._cache.get(ckey);
+      this._cache.delete(ckey);
+      this._cache.set(ckey, hit);
+      return hit;
+    }
     const d = this.data, out = [], seen = new Set(), seenRowIds = new Set();
     const add = (t, srcRow = null) => {
       if (t && t.title && !seen.has(t.title)) { seen.add(t.title); out.push(t); }
@@ -1719,13 +1748,17 @@ export class Tips {
       }
     };
     const row = d.card(cardId), rtxt = raw !== null ? raw : (d.cardDescRaw(cardId) || '');
-    for (const m of rtxt.matchAll(/\^([A-Z0-9_]+)\^/g)) {
-      const r = this.byId.get(m[1]);
-      if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, baseLive), r); }
+    if (rtxt.includes('^')) {
+      for (const m of rtxt.matchAll(/\^([A-Z0-9_]+)\^/g)) {
+        const r = this.byId.get(m[1]);
+        if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, baseLive), r); }
+      }
     }
-    for (const m of rtxt.matchAll(/\$([^$#]+?)(?:#(\d+))?\$/g)) {
-      const r = this.byTitle.get(Tips._key(m[1]));
-      if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, baseLive), r); }
+    if (rtxt.includes('$')) {
+      for (const m of rtxt.matchAll(/\$([^$#]+?)(?:#(\d+))?\$/g)) {
+        const r = this.byTitle.get(Tips._key(m[1]));
+        if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, baseLive), r); }
+      }
     }
     for (const tal of (Array.isArray(talents) ? talents : lst(row.talent))) {
       if (!tal || tal === 'TALENT_NONE') continue;
@@ -1746,7 +1779,7 @@ export class Tips {
           }
         }
       }
-      if (r && counts && ['TALENT_UNIQUE_TIPERA', 'TALENT_UNIQUE_OLGA', 'TALENT_BIND', 'TALENT_COOKING'].includes(r.id)) live = { ...(live || {}), ...counts };
+      if (r && counts && COUNTED_CARD_TIP_IDS.has(r.id)) live = { ...(live || {}), ...counts };
       if (r && baseLive) live = { ...baseLive, ...(live || {}) };
       if (r) { if (r.id) seenRowIds.add(r.id); add(this._rowTip(r, null, false, live), r); }
     }
@@ -1772,7 +1805,51 @@ export class Tips {
         }
       }
     }
-    if (!custom) this._cache.set(ckey, out);
+    if (ckey !== null) {
+      if (this._cache.size >= 4096) this._cache.delete(this._cache.keys().next().value);
+      this._cache.set(ckey, out);
+    }
     return out;
   }
+}
+
+const LIVE_NUM_TOKS = new Set([
+  'tipera_count', 'tipera_max_count', 'olga_count', 'olga_max_count',
+  'bind_count', 'bind_max_count', 'exhaust_count', 'remove_count',
+  'recall_count', 'connect_count', 'cook_order', 'cook_total', 'course_no',
+]);
+const COUNTED_CARD_TIP_IDS = new Set([
+  'TALENT_UNIQUE_TIPERA', 'TALENT_UNIQUE_OLGA', 'TALENT_BIND', 'TALENT_COOKING',
+]);
+const _objSigMemo = new WeakMap();
+let _objSigSeq = 0;
+function _memoObjSig(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  let id = _objSigMemo.get(obj);
+  if (id === undefined) {
+    id = String(++_objSigSeq);
+    _objSigMemo.set(obj, id);
+  }
+  return id;
+}
+function _liveTipKey(lv) {
+  let parts = '';
+  for (const k in lv) {
+    const v = lv[k];
+    if (v === undefined) continue;
+    if (k === 'csMods') parts += `|m:${_memoObjSig(v)}`;
+    else if (k === 'lbCsMap') parts += `|l:${_memoObjSig(v)}`;
+    else if (v === null || typeof v !== 'object') parts += `|${k}:${v}`;
+    else parts += `|${k}:${JSON.stringify(v)}`;
+  }
+  return parts;
+}
+function _findCsEffMod(cmods, eid, cId = null) {
+  if (!cmods || !eid) return null;
+  if (cId && cmods[cId]?.eff && Object.prototype.hasOwnProperty.call(cmods[cId].eff, eid)) return cmods[cId].eff[eid];
+  for (const k in cmods) {
+    const em = cmods[k]?.eff;
+    if (em && Object.prototype.hasOwnProperty.call(em, eid)) return em[eid];
+  }
+  return null;
 }

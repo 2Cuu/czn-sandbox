@@ -268,7 +268,10 @@ const FX = (() => {
     const v = parseFloat(s); return isNaN(v) ? d : v;
   };
   const QUAD = [0, 1, 2, 2, 3, 0];
+  const QUAD_CORNERS = [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]];
   const VERTS = new Float32Array(48);
+  const _colOut = [1, 1, 1, 1];
+  const _placeOut = {x:0, y:0, sx:1, sy:1, rot:0};
 
   class Emitter {
     constructor(def, tex){
@@ -318,7 +321,10 @@ const FX = (() => {
           else this.active = false;
         }
       }
-      for(const p of this.p){
+      const list = this.p;
+      let w = 0;
+      for(let i = 0; i < list.length; i++){
+        const p = list[i];
         p.ttl -= dt; if(p.ttl <= 0) continue;
         if(d.emitterType === 1){
           p.ang += p.dps * dt; p.radius += p.dr * dt;
@@ -330,54 +336,72 @@ const FX = (() => {
           p.px += p.vx * dt; p.py += p.vy * dt;
         }
         p.size = Math.max(0, p.size + p.ds * dt); p.rot += p.spin * dt;
+        list[w++] = p;
       }
-      this.p = this.p.filter(p => p.ttl > 0);
+      list.length = w;
     }
-    color(p){
+    color(p, out){
       const t = 1 - p.ttl / p.life;
       if(p.g && p.g.length){
         const g = p.g; let i = 0; while(i < g.length - 1 && g[i + 1][0] < t) i++;
         const a = g[i], b = g[Math.min(i + 1, g.length - 1)], k = b[0] > a[0] ? Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))) : 0;
-        const L = j => a[j] + (b[j] - a[j]) * k;
-        return [L(2), L(3), L(4), L(1)];
+        out[0] = a[2] + (b[2] - a[2]) * k;
+        out[1] = a[3] + (b[3] - a[3]) * k;
+        out[2] = a[4] + (b[4] - a[4]) * k;
+        out[3] = a[1] + (b[1] - a[1]) * k;
+        return out;
       }
-      return p.c0.map((c, j) => c + (p.c1[j] - c) * t);
+      const c0 = p.c0, c1 = p.c1;
+      out[0] = c0[0] + (c1[0] - c0[0]) * t;
+      out[1] = c0[1] + (c1[1] - c0[1]) * t;
+      out[2] = c0[2] + (c1[2] - c0[2]) * t;
+      out[3] = c0[3] + (c1[3] - c0[3]) * t;
+      return out;
     }
     draw(batcher, Mnow, relative, opacity){
       if(!this.tex || !this.p.length) return;
       batcher.setBlendMode(this.src, this.dst);
-      const tex = this.tex;
-      for(const p of this.p){
+      const tex = this.tex, list = this.p;
+      for(let pi = 0; pi < list.length; pi++){
+        const p = list[pi];
         const M = relative ? Mnow : p.M;
         const lx = this.d.emitterType === 1 ? p.x : p.x + p.px, ly = this.d.emitterType === 1 ? p.y : p.y + p.py;
         const wx = M[0] * lx + M[2] * ly + M[4], wy = M[1] * lx + M[3] * ly + M[5];
         const k = Math.sqrt(Math.abs(M[0] * M[3] - M[1] * M[2])), h = p.size * k / 2;
         if(h <= 0.01) continue;
         const r = -p.rot * Math.PI / 180 + Math.atan2(M[1], M[0]), cs = Math.cos(r) * h, sn = Math.sin(r) * h;
-        let [cr, cg, cb, ca] = this.color(p); ca = Math.max(0, Math.min(1, ca * opacity));
+        this.color(p, _colOut);
+        let cr = _colOut[0], cg = _colOut[1], cb = _colOut[2], ca = Math.max(0, Math.min(1, _colOut[3] * opacity));
         if(this.mulRGB){ cr *= ca; cg *= ca; cb *= ca; }
-        const C = [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]];
         for(let i = 0; i < 4; i++){
-          const [ux, uy, u, v] = C[i], o = i * 12;
-          VERTS[o] = wx + ux * cs - uy * sn; VERTS[o + 1] = wy + ux * sn + uy * cs;
+          const c = QUAD_CORNERS[i], o = i * 12;
+          VERTS[o] = wx + c[0] * cs - c[1] * sn; VERTS[o + 1] = wy + c[0] * sn + c[1] * cs;
           VERTS[o + 2] = cr; VERTS[o + 3] = cg; VERTS[o + 4] = cb; VERTS[o + 5] = ca;
-          VERTS[o + 6] = u; VERTS[o + 7] = v; VERTS[o + 8] = 0; VERTS[o + 9] = 0; VERTS[o + 10] = 0; VERTS[o + 11] = 0;
+          VERTS[o + 6] = c[2]; VERTS[o + 7] = c[3]; VERTS[o + 8] = 0; VERTS[o + 9] = 0; VERTS[o + 10] = 0; VERTS[o + 11] = 0;
         }
         batcher.draw(tex, VERTS, QUAD);
       }
     }
   }
-  const texCache = {};
   function glTex(view, path){
-    if(view && typeof view.glTex === "function") return view.glTex(path).catch(() => null);
-    const k = view.canvas.id + ":" + path;
-    return texCache[k] || (texCache[k] = loadTex(path).then(im => {
-      const t = new spine.webgl.GLTexture(view.ctx, im);
-      t._image = {width:im.width, height:im.height};
-      view.ctx.removeRestorable(t);
-      if(im && typeof im.close === "function") try{ im.close(); }catch(_){}
-      return t;
-    }).catch(() => { delete texCache[k]; return null; }));
+    return (view && typeof view.glTex === "function") ? view.glTex(path).catch(() => null) : Promise.resolve(null);
+  }
+  function parsePrimMeta(d){
+    let rgb = null;
+    if(d.color){
+      const cp = String(d.color).split(",").map(Number);
+      if(cp.length >= 3 && cp.every(isFinite)) rgb = [cp[0] > 1 ? cp[0] / 255 : cp[0], cp[1] > 1 ? cp[1] / 255 : cp[1], cp[2] > 1 ? cp[2] / 255 : cp[2]];
+    }
+    const at = String(d.attach || "").split("?")[0];
+    const slash = at.indexOf("/");
+    return {
+      rgb,
+      attSrc: slash >= 0 ? at.slice(0, slash) : null,
+      attBone: slash >= 0 ? at.slice(slash + 1) : null,
+      ox: num(d.x, 0), oy: num(d.y, 0), rot: num(d.rotate, 0), z: num(d.z, 0) * 0.01,
+      fx: (d.flipX === true || d.flipX === "1" || d.flipX === "True") ? -1 : 1,
+      fy: (d.flipY === true || d.flipY === "1" || d.flipY === "True") ? -1 : 1,
+    };
   }
 
   // ---------------- effects (.cfx) ----------------
@@ -433,7 +457,7 @@ const FX = (() => {
         const first = a.data.findAnimation("animation") ? "animation" : (a.data.animations[0] && a.data.animations[0].name);
         const explicitLoop = String(d.loop) === "1" || d.loop === true || d.loop === "True";
         const loop = explicitLoop || (!!this.o.loop && !this._hasExplicitSpineLoop);
-        const pr = {kind:"spine", d, a, i, seq:seq.length ? seq : (first ? [first] : []), loop, delay:num(d.delay, 0),
+        const pr = {kind:"spine", d, m:parsePrimMeta(d), a, i, seq:seq.length ? seq : (first ? [first] : []), loop, delay:num(d.delay, 0),
                     life:num(d.lifeTime, 0), sc:parseVec(d.scale, 1), op:num(d.opacity, 1), started:false, done:false};
         a.state.timeScale = num(d.timeScale, 1);
         this.prims.push(pr);
@@ -450,7 +474,7 @@ const FX = (() => {
         ems.push(new Emitter(e, tex));
       }
       if(!this.alive || this.stopping) return;
-      const pr = {kind:"particle", d, i, ems, delay:num(d.delay, 0), life:num(d.lifeTime, 0), sc:parseVec(d.scale, 1),
+      const pr = {kind:"particle", d, m:parsePrimMeta(d), i, ems, delay:num(d.delay, 0), life:num(d.lifeTime, 0), sc:parseVec(d.scale, 1),
                   op:num(d.opacity, 1), started:false, done:false, M:[1, 0, 0, 1, 0, 0]};
       pr.draw = {z:0, visible:true, custom:(view, batcher) => { if(pr.started && !pr.done) pr.ems.forEach(em => em.draw(batcher, pr.M, pr.rel, pr.op * (this.o.opacity ?? 1) * this.boundAlpha())); }};
       pr.draw.screen = !!this.o.screen;
@@ -461,25 +485,26 @@ const FX = (() => {
       pr.ems.forEach(em => { if(em.d.prewarm){ const T = Math.min(2, em.d.particleLifespan + em.d.particleLifespanVariance); for(let t = 0; t < T; t += 1 / 30) em.update(1 / 30, pr.M); } });
     }
     place(pr, A){
-      const d = pr.d;
-      let rot = (A.rot || 0) - num(d.rotate, 0) * Math.sign(A.sx || 1);
-      let ox = num(d.x, 0), oy = num(d.y, 0), bx = A.x, by = A.y, hsx = A.sx, hsy = A.sy;
-      const at = String(d.attach || "").split("?")[0];
-      if(at.includes("/")){
-        const [src, bone] = at.split("/"), host = this.prims.find(q => q.kind === "spine" && q.d.source === src);
-        const b = host && host.a.skel.findBone(bone);
+      const m = pr.m;
+      let rot = (A.rot || 0) - m.rot * Math.sign(A.sx || 1);
+      let bx = A.x, by = A.y, hsx = A.sx, hsy = A.sy;
+      if(m.attSrc !== null){
+        const host = this.prims.find(q => q.kind === "spine" && q.d.source === m.attSrc);
+        const b = host && host.a.skel.findBone(m.attBone);
         if(b){
           bx = b.worldX; by = b.worldY;
-          if(b.getWorldRotationX) rot = b.getWorldRotationX() - num(d.rotate, 0) * Math.sign(A.sx || 1);
+          if(b.getWorldRotationX) rot = b.getWorldRotationX() - m.rot * Math.sign(A.sx || 1);
           if(b.getWorldScaleX && b.getWorldScaleY){ hsx = Math.sign(A.sx || 1) * Math.abs(b.getWorldScaleX()); hsy = Math.abs(b.getWorldScaleY()); }
         }
       }
-      const r0 = (at.includes("/") ? rot : (A.rot || 0)) * Math.PI / 180, c = Math.cos(r0), s = Math.sin(r0);
-      const lx = ox * hsx, ly = oy * hsy;
-      const x = bx + c * lx - s * ly, y = by + s * lx + c * ly;
-      const fx = (d.flipX === true || d.flipX === "1" || d.flipX === "True") ? -1 : 1;
-      const fy = (d.flipY === true || d.flipY === "1" || d.flipY === "True") ? -1 : 1;
-      return {x, y, sx:hsx * pr.sc[0] * fx, sy:hsy * pr.sc[1] * fy, rot};
+      const r0 = (m.attSrc !== null ? rot : (A.rot || 0)) * Math.PI / 180, c = Math.cos(r0), s = Math.sin(r0);
+      const lx = m.ox * hsx, ly = m.oy * hsy;
+      _placeOut.x = bx + c * lx - s * ly;
+      _placeOut.y = by + s * lx + c * ly;
+      _placeOut.sx = hsx * pr.sc[0] * m.fx;
+      _placeOut.sy = hsy * pr.sc[1] * m.fy;
+      _placeOut.rot = rot;
+      return _placeOut;
     }
     tick(dt){
       if(!this.alive) return;
@@ -491,8 +516,10 @@ const FX = (() => {
       }
       const A = this.anchor(); if(!A){ this.kill(); return; }
       const baseZ = this.o.z || 0;
-      let live = 0;
-      for(const pr of this.prims){
+      let live = 0, spineCount = 0, spineAlive = 0;
+      for(let pi = 0; pi < this.prims.length; pi++){
+        const pr = this.prims[pi];
+        if(pr.kind === "spine") spineCount++;
         if(pr.done) continue;
         live++;
         if(!pr.started && this.t >= pr.delay && !this.stopping){
@@ -506,32 +533,37 @@ const FX = (() => {
             }
           }
         }
-        if(!pr.started) continue;
+        if(!pr.started){ if(pr.kind === "spine") spineAlive++; continue; }
         const P = this.place(pr, A);
         if(pr.kind === "spine"){
           const a = pr.a, sk = a.skel;
           sk.x = P.x; sk.y = P.y; sk.scaleX = P.sx; sk.scaleY = P.sy;
           sk.getRootBone().rotation = P.rot;
-          if(pr.d.color){ const cp = String(pr.d.color).split(",").map(Number); if(cp.length >= 3 && cp.every(isFinite)){ sk.color.r = cp[0] > 1 ? cp[0] / 255 : cp[0]; sk.color.g = cp[1] > 1 ? cp[1] / 255 : cp[1]; sk.color.b = cp[2] > 1 ? cp[2] / 255 : cp[2]; } }
+          if(pr.m.rgb){ sk.color.r = pr.m.rgb[0]; sk.color.g = pr.m.rgb[1]; sk.color.b = pr.m.rgb[2]; }
           sk.color.a = pr.op * (this.o.opacity ?? 1) * this.boundAlpha();
-          a.z = baseZ + num(pr.d.z, 0) * 0.01;
+          a.z = baseZ + pr.m.z;
           const e = a.state.getCurrent(0);
           if(pr.life && this.t - pr.t0 >= pr.life) this.endPrim(pr);
           else if(!e || (e.isComplete() && !e.loop && !a.state.tracks[0].next)) this.endPrim(pr);
+          else spineAlive++;
         } else {
-          const r = P.rot * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-          pr.M = [c * P.sx, s * P.sx, -s * P.sy, c * P.sy, P.x, P.y];
-          pr.draw.z = baseZ + num(pr.d.z, 0) * 0.01;
-          if(pr.life && this.t - pr.t0 >= pr.life) pr.ems.forEach(em => em.stop());
-          pr.ems.forEach(em => em.update(dt, pr.M));
-          if(pr.ems.every(em => em.done)) this.endPrim(pr);
+          const r = P.rot * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), M = pr.M;
+          M[0] = c * P.sx; M[1] = s * P.sx; M[2] = -s * P.sy; M[3] = c * P.sy; M[4] = P.x; M[5] = P.y;
+          pr.draw.z = baseZ + pr.m.z;
+          if(pr.life && this.t - pr.t0 >= pr.life) for(let ei = 0; ei < pr.ems.length; ei++) pr.ems[ei].stop();
+          let allDone = true;
+          for(let ei = 0; ei < pr.ems.length; ei++){ pr.ems[ei].update(dt, M); if(!pr.ems[ei].done) allDone = false; }
+          if(allDone) this.endPrim(pr);
         }
       }
       // once every spine primitive has finished, endless emitters stop and their particles die out (the
       // effect's life is its spine animation); particle-only effects live until DELETE or their own end
-      const sp = this.prims.filter(q => q.kind === "spine");
-      if(sp.length && sp.every(q => q.done) && !this.o.loop && !this.o.presetLoop)
-        this.prims.forEach(q => { if(q.kind === "particle" && !q.done) q.ems.forEach(em => em.stop()); });
+      if(spineCount && !spineAlive && !this.o.loop && !this.o.presetLoop){
+        for(let pi = 0; pi < this.prims.length; pi++){
+          const q = this.prims[pi];
+          if(q.kind === "particle" && !q.done) for(let ei = 0; ei < q.ems.length; ei++) q.ems[ei].stop();
+        }
+      }
       // a stopping effect waits until its started prims finish; unstarted ones never start
       if(this.stopping) for(const pr of this.prims) if(!pr.started && !pr.done) this.endPrim(pr);
       if(!live && (this.stopping || (this.prims.length && this.t > 50))) this.kill(this.stopping || !!this.o.loop || !!this.o.presetLoop);
@@ -604,9 +636,10 @@ const FX = (() => {
       COMMON_SRMD[kind] ? data(COMMON_SRMD[kind]) : null]);
     const sets = Object.assign({}, defs && defs.command_sets, srcs && srcs.command_sets);
     const loops = Object.assign({}, defs && defs.loop_groups, srcs && srcs.loop_groups);
+    const ownCmds = new Set(Object.keys((srmd && srmd.command) || {}));
     const cmd = Object.assign({}, pub && pub.command, common && common.command, srmd && srmd.command);
     const mergedSrmd = Object.assign({}, srmd, {command: cmd});
-    a.dir = {id:modelId, kind, srmd:mergedSrmd, sets, loops, effects:{}, cmdGen:0};
+    a.dir = {id:modelId, kind, srmd:mergedSrmd, ownCmds, sets, loops, effects:{}, cmdGen:0};
     return a.dir;
   }
 
@@ -699,40 +732,61 @@ const FX = (() => {
     });
     return preloaded[k] = pending;
   }
-  async function commandAssets(a, src, names, ctx, view){
-    const out = [], over = ctx.overView ? ctx.overView() : null, camV = ctx.camView || view;
+  async function collectCommandDeps(a, src, names, ctx = {}, view = null){
+    const v = view || (a && a.view) || ctx.view;
+    const assets = [], webps = new Set(), masks = new Set(), cfxPaths = new Set(), brmdPaths = new Set();
+    const over = ctx.overView ? ctx.overView() : null, camV = ctx.camView || v;
+    const seenCmds = new Set();
     const walk = async (s, list, onStandby) => {
       for(const name of list){
+        if(!name) continue;
+        const wk = (onStandby ? "s:" : "m:") + name;
+        if(seenCmds.has(wk)) continue;
+        seenCmds.add(wk);
         const cmd = s && s.command && s.command[name]; if(!cmd) continue;
+        if(cmd.close_combat === true || cmd.close_combat === "True" || cmd.close_combat === "true"){
+          for(const f of ["close_combat_step_player_move", "close_combat_step_target_arrive", "close_combat_step_target_move", "close_combat_step_player_arrive"]){
+            if(v) assets.push({v, f});
+            cfxPaths.add(`effect/${f}.cfx`);
+          }
+        }
         for(const n of NODE_LISTS(cmd)){
           if((n.etty === "EFFECT" || n.etty === "EFFECT_EVENT") && n.file_name){
-            // spawn() routes FRONT/FATAL_SCREEN to the overlay, even when the command owner is on the stage.
-            // Preloading them into the owner view uploaded every atlas twice (hundreds of MiB for some effects).
             const overlayEffect = n.type === "FRONT" || n.type === "FATAL_SCREEN";
-            out.push({v:(onStandby || overlayEffect) && over ? over : view, f:n.file_name});
+            if(v) assets.push({v:(onStandby || overlayEffect) && over ? over : v, f:n.file_name});
+            cfxPaths.add(`effect/${n.file_name}.cfx`);
           }
-          else if(n.etty === "SHAKE" && n.file_name) out.push({v:camV, rig:"camera/" + n.file_name});
-          else if(n.etty === "CAM_SPINE" && n.file_name) out.push({v:camV, rig:"camera_path/" + n.file_name});
-          else if(n.etty === "NODE_ANI" && n.file_name) out.push({v:(n.target === "STANDBY" || onStandby) && over ? over : camV, rig:"node/" + n.file_name});
-          else if(n.etty === "WEBP" && n.file_name && typeof preloadWebp === "function"){
-            preloadWebp(n.file_name);
+          else if(n.etty === "SHAKE" && n.file_name && camV) assets.push({v:camV, rig:"camera/" + n.file_name});
+          else if(n.etty === "CAM_SPINE" && n.file_name && camV) assets.push({v:camV, rig:"camera_path/" + n.file_name});
+          else if(n.etty === "NODE_ANI" && n.file_name){
+            const tv = (n.target === "STANDBY" || onStandby) && over ? over : camV;
+            if(tv) assets.push({v:tv, rig:"node/" + n.file_name});
           }
-          else if((n.etty === "RADIAL_RGB_BLUR" || n.etty === "SPEED_BLUR") && n.mask && typeof PFX !== "undefined" && PFX.preloadMask){
-            PFX.preloadMask("mask/" + n.mask + ".sct");
+          else if(n.etty === "WEBP" && n.file_name) webps.add(String(n.file_name));
+          else if((n.etty === "RADIAL_RGB_BLUR" || n.etty === "SPEED_BLUR") && n.mask) masks.add("mask/" + n.mask + ".sct");
+          else if(n.etty === "PRESET" && n.preset_name){
+            const pname = String(n.preset_name);
+            if(s && s.command && s.command[pname]) await walk(s, [pname], onStandby);
           }
-          else if(n.etty === "STANDBY_ACTION" && n.type && !onStandby && a.dir && a.dir.id){
-            const brmd = await data(`model_data/${a.dir.id}_battle_ready.brmd`).catch(() => null);
-            if(brmd) await walk(brmd, [String(n.type).toLowerCase()], true);
+          else if(n.etty === "STANDBY_ACTION" && n.type && !onStandby && a && a.dir && a.dir.id){
+            const bp = `model_data/${a.dir.id}_battle_ready.brmd`;
+            brmdPaths.add(bp);
+            if(!ctx.shallow){
+              const brmd = await data(bp).catch(() => null);
+              if(brmd) await walk(brmd, [String(n.type).toLowerCase()], true);
+            }
           }
         }
       }
     };
     await walk(src, names, false);
-    // close combat (EV-161): the four step effects come from code, not from the command's nodes
-    if(names.some(nm => { const c = src && src.command && src.command[nm]; return c && (c.close_combat === true || c.close_combat === "True" || c.close_combat === "true"); }))
-      ["close_combat_step_player_move", "close_combat_step_target_arrive", "close_combat_step_target_move", "close_combat_step_player_arrive"]
-        .forEach(f => out.push({v:view, f}));
-    return out;
+    return {assets, webps, masks, cfxPaths, brmdPaths};
+  }
+  async function commandAssets(a, src, names, ctx, view){
+    const deps = await collectCommandDeps(a, src, names, ctx, view);
+    if(typeof preloadWebp === "function") for(const wn of deps.webps) preloadWebp(wn);
+    if(typeof PFX !== "undefined" && PFX.preloadMask) for(const mp of deps.masks) PFX.preloadMask(mp);
+    return deps.assets;
   }
   async function preload(a, names, ctx = {}){
     const view = (a && a.view) || ctx.view; if(!view || !a || !a.dir) return;
@@ -1829,5 +1883,5 @@ const FX = (() => {
     await preloadEffect(view, name);
     return preloadState[view.canvas.id + ":" + name] === "ok";
   }
-  return {data, preloadDataBatch, run, perform, camLoop, preload, preloadNamedEffect, touchPreload: touchKey, prefetch, resetViewPreloads, pruneViewPreloads, motionPlan, exclusiveSet, hideUiSet, attach, Effect, effects, stopEffectById, step, clock, wait, after, cam, camApply, boneAnchor, abortAll, restoreUnits};
+  return {data, preloadDataBatch, collectCommandDeps, run, perform, camLoop, preload, preloadNamedEffect, touchPreload: touchKey, prefetch, resetViewPreloads, pruneViewPreloads, motionPlan, exclusiveSet, hideUiSet, attach, Effect, effects, stopEffectById, step, clock, wait, after, cam, camApply, boneAnchor, abortAll, restoreUnits};
 })();

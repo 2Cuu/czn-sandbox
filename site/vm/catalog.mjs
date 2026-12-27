@@ -2,7 +2,7 @@
 // Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
 // so manifest.ssra and db/*.db are read once in-memory.
 
-import { deriveKey, isAlias, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.2';
+import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.3';
 
 const td = new TextDecoder('utf-8');
 const TEXT_TABLES = {
@@ -78,29 +78,8 @@ function globToRegex(pat) {
   return new RegExp(re + '$');
 }
 
-const _catRowFactoryCache = new Map();
 function _getCatalogRowFactory(columns) {
-  if (columns.length > 256) return null;
-  const sig = columns.join('\0');
-  let fn = _catRowFactoryCache.get(sig);
-  if (fn !== undefined) return fn;
-  const lastIdx = new Map();
-  for (let c = 0; c < columns.length; c++) lastIdx.set(columns[c], c);
-  const parts = ['return {'];
-  for (let c = 0; c < columns.length; c++) {
-    const k = columns[c];
-    if (lastIdx.get(k) !== c) continue;
-    const keyExpr = k === '__proto__' ? '["__proto__"]' : JSON.stringify(k);
-    parts.push(`${keyExpr}:v[${c}]??"",`);
-  }
-  parts.push('};');
-  try {
-    fn = new Function('v', parts.join(''));
-  } catch (_) {
-    fn = null;
-  }
-  _catRowFactoryCache.set(sig, fn);
-  return fn;
+  return makeRowFactory(columns, { coerce: false });
 }
 
 export class Catalog {
@@ -111,10 +90,12 @@ export class Catalog {
     this._paths = new Map();
     this._suffixIndex = null;
     this._kind = new Map();       // name -> 'table' | 'alias' | 'error'
+    this._probeKind = new Map();  // lightweight tableNames() probe ('table' | 'alias' | 'error') without populating _tables
     this._aliases = new Map();    // name -> [[member, filter], ...]
     this._tables = new Map();     // name -> { columns, rows, rowObjs, byId, colIdx }
     this._membersCache = new Map();
     this._rowIdxCache = new Map(); // alias/table name -> Map<id, rowObj>
+    this._rowsAllCache = new Map(); // multi-member alias name -> concatenated rowObjs[]
     this._tableNamesCache = new Map();
     this._text = new Map();       // lang -> Map<string, string>
     this._jsonCache = new Map();
@@ -124,12 +105,16 @@ export class Catalog {
       this._text.set('en', opts.textMap);
     }
 
-    for (const p of archive.entries.keys()) {
-      if (!p.startsWith('db/') || !p.endsWith('.db')) continue;
-      const e = archive.entries.get(p);
-      if (e && archive.streams.has(e.group)) {
-        this._paths.set(p.slice(3, -3), p);
-      }
+    const dbPaths = typeof archive.listPrefix === 'function'
+      ? archive.listPrefix('db/', '.db', true)
+      : [...archive.entries.keys()].filter(p => {
+          if (!p.startsWith('db/') || !p.endsWith('.db')) return false;
+          const e = archive.entries.get(p);
+          return Boolean(e && archive.streams.has(e.group));
+        });
+    for (let i = 0; i < dbPaths.length; i++) {
+      const p = dbPaths[i];
+      this._paths.set(p.slice(3, -3), p);
     }
     this.build = archive.build || 0;
   }
@@ -140,6 +125,7 @@ export class Catalog {
 
   exists(path) {
     if (!path) return false;
+    if (typeof this.archive.hasStream === 'function') return this.archive.hasStream(path);
     const e = this.archive.entries.get(path);
     return Boolean(e && this.archive.streams.has(e.group));
   }
@@ -150,14 +136,21 @@ export class Catalog {
   }
 
   json(path) {
-    if (this._jsonCache.has(path)) return this._jsonCache.get(path);
+    if (this._jsonCache.has(path)) {
+      const hit = this._jsonCache.get(path);
+      this._jsonCache.delete(path);
+      this._jsonCache.set(path, hit);
+      return hit;
+    }
     const bytes = this.raw(path);
     if (!bytes) { this._jsonCache.set(path, null); return null; }
     try {
       let s = td.decode(bytes);
       if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
       const val = JSON.parse(s);
-      if (this._jsonCache.size > 2048) this._jsonCache.clear();
+      if (this._jsonCache.size >= 2048) {
+        this._jsonCache.delete(this._jsonCache.keys().next().value);
+      }
       this._jsonCache.set(path, val);
       return val;
     } catch (_) {
@@ -168,16 +161,7 @@ export class Catalog {
 
   _dbKey() {
     if (this._key) return this._key;
-    const big = [], small = [];
-    for (const p of this._paths.values()) {
-      const len = this.archive.entries.get(p)?.length || 0;
-      if (len >= 131072) big.push([p, len]);
-      else if (len > 32768) small.push([p, len]);
-    }
-    big.sort((a, b) => a[1] - b[1]);
-    small.sort((a, b) => b[1] - a[1]);
-    const cands = [...big.slice(0, 12), ...small.slice(0, 8)];
-    if (this.exists(TEXT_TABLES.en)) cands.push([TEXT_TABLES.en, 0]);
+    const cands = collectKeyProbeCandidates(this.archive, this._paths.values(), TEXT_TABLES.en);
     for (const [p] of cands) {
       try {
         const raw = this.archive.readSync(p);
@@ -190,8 +174,11 @@ export class Catalog {
       } catch (_) {}
     }
     let best = null, bestLen = -1;
+    const getLen = typeof this.archive.entryLength === 'function'
+      ? (p) => this.archive.entryLength(p)
+      : (p) => this.archive.entries.get(p).length;
     for (const p of this._paths.values()) {
-      const len = this.archive.entries.get(p).length;
+      const len = getLen(p);
       if (len > bestLen) { bestLen = len; best = p; }
     }
     if (!best) throw new Error('No DB tables found in archive');
@@ -301,6 +288,34 @@ export class Catalog {
     return tmp;
   }
 
+  _probeIsTable(name) {
+    const loaded = this._kind.get(name);
+    if (loaded !== undefined) return loaded === 'table';
+    const cached = this._probeKind.get(name);
+    if (cached !== undefined) return cached === 'table';
+    if (this._rawStore && this._rawStore.has(name)) {
+      const rec = this._rawStore._entries.get(name);
+      const kind = rec ? rec.kind : 'error';
+      this._probeKind.set(name, kind);
+      return kind === 'table';
+    }
+    const p = this._paths.get(name);
+    if (!p) return false;
+    try {
+      const raw = this.archive.readSync(p);
+      const kind = isAlias(raw) ? 'alias' : 'table';
+      this._probeKind.set(name, kind);
+      if (kind === 'alias' && !this._aliases.has(name)) {
+        this._aliases.set(name, parseAlias(raw).members);
+        this._kind.set(name, 'alias');
+      }
+      return kind === 'table';
+    } catch (_) {
+      this._probeKind.set(name, 'error');
+      return false;
+    }
+  }
+
   tableNames(pattern = null) {
     const ck = pattern ?? '__ALL__';
     const hit = this._tableNamesCache.get(ck);
@@ -316,7 +331,7 @@ export class Catalog {
     } else {
       cands = Array.from(this._paths.keys()).filter(n => n.includes(pattern)).sort();
     }
-    const res = cands.filter(n => this._load(n) === 'table');
+    const res = cands.filter(n => this._probeIsTable(n));
     this._tableNamesCache.set(ck, res);
     return res.slice();
   }
@@ -379,12 +394,15 @@ export class Catalog {
     if (!members.length) return [];
     if (!where) {
       if (members.length === 1) return this._tables.get(members[0]).rowObjs;
-      const out = [];
+      let cached = this._rowsAllCache.get(name);
+      if (cached !== undefined) return cached;
+      cached = [];
       for (const m of members) {
         const arr = this._tables.get(m).rowObjs;
-        for (let i = 0; i < arr.length; i++) out.push(arr[i]);
+        for (let i = 0; i < arr.length; i++) cached.push(arr[i]);
       }
-      return out;
+      this._rowsAllCache.set(name, cached);
+      return cached;
     }
     const entries = Object.entries(where);
     if (entries.length === 1) {

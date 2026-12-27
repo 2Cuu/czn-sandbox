@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.2';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.3';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.3.2';
-import { customMeta, stagePreview } from './stages.mjs?v=0.3.2';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.2';
-import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.2';
+} from './domain_core.mjs?v=0.3.3';
+import { customMeta, stagePreview } from './stages.mjs?v=0.3.3';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.3';
+import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.3';
 import {
-  applySparks, describeCard, dishCourseNo, divineMeta, egoCommon, egoLabel, gameDataFor,
+  applySparks, describeCard, dishCourseNo, divineMeta, egoCommon, egoLabel, gameDataFor, godLabels,
   itemSeason, limitBreakCsChanges, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.3.2';
+} from './describe.mjs?v=0.3.3';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
-  outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments,
-} from './setup_spec.mjs?v=0.3.2';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.2';
+  outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments, substatRankRolls,
+} from './setup_spec.mjs?v=0.3.3';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.3';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;
@@ -1211,10 +1211,12 @@ export class LabApi {
             kind: lv.kind,
           })),
         }));
+        const limits = levelLimits(this.cat);
+        limits.substat_rolls = substatRankRolls(this.cat).length || 8;
         this._metaCache = {
           chars, nodes, sims, b1_team: B1_TEAM, b1_node: B1_NODE,
-          partners: partnerInfoList(this.cat), limits: levelLimits(this.cat),
-          corruptions,
+          partners: partnerInfoList(this.cat), limits,
+          corruptions, gods: godLabels(this.cat),
         };
       }
       return ok(this._metaCache);

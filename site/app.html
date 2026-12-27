@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.3.2">
+<meta name="czn-build" content="0.3.3">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.3.2"></script><script src="relay.js?v=0.3.2"></script>
+<script src="browser-setup.js?v=0.3.3"></script><script src="relay.js?v=0.3.3"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.3.2"></script>
-<script src="static/fx.js?v=0.3.2"></script>
-<script src="static/audio.js?v=0.3.2"></script>
-<script src="static/csbui.js?v=0.3.2"></script>
-<script src="static/hand.js?v=0.3.2"></script>
-<script src="static/linkfx.js?v=0.3.2"></script>
-<script src="static/ghud.js?v=0.3.2"></script>
-<script src="static/bxui.js?v=0.3.2"></script>
-<script src="static/teamui.js?v=0.3.2"></script>
-<script src="static/pieceui.js?v=0.3.2"></script>
-<script src="static/potui.js?v=0.3.2"></script>
-<script src="static/deckui.js?v=0.3.2"></script>
-<script src="static/pickui.js?v=0.3.2"></script>
-<script src="static/mobhud.js?v=0.3.2"></script>
-<script src="static/stageui.js?v=0.3.2"></script>
-<script src="static/compare.js?v=0.3.2"></script>
-<script src="static/labui.js?v=0.3.2"></script>
-<script src="static/stage_gl.js?v=0.3.2"></script>
-<script src="static/stage_scene.js?v=0.3.2"></script>
+<script src="static/postfx.js?v=0.3.3"></script>
+<script src="static/fx.js?v=0.3.3"></script>
+<script src="static/audio.js?v=0.3.3"></script>
+<script src="static/csbui.js?v=0.3.3"></script>
+<script src="static/hand.js?v=0.3.3"></script>
+<script src="static/linkfx.js?v=0.3.3"></script>
+<script src="static/ghud.js?v=0.3.3"></script>
+<script src="static/bxui.js?v=0.3.3"></script>
+<script src="static/teamui.js?v=0.3.3"></script>
+<script src="static/pieceui.js?v=0.3.3"></script>
+<script src="static/potui.js?v=0.3.3"></script>
+<script src="static/deckui.js?v=0.3.3"></script>
+<script src="static/pickui.js?v=0.3.3"></script>
+<script src="static/mobhud.js?v=0.3.3"></script>
+<script src="static/stageui.js?v=0.3.3"></script>
+<script src="static/compare.js?v=0.3.3"></script>
+<script src="static/labui.js?v=0.3.3"></script>
+<script src="static/stage_gl.js?v=0.3.3"></script>
+<script src="static/stage_scene.js?v=0.3.3"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.3.2">
+<link rel="stylesheet" href="static/app.css?v=0.3.3">
 </head>
 <body>
 <div id="app">
@@ -85,7 +85,6 @@
     <div id="apbox"><div class="orb" id="ap">3</div><div class="hc" id="hc"></div></div>
     <button id="endturn" onclick="act({type:'end'})" onmouseenter="PV.end=true;updatePV()" onmouseleave="PV.end=false;updatePV()" title="End turn (E) · hover: damage enemies take at turn end">End</button>
     <canvas id="overlay"></canvas>
-    <canvas id="cardlink"></canvas>
     <canvas id="cardglow"></canvas>
     <canvas id="cardfx"></canvas>
     <div id="banner"></div>
@@ -186,6 +185,7 @@
         </div>
         <div class="lab-grid" style="margin-top:5px">
           <label class="lab-chk" title="Full-screen cut-ins for Unique 4 cards and ego skills (the game's cut-in option)"><input id="cutinOpt" type="checkbox" checked onchange="lsSet('czn_cutin', this.checked ? '1' : '0')"><span>Cut-ins</span></label>
+          <label class="lab-chk" title="Unit ground shadows on the battlefield (off saves GPU memory and fill rate)"><input id="shadowOpt" type="checkbox" checked onchange="setShadowsOpt(this.checked)"><span>Shadows</span></label>
           <label class="lab-chk" title="Hit Stress and Mental Breakdowns, as in every game battle (off = the game's stress-off stages)"><input id="stress" type="checkbox" checked><span>Stress</span></label>
           <label class="lab-chk" title="Monster rage: from the stage's rage turn (normal 5 / elite 7 / boss 10) enemy damage x1.1, then x1.25 more every turn"><input id="rage" type="checkbox"><span>Enemy rage</span></label>
           <label class="lab-chk" title="Stages with their own team in the game (Trials, story fights): play that preset team with its cards, gear and buffs instead of yours"><input id="preset" type="checkbox"><span>Preset team</span></label>
@@ -1723,7 +1723,7 @@ function warmStagePrefetch(scene, f, v, gen, current, opts){
   const dmP = STAGE.earlyDm ? STAGE.earlyDm.p : fetch("api/art/deck-motions").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load deck animation list")));
   STAGE.earlyDm = null;
   STAGE.dmPending = {gen, p: dmP};
-  const dataPaths = ["model_data/default_char.srcs", "model_data/default_mon.srcs", "model_data/public_preset.srmd", "model_data/character_common.srmd", "model_data/monster_common.srmd"];
+  const dataPaths = ["model_data/character_command.srcs", "model_data/public_preset.srmd", "model_data/character_common.srmd", "model_data/monster_common.srmd"];
   const warmUnit = (uid, art, kind) => {
     if(!art || !art.model) return null;
     v.skeletonData(art.model).catch(() => null);
@@ -1835,11 +1835,30 @@ async function preloadDeckMotions(current, background = false, opts = {}){
     }
   }
   if(allField){
+    const memberBasicRx = /^(idle|b_idle|hit|normal_hit|weak_hit|strong_hit|finish_hit|groggy|collapse_idle|death|death_ready|victory|victory_ready|attack_play1|attack_ready|attack_end)$|_(hit|groggy|death|revive|transform)/i;
+    const memberCommonCmds = ["collapse_enter", "ego_awaken"];
+    const monsterCommonCmds = ["common_fatal", "light_fatal", "boss_common_death_slow"];
     for(const a of Object.values(STAGE.units)){
       if(!a || a === "loading" || a.removed || !a.dir || !a.dir.srmd || !a.dir.srmd.command) continue;
-      for(const cname of Object.keys(a.dir.srmd.command)){
-        if(skipNonBattle.test(cname)) continue;
-        addCommand(a, cname);
+      const own = a.dir.ownCmds || Object.keys(a.dir.srmd.command);
+      if(a.kind === "monster"){
+        for(const cname of own){
+          if(skipNonBattle.test(cname)) continue;
+          addCommand(a, cname);
+        }
+        for(const cname of monsterCommonCmds){
+          if(a.dir.srmd.command[cname]) addCommand(a, cname);
+        }
+      } else {
+        // Combatants already get all deck/ego/partner/status/aura/created-card commands via deckMotionsFromView;
+        // add only basic combatant reactions from ownCmds + collapse/ego_awaken (avoids uploading ~900 MB of unused epiphanies & shared auras).
+        for(const cname of own){
+          if(skipNonBattle.test(cname)) continue;
+          if(memberBasicRx.test(cname)) addCommand(a, cname);
+        }
+        for(const cname of memberCommonCmds){
+          if(a.dir.srmd.command[cname]) addCommand(a, cname);
+        }
       }
     }
   }
@@ -1873,15 +1892,10 @@ async function preloadDeckMotions(current, background = false, opts = {}){
   if(typeof FX.preloadDataBatch === "function" && jobs.length > 0){
     const cfxPaths = new Set(), brmdPaths = new Set();
     for(const [a, name] of jobs){
-      const cmd = a.dir && a.dir.srmd && a.dir.srmd.command && a.dir.srmd.command[name];
-      if(!cmd) continue;
-      for(const arr of Object.values(cmd)){
-        if(Array.isArray(arr)) for(const n of arr){
-          if(n && (n.etty === "EFFECT" || n.etty === "EFFECT_EVENT") && n.file_name) cfxPaths.add(`effect/${n.file_name}.cfx`);
-          else if(n && n.etty === "STANDBY_ACTION" && n.type && a.dir.id) brmdPaths.add(`model_data/${a.dir.id}_battle_ready.brmd`);
-          else if(n && n.etty === "WEBP" && n.file_name) webpNames.add(String(n.file_name));
-        }
-      }
+      const deps = await FX.collectCommandDeps(a, a.dir && a.dir.srmd, [name], {shallow: true}, a.view);
+      for(const p of deps.cfxPaths) cfxPaths.add(p);
+      for(const p of deps.brmdPaths) brmdPaths.add(p);
+      for(const wn of deps.webps) webpNames.add(wn);
     }
     const initBatch = [...cfxPaths, ...brmdPaths];
     if(initBatch.length){
@@ -2260,12 +2274,26 @@ function webpMs(buf){
     i += 8 + n + (n & 1); }
   return t;
 }
-const WEBP_CACHE = {};
+const WEBP_CACHE = new Map();
+const MAX_WEBP_CACHE = 6;
 function preloadWebp(fileName){
   const f = String(fileName || ""); if(!f) return Promise.resolve(null);
   const path = (f.includes("collapse") ? "cutin/collapse_fhd/" : "cutin/fhd/") + f + ".webp";
-  return WEBP_CACHE[path] || (WEBP_CACHE[path] = fetch(img(path))
-    .then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; }).catch(() => null));
+  if(WEBP_CACHE.has(path)){
+    const hit = WEBP_CACHE.get(path);
+    WEBP_CACHE.delete(path); WEBP_CACHE.set(path, hit);
+    return hit;
+  }
+  const p = fetch(img(path))
+    .then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; }).catch(() => null);
+  WEBP_CACHE.set(path, p);
+  while(WEBP_CACHE.size > MAX_WEBP_CACHE) WEBP_CACHE.delete(WEBP_CACHE.keys().next().value);
+  return p;
+}
+function pruneCutinCaches(nextScene){
+  const keep = new Set(Object.values((nextScene || ART.scene || {}).members || {}).map(m => m && m.cutin).filter(Boolean));
+  for(const k of Object.keys(CUTIN_BLOBS)) if(!keep.has(k)) delete CUTIN_BLOBS[k];
+  while(WEBP_CACHE.size > MAX_WEBP_CACHE) WEBP_CACHE.delete(WEBP_CACHE.keys().next().value);
 }
 const CUTIN_ABORT = new Set();
 function cutinAbort(){
@@ -2283,8 +2311,7 @@ async function playWebp(a, n){
   const myGen = DIRECT_GEN;
   const f = String(n.file_name || ""); if(!f) return;
   const path = (f.includes("collapse") ? "cutin/collapse_fhd/" : "cutin/fhd/") + f + ".webp";
-  const got = await (WEBP_CACHE[path] || (WEBP_CACHE[path] = fetch(img(path))
-    .then(async r => { if(!r.ok) return null; const blob = await r.blob(); return {blob, ms:webpMs(await blob.arrayBuffer())}; }).catch(() => null)));
+  const got = await preloadWebp(f);
   if(myGen !== DIRECT_GEN) return;
   if(!got){ fxlog("WEBP missing", path); return; }
   const url = URL.createObjectURL(got.blob), box = $("#cutin"), el = new Image();
@@ -3376,8 +3403,21 @@ function drawOverlay(dt){
 const CFX = {view:null, fx:[], clear:false};
 const EXH = {cur:[]};
 function cardFxView(){
-  if(!CFX.view && ART.ok){ try{ CFX.view = new SpineView($("#cardfx")); }catch(e){ console.error(e); CFX.view = false; } }
+  if(!CFX.view && ART.ok){ try{ CFX.view = new SpineView($("#cardfx"), {antialias:false, stencil:false}); }catch(e){ console.error(e); CFX.view = false; } }
   return CFX.view || null;
+}
+// Right-size #cardface once per board resize to cover the largest picked/rotated card (~1.9 MB vs 33 MB full-screen),
+// and CSS-translate it over the active card each frame with zero DOM layout reads for hand cards.
+let _cfCw = 0, _cfCh = 0, _cfLastTf = "";
+function syncCardFaceSize(v, bh){
+  const cw = Math.max(256, Math.ceil(436 * 0.85 * Math.max(360, bh) / 720));
+  const ch = Math.max(384, Math.ceil(cw * 1.52));
+  if(cw !== _cfCw || ch !== _cfCh){
+    _cfCw = cw; _cfCh = ch;
+    v.canvas.style.width = cw + "px";
+    v.canvas.style.height = ch + "px";
+  }
+  return v.resize(_cfCw, _cfCh);
 }
 // the held card's animated face (#cardface, B57): fitted into the card's art box and clipped to it (EV-177)
 function drawCardFace(dt){
@@ -3385,47 +3425,41 @@ function drawCardFace(dt){
   if(v.gpuLost || v.gpuRecovering || (v.gl && v.gl.isContextLost())){ if(_liveCard) clearLive(); return; }
   if(!c && !STAGE.faceClear){ if(_liveCard) clearLive(); return; }
   const holdEl = !sel && c ? _cardFaceHoldEl() : null;
+  const [bw, bh] = stageCssSize();
   if(!sel && c && !holdEl){
     dropCardActor();
     STAGE.faceClear = false;
-    const [W, H] = v.resize();
+    const [W, H] = syncCardFaceSize(v, bh);
     v.draw({x:0, y:0, w:W, h:H}, 0);
     return;
   }
   STAGE.faceClear = !!c;                      // one more frame after the face goes clears the canvas
-  const [W, H] = v.resize(), fcr = v.canvas.getBoundingClientRect();
-  const B = $("#board"), hw = $("#handwrap");
+  const [W, H] = syncCardFaceSize(v, bh);
+  const B = STAGE._boardEl || (STAGE._boardEl = $("#board")), hw = $("#handwrap");
+  const isEgoSel = !!(sel && sel.ego && STAGE.cardFor === sel.uid);
+  const isEgoHold = !sel && !!holdEl && !!holdEl.closest("#held");
+  const isEgo = isEgoSel || isEgoHold;
   const g = sel ? (STAGE.cardFor === sel.uid ? (sel.ego ? document.querySelector("#held.on .gcard") : HAND.el(sel.uid)) : null) : holdEl;
-  const isEgo = !!(g && g.closest("#held"));
-  const hwOp = hw ? parseFloat(getComputedStyle(hw).opacity) : 1;
-  const heldBox = isEgo ? $("#held") : null;
-  const heldOp = heldBox ? parseFloat(getComputedStyle(heldBox).opacity) : 1;
-  // Let CSS opacity transitions (.cutting / .hudoff / .slideout) fade #cardface smoothly with #handwrap/#held
-  // instead of blanking the Spine art while the card frame is still fading out.
-  const hidden = !B || (Number.isFinite(hwOp) && hwOp <= 0.005) || (isEgo && Number.isFinite(heldOp) && heldOp <= 0.005);
-  const el = !hidden && g ? g.querySelector(".art") : null;
+  // Let CSS opacity transitions (.cutting / .hudoff / .slideout) fade #cardface smoothly with #handwrap/#held.
+  // Avoid getComputedStyle() unless a fade class is actually active on #board.
+  const fading = !!(B && (B.classList.contains("cutting") || B.classList.contains("hudoff") || B.classList.contains("slideout")));
+  let hidden = !B;
+  if(!hidden && fading && hw){ const op = parseFloat(getComputedStyle(hw).opacity); if(Number.isFinite(op) && op <= 0.005) hidden = true; }
+  if(!hidden && isEgo){
+    const heldBox = $("#held");
+    if(!heldBox || !heldBox.classList.contains("on")) hidden = true;
+    else if(fading){ const op = parseFloat(getComputedStyle(heldBox).opacity); if(Number.isFinite(op) && op <= 0.005) hidden = true; }
+  }
   let drewCard = null;
-  if(c && c.bounds && el && el.isConnected && fcr.width > 1 && fcr.height > 1){
-    const r = el.getBoundingClientRect();
-    if(r.width > 1 && r.height > 1){
-      const sx = W / fcr.width, sy = H / fcr.height;
-      const cx = (r.left + r.width / 2 - fcr.left) * sx;
-      const cy = H - (r.top + r.height / 2 - fcr.top) * sy;
-      let w = r.width * sx, h = r.height * sy, rot = 0;
-      const cardWrap = g.closest(".hcd");
-      if(cardWrap){
-        const tr = getComputedStyle(cardWrap).transform;
-        if(tr && tr !== "none"){
-          const dm = new DOMMatrix(tr);
-          rot = Math.atan2(dm.b, dm.a) * 180 / Math.PI;
-          if(Math.abs(rot) > 0.25 && el.offsetWidth > 0 && el.offsetHeight > 0){
-            const fitK = hw && hw.offsetWidth ? hw.getBoundingClientRect().width / hw.offsetWidth : 1;
-            const k = Math.hypot(dm.a, dm.b) * fitK;
-            w = el.offsetWidth * k * sx;
-            h = el.offsetHeight * k * sy;
-          }
-        }
-      }
+  if(c && c.bounds && !hidden && g && g.isConnected){
+    const ht = !isEgo && typeof HAND !== "undefined" && HAND.cardTransform ? HAND.cardTransform(STAGE.cardFor) : null;
+    if(ht && ht.artW > 1 && ht.artH > 1){
+      const lx = Math.round((ht.x - W / 2) * 10) / 10;
+      const ty = Math.round((ht.bh - ht.y - H / 2) * 10) / 10;
+      const tf = `translate3d(${lx}px,${ty}px,0)`;
+      if(tf !== _cfLastTf){ _cfLastTf = tf; v.canvas.style.transform = tf; }
+      const cx = ht.x - lx, cy = H - ((ht.bh - ht.y) - ty);
+      const w = ht.artW, h = ht.artH, rot = ht.rot;
       const sc = Math.max(w / c.bounds.w, h / c.bounds.h);
       c.skel.scaleX = c.skel.scaleY = sc;
       c.skel.x = cx - (c.bounds.x + c.bounds.w / 2) * sc;
@@ -3434,7 +3468,28 @@ function drawCardFace(dt){
       c.visible = true;
       drewCard = g;
     } else {
-      c.visible = false;
+      const el = g.querySelector(".art"), br = B.getBoundingClientRect();
+      const r = el && el.isConnected ? el.getBoundingClientRect() : null;
+      if(r && r.width > 1 && r.height > 1 && br.width > 1 && br.height > 1){
+        const sx = bw / br.width, sy = bh / br.height;
+        const bx = (r.left + r.width / 2 - br.left) * sx;
+        const by = (r.top + r.height / 2 - br.top) * sy;
+        const lx = Math.round((bx - W / 2) * 10) / 10;
+        const ty = Math.round((by - H / 2) * 10) / 10;
+        const tf = `translate3d(${lx}px,${ty}px,0)`;
+        if(tf !== _cfLastTf){ _cfLastTf = tf; v.canvas.style.transform = tf; }
+        const cx = bx - lx, cy = H - (by - ty);
+        const w = r.width * sx, h = r.height * sy;
+        const sc = Math.max(w / c.bounds.w, h / c.bounds.h);
+        c.skel.scaleX = c.skel.scaleY = sc;
+        c.skel.x = cx - (c.bounds.x + c.bounds.w / 2) * sc;
+        c.skel.y = cy - (c.bounds.y + c.bounds.h / 2) * sc;
+        c.clip = {x: cx - w / 2, y: cy - h / 2, w, h, cx, cy, rot: 0};
+        c.visible = true;
+        drewCard = g;
+      } else {
+        c.visible = false;
+      }
     }
   } else if(c){
     c.visible = false;
@@ -3446,18 +3501,32 @@ function drawCardFace(dt){
 // front covers the effects of the cards behind it. #cardfx is one canvas above the whole hand, so each effect gets its
 // card's hand depth (2r + 1, r = rank by the card's z-index) and before card r's effects card r itself erases its own
 // rectangle from everything drawn so far (the effects of the cards behind it). Effects not on a hand card stay on top.
-const HFX = {erasers:[], prog:null};
+const HFX = {erasers:[], sig:"", verts:new Float32Array(48), quad:[0, 1, 2, 2, 3, 0]};
 function handFxUid(f){
   if(f.handUid != null) return f.handUid;
   if(f.handEl && f.handEl.dataset && f.handEl.dataset.uid != null) return f.handUid = Number(f.handEl.dataset.uid);
   return null;
 }
 function handFxLayers(v){
+  const cards = [];
+  if(typeof HAND !== "undefined"){
+    let idx = 0;
+    for(const [u, o] of HAND.state.cards){
+      if(!o.el || !o.el.isConnected) continue;
+      cards.push({u:Number(u), z:o._lastZ != null ? o._lastZ : (Number(o.el.style.zIndex) || 0), i:idx++});
+    }
+    cards.sort((a, b) => a.z - b.z || a.i - b.i);
+  }
+  let sig = "";
+  for(let i = 0; i < cards.length; i++) sig += cards[i].u + ":" + cards[i].z + ",";
+  sig += "|";
+  for(let i = 0; i < CFX.fx.length; i++) sig += (handFxUid(CFX.fx[i]) ?? "x") + ",";
+  if(sig === HFX.sig && HFX.erasers.every(e => v.actors.indexOf(e) >= 0)) return;
+  HFX.sig = sig;
   for(const e of HFX.erasers){ const i = v.actors.indexOf(e); if(i >= 0) v.actors.splice(i, 1); }
-  HFX.erasers = [];
-  const cards = typeof HAND === "undefined" ? [] : [...HAND.state.cards].filter(([u, o]) => o.el && o.el.isConnected)
-    .map(([u, o], i) => ({u:Number(u), z:Number(o.el.style.zIndex) || 0, i})).sort((a, b) => a.z - b.z || a.i - b.i);
-  const rank = new Map(cards.map((c, r) => [c.u, r]));
+  HFX.erasers.length = 0;
+  const rank = new Map();
+  for(let r = 0; r < cards.length; r++) rank.set(cards[r].u, r);
   let low = Infinity;
   for(const f of CFX.fx){
     if(f.z0 == null) f.z0 = f.o.z || 0;
@@ -3470,32 +3539,22 @@ function handFxLayers(v){
     v.actors.push(e); HFX.erasers.push(e);
   }
 }
-// clears card uid's (rotated) rectangle on the view's canvas to transparent (blend ZERO, ZERO)
+// clears card uid's (rotated) rectangle on the view's canvas to transparent (blend ZERO, ZERO) via PolygonBatcher
 function eraseCard(view, batcher, uid){
-  const b = glowBox(uid), g = HAND.el(uid); if(!b || !g || !g.offsetWidth) return;
-  const gl = view.gl, W = view.canvas.clientWidth, H = view.canvas.clientHeight; if(!W || !H) return;
-  const h = b.w * g.offsetHeight / g.offsetWidth, t = -b.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), P = [];
-  for(const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]){
-    const x = dx * b.w / 2, y = dy * h / 2;
-    P.push((b.x + x * c - y * s) / W * 2 - 1, (b.y + x * s + y * c) / H * 2 - 1);
+  const b = glowBox(uid); if(!b || !b.w || !b.h) return;
+  const gl = view.gl, t = -b.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+  const hw = b.w / 2, hh = b.h / 2, V = HFX.verts;
+  const cs = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+  for(let i = 0; i < 4; i++){
+    const o = i * 12, x = cs[i][0], y = cs[i][1];
+    V[o] = b.x + x * c - y * s; V[o + 1] = b.y + x * s + y * c;
+    V[o + 2] = 0; V[o + 3] = 0; V[o + 4] = 0; V[o + 5] = 0;
+    V[o + 6] = 0; V[o + 7] = 0; V[o + 8] = 0; V[o + 9] = 0; V[o + 10] = 0; V[o + 11] = 0;
   }
-  let p = HFX.prog && HFX.prog.gl === gl ? HFX.prog : null;
-  if(!p){
-    let pg;
-    try{
-      pg = linkGlProgram(gl,
-        "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }",
-        "precision mediump float; void main(){ gl_FragColor = vec4(0.0); }",
-        "eraser");
-    } catch(e){ console.warn("[handfx]", e.message); return; }
-    HFX.prog = p = {gl, pg, buf:gl.createBuffer(), loc:gl.getAttribLocation(pg, "p")};
-  }
-  batcher.end();
-  gl.useProgram(p.pg); gl.bindBuffer(gl.ARRAY_BUFFER, p.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.DYNAMIC_DRAW);
-  gl.enableVertexAttribArray(p.loc); gl.vertexAttribPointer(p.loc, 2, gl.FLOAT, false, 0, 0);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ZERO, gl.ZERO); gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
-  gl.disableVertexAttribArray(p.loc); gl.bindBuffer(gl.ARRAY_BUFFER, null);
-  view.shader.bind(); batcher.begin(view.shader);      // begin() restores the batcher's blend function
+  const pSrc = batcher.src, pDst = batcher.dst;
+  batcher.setBlendMode(gl.ZERO, gl.ZERO);
+  batcher.draw(view.whiteTex(), V, HFX.quad);
+  batcher.setBlendMode(pSrc, pDst);
 }
 function drawCardFx(dt){
   const v = CFX.view; if(!v) return;
@@ -3541,17 +3600,20 @@ async function playCardCfx(el, name){
 // fan rotation and scale every frame; stopped (its own fade) when the card stops glowing or leaves the hand.
 const GLOW = {view:null, fx:new Map(), why:new Map(), fading:new Set(), clear:false, name:"card_glow_line_a"};
 function glowView(){
-  if(!GLOW.view && ART.ok){ try{ GLOW.view = new SpineView($("#cardglow")); }catch(e){ console.error(e); GLOW.view = false; } }
+  if(!GLOW.view && ART.ok){
+    try{
+      GLOW.view = new SpineView($("#cardglow"), {antialias:false, stencil:false});
+      if(typeof LINKFX !== "undefined" && LINKFX.attachView) LINKFX.attachView(GLOW.view);
+    }catch(e){ console.error(e); GLOW.view = false; }
+  }
   return GLOW.view || null;
 }
 function glowBox(uid){
-  const g = HAND.el(uid), w = g && g.closest(".hcd"); if(!g || !w || !g.isConnected) return null;
-  const B = $("#board"), br = B.getBoundingClientRect(), r = g.getBoundingClientRect();
-  const m = new DOMMatrix(getComputedStyle(w).transform), hw = $("#handwrap");
-  const fitK = hw && hw.offsetWidth ? hw.getBoundingClientRect().width / hw.offsetWidth : 1;
-  const k = Math.hypot(m.a, m.b) * fitK, ang = Math.atan2(m.b, m.a) * 180 / Math.PI;
-  const sx = br.width ? B.clientWidth / br.width : 1, sy = br.height ? B.clientHeight / br.height : 1;
-  return {x:(r.left - br.left + r.width / 2) * sx, y:B.clientHeight - (r.top - br.top + r.height / 2) * sy, w:g.offsetWidth * k * sx, rot:ang};
+  if(typeof HAND !== "undefined" && HAND.cardTransform){
+    const t = HAND.cardTransform(uid);
+    if(t) return {x:t.x, y:t.y, w:t.w, h:t.h, rot:t.rot};
+  }
+  return null;
 }
 function syncGlow(s){
   const v = glowView(); if(!v || !s || !s.hand) return;
@@ -3585,22 +3647,18 @@ function drawGlow(dt){
   const v = GLOW.view; if(!v) return;
   for(const [uid, fx] of GLOW.fx) if(!fx.alive){ GLOW.fx.delete(uid); GLOW.why.delete(uid); }
   for(const fx of GLOW.fading) if(!fx.alive) GLOW.fading.delete(fx);
-  if(!GLOW.fx.size && !GLOW.fading.size && !GLOW.clear) return;
-  GLOW.clear = GLOW.fx.size + GLOW.fading.size > 0;
+  const linkNeed = typeof LINKFX !== "undefined" && LINKFX.needsDraw && LINKFX.needsDraw();
+  if(!GLOW.fx.size && !GLOW.fading.size && !linkNeed && !GLOW.clear) return;
+  GLOW.clear = (GLOW.fx.size + GLOW.fading.size > 0) || linkNeed;
   const [W, H] = v.resize();
   v.draw({x:0, y:0, w:W, h:H}, dt);
 }
 // the two showCardEffect cfx are loaded with the board (the game has them ready; loading on first use came ~0.5 s late)
 async function preloadCardFx(){
   const v = cardFxView(); if(!v) return;
-  await Promise.all(["ui_exploration_result_item_card_eff_01", "ui_card_eff_lunatic_01"].map(async n => {
-    try{
-      const cfx = await FX.data(`effect/${n}.cfx`);
-      await Promise.all(((cfx && cfx.primitive) || []).map(d =>
-        d.format === "particle" ? FX.data(`effect/${d.source}.particle`).catch(() => null)
-          : v.skeletonData("effect/" + d.source).catch(() => null)));
-    }catch(e){ console.error(e); }
-  }));
+  await Promise.all(["ui_exploration_result_item_card_eff_01", "ui_card_eff_lunatic_01"].map(n =>
+    FX.preloadNamedEffect(v, n).catch(e => console.error(e))
+  ));
   preloadAimFx().catch(() => {});
 }
 function showExhibit(d){
@@ -3632,11 +3690,11 @@ function showExhibit(d){
 }
 
 // ---------------- cards ----------------
-const GOD_LABEL = {vitor: "Vytor", diallos: "Diallos", circen: "Kyrken", secred: "Sekred", nihilum: "Nihilum", caligo: "Caligo"};
-const GOD_KNOWN = new Set(Object.keys(GOD_LABEL));
-function godLabel(g){ const k = String(g || "").trim().toLowerCase(); return GOD_LABEL[k] || (k ? k.charAt(0).toUpperCase() + k.slice(1) : ""); }
-function godItxtPath(g){ const k = String(g || "").trim().toLowerCase(); return GOD_KNOWN.has(k) ? `card/itxt_card_battle_expand_${k}.sct` : "card/icon_card_god_spark.sct"; }
-function godCrestPath(g){ const k = String(g || "").trim().toLowerCase(); return GOD_KNOWN.has(k) ? `card/icon_card_battle_expand_${k}.sct` : "card/icon_card_battle_expand_default.sct"; }
+// Divine god metadata arrives data-driven from describe.mjs (`c.divine` / `META.gods`, built from r_spark_god_type_define).
+function godEntry(g){ const k = String(g || "").trim().toLowerCase(); return (k && typeof META !== "undefined" && META && META.gods && META.gods[k]) || null; }
+function godLabel(g){ const k = String(g || "").trim().toLowerCase(), e = godEntry(k); return (e && e.name) || (k ? k.charAt(0).toUpperCase() + k.slice(1) : ""); }
+function godItxtPath(g){ const e = godEntry(g); return (e && e.itxt) || "card/icon_card_god_spark.sct"; }
+function godCrestPath(g){ const e = godEntry(g); return (e && e.icon) || "card/icon_card_battle_expand_default.sct"; }
 function cardDivineInfo(c, orig){
   if(!c) return null;
   const direct = orig ? c.ld_divine : c.divine;
@@ -3644,7 +3702,7 @@ function cardDivineInfo(c, orig){
   const list = orig ? c.ld_origin_sparks : (c.sparks || (typeof c.divine === "string" && c.divine ? [c.divine] : []));
   if(!Array.isArray(list)) return null;
   for(const sid of list){
-    const m = /(?:^|_)(?:add|assault|multi)_r_spark_(vitor|diallos|circen|secred|nihilum|caligo)(?:_|$)/i.exec(String(sid || ""));
+    const m = /(?:^|_)(?:add|assault|multi)_r_spark_([a-z]+)(?:_|$)/i.exec(String(sid || ""));
     if(m){
       const g = m[1].toLowerCase(), gn = godLabel(g);
       return {id: String(sid), god: g, god_name: gn, title: `${gn}’s Epiphany`, icon: godCrestPath(g), itxt: godItxtPath(g)};
@@ -4896,7 +4954,14 @@ async function potStats(){
   POTUI.stats(html, (s.notes || []).filter(n => /potential \d_\d/.test(n)).map(esc).join("<br>"));
 }
 // ---- F07 deck builder: epiphanies per card slot, E levels, ego skill (/api/char) ----
-setTimeout(() => { const c = document.getElementById("cutinOpt"); if(c) c.checked = lsGet("czn_cutin") !== "0"; });
+function setShadowsOpt(on){
+  lsSet("czn_shadow", on ? "1" : "0");
+  if(typeof STAGE !== "undefined" && STAGE.view && STAGE.view.setShadowsEnabled) STAGE.view.setShadowsEnabled(on);
+}
+setTimeout(() => {
+  const c = document.getElementById("cutinOpt"); if(c) c.checked = lsGet("czn_cutin") !== "0";
+  const sh = document.getElementById("shadowOpt"); if(sh) sh.checked = lsGet("czn_shadow") !== "0";
+});
 const BLD = {i:0, info:null, pool:{}};   // pool: Add-card lists per character (was missing: Add card threw and showed nothing, U66)
 async function openBuilder(i){
   BLD.i = i; BLD.seq = (BLD.seq || 0) + 1;
@@ -5315,7 +5380,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.2"), import("./rigby-adapter.mjs?v=0.3.2")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.3"), import("./rigby-adapter.mjs?v=0.3.3")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

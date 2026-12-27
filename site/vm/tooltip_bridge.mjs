@@ -8,9 +8,9 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.3.2";
-import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.2";
-import { fastClone } from "./vm.mjs?v=0.3.2";
+import { round2 } from "./catalog.mjs?v=0.3.3";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.3";
+import { fastClone } from "./vm.mjs?v=0.3.3";
 
 const _hasOwn = Object.prototype.hasOwnProperty;
 
@@ -80,6 +80,35 @@ function createCowSkillMap(origMap) {
   };
 
   return { mapProxy, dirty, rollbackTo };
+}
+
+const _cowSkillMapCache = new WeakMap();
+function getCowSkillMap(origMap) {
+  let sess = _cowSkillMapCache.get(origMap);
+  if (!sess) {
+    sess = createCowSkillMap(origMap);
+    _cowSkillMapCache.set(origMap, sess);
+  } else if (sess.dirty.length !== 0) {
+    sess.rollbackTo(0);
+  }
+  return sess;
+}
+
+function _seedsEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  const ak = Object.keys(a), bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (let i = 0; i < ak.length; i++) {
+    const k = ak[i];
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
 }
 
 export const TOOLTIP_VIRTUAL_STUBS = Object.freeze([
@@ -173,6 +202,8 @@ export function extractLimitBreakTooltipCsChanges(vm) {
     return true;
   };
 
+  const baseOp = (op) => (typeof op === "string" && op.indexOf(".") !== -1 ? op.replace(/\.(?:Wide|ExtraWide)$/, "") : op);
+
   let slotIdx = null;
   for (const fn of ir.fns) {
     const cp = fn.cp || [];
@@ -181,12 +212,13 @@ export function extractLimitBreakTooltipCsChanges(vm) {
     const ins = fn.ins || [];
     for (let i = 1; i < ins.length; i++) {
       const cur = ins[i], prev = ins[i - 1];
-      if (cur.op === "ThrowReferenceErrorIfHole" && cur.a?.[0]?.[1] === nameIdx) {
-        if (/^Lda(?:Immutable)?ContextSlot$/.test(prev.op) && prev.a?.length >= 2) {
+      if (baseOp(cur.op) === "ThrowReferenceErrorIfHole" && cur.a?.[0]?.[1] === nameIdx) {
+        const pop = baseOp(prev.op);
+        if (/^Lda(?:Immutable)?ContextSlot$/.test(pop) && prev.a?.length >= 2) {
           slotIdx = prev.a[1][1];
           break;
         }
-        if (/^Lda(?:Immutable)?CurrentContextSlot$/.test(prev.op) && prev.a?.length >= 1) {
+        if (/^Lda(?:Immutable)?CurrentContextSlot$/.test(pop) && prev.a?.length >= 1) {
           slotIdx = prev.a[0][1];
           break;
         }
@@ -199,7 +231,7 @@ export function extractLimitBreakTooltipCsChanges(vm) {
   if (slotIdx !== null && fn0 && Array.isArray(fn0.ins)) {
     for (let i = 0; i + 1 < fn0.ins.length; i++) {
       const a = fn0.ins[i], b = fn0.ins[i + 1];
-      if (a.op === "CreateObjectLiteral" && b.op === "StaCurrentContextSlot" && b.a?.[0]?.[1] === slotIdx) {
+      if (baseOp(a.op) === "CreateObjectLiteral" && baseOp(b.op) === "StaCurrentContextSlot" && b.a?.[0]?.[1] === slotIdx) {
         const bp = fn0.cp?.[a.a?.[0]?.[1]];
         if (bp && bp.t === "obj_bp") {
           const val = vm.materializeObjBp(bp);
@@ -326,7 +358,18 @@ export function ensureToolTip(bridge) {
     },
     isAssaultRiskFactorActive() { return false; },
     get limit_break_battle_cs_change() {
-      return buildLimitBreakBattleCSChanges(bridge);
+      const chars = bridge.wt?.battle_stage_worktable?.battle_stage?.chars;
+      if (chars && bridge._lbChangeCharsRef === chars && bridge._lbChangeCharsLen === chars.length && bridge._lbChangeWtRef === bridge.wt) {
+        return bridge._lbChangeCached;
+      }
+      const res = buildLimitBreakBattleCSChanges(bridge);
+      if (chars) {
+        bridge._lbChangeCharsRef = chars;
+        bridge._lbChangeCharsLen = chars.length;
+        bridge._lbChangeWtRef = bridge.wt;
+        bridge._lbChangeCached = res;
+      }
+      return res;
     },
   };
 
@@ -387,7 +430,9 @@ export function ensureToolTip(bridge) {
         const hadCur = "cur_card_dmg_targets" in b;
         const savedCur = b.cur_card_dmg_targets;
         const savedSim = CardProc.captureSimInstanceState(wt);
-        const savedTrig = fastClone(wt.triggeredList);
+        const origTrig = wt.triggeredList;
+        const trigWasEmpty = Array.isArray(origTrig) && origTrig.length === 0;
+        const savedTrig = trigWasEmpty ? null : fastClone(origTrig);
         const rng = wt.uctx?.random;
         const savedSeeds = rng ? rng.getSeeds() : null;
         wt.resetTempData();
@@ -402,10 +447,18 @@ export function ensureToolTip(bridge) {
           if (hadCur) b.cur_card_dmg_targets = savedCur;
           else delete b.cur_card_dmg_targets;
           CardProc.restoreSimInstanceState(wt, savedSim);
-          wt.triggeredList = savedTrig;
+          if (trigWasEmpty) {
+            if (wt.triggeredList === origTrig) origTrig.length = 0;
+            else wt.triggeredList = [];
+          } else {
+            wt.triggeredList = savedTrig;
+          }
           if (rng && savedSeeds) {
-            rng.clear();
-            rng.initializeSeeds(savedSeeds);
+            const curSeeds = rng.getSeeds();
+            if (!_seedsEqual(curSeeds, savedSeeds)) {
+              rng.clear();
+              rng.initializeSeeds(savedSeeds);
+            }
           }
         }
       };
@@ -451,7 +504,7 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
 
   const origSkillMap = b.skillMap;
   const useCow = Boolean(ctx.hasCowSim && origSkillMap && typeof origSkillMap === "object");
-  const cowSess = useCow ? createCowSkillMap(origSkillMap) : null;
+  const cowSess = useCow ? getCowSkillMap(origSkillMap) : null;
   if (useCow) {
     ctx.activeCow = cowSess;
     b.skillMap = cowSess.mapProxy;

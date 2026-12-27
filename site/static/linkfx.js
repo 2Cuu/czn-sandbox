@@ -24,10 +24,10 @@ const LINKFX = (() => {
   const SEG = 48;                     // strip columns along the curve
   const CARD_W = 436, CARD_H = 436 * 1.52;   // hand card in native px (hand.js: 436 x layout scale; frame 1 : 1.52)
   const TEX = "ui_trail/line_connect_1.sct", PROG = "sprite_card_connect_curve", CFX_NAME = "card_connected";
-  const L = {gl: null, p: null, u: {}, a: {}, buf: null, tex: null, failed: false, loading: null,
-             sig: "off", uids: [], active: false, op: MAX_OP, target: MAX_OP, elapsed: 0, clear: false, fx: new Map()};
+  const L = {view: null, actor: null, gl: null, p: null, u: {}, buf: null, tex: null, failed: false, loading: null,
+             sig: "off", uids: [], active: false, op: MAX_OP, target: MAX_OP, elapsed: 0, clear: false, c2d: false, fx: new Map()};
   const log = (...a) => { if(typeof fxlog === "function") fxlog("LINK", ...a); };
-  const cv = () => document.getElementById("cardlink");
+  const hostCanvas = () => document.getElementById("cardglow") || document.getElementById("cardlink");
 
   // ---------------- which cards (refreshCardConnectEffect) ----------------
   function wanted(s){
@@ -87,9 +87,30 @@ const LINKFX = (() => {
     return out;
   }
 
-  // ---------------- WebGL: the game's own program + texture ----------------
-  function init(){
-    if(L.gl || L.failed || L.loading) return;
+  // ---------------- WebGL: shares #cardglow (GLOW.view) context at z = -50001 ----------------
+  function ensureActor(view){
+    if(!view) return;
+    if(!L.actor) L.actor = {z: -50001, visible: true, custom: (v, batcher) => renderInView(v, batcher)};
+    if(view.actors.indexOf(L.actor) < 0) view.actors.push(L.actor);
+  }
+  function attachView(view){
+    if(!view || !view.gl) return;
+    if(L.view !== view){
+      L.view = view; L.gl = null; L.p = null; L.buf = null; L.tex = null; L.failed = false;
+      const prevLost = view.onContextLost, prevRest = view.onContextRestored;
+      view.onContextLost = () => {
+        if(prevLost) prevLost();
+        L.gl = null; L.p = null; L.buf = null; L.tex = null; log("context lost");
+      };
+      view.onContextRestored = () => {
+        if(prevRest) prevRest();
+        L.failed = false; log("context restored");
+      };
+    }
+    ensureActor(view);
+  }
+  function init(view){
+    if(L.gl || L.failed || L.loading || !view || !view.gl || view.gpuLost || view.gl.isContextLost()) return;
     L.loading = (async () => {
       try{
         const bq = (typeof ART !== "undefined" && ART.build) ? "&b=" + encodeURIComponent(ART.build) : "";
@@ -97,24 +118,9 @@ const LINKFX = (() => {
         const [vs, fs] = (await Promise.all([get("vert"), get("frag")])).map(t => t.replace(/^\uFEFF/, ""));
         const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("texture " + TEX));
                                                      i.src = "api/art/img?path=" + encodeURIComponent(TEX) + bq; });
-        const c = cv(), gl = c && c.getContext("webgl", {alpha: true, premultipliedAlpha: true, antialias: true});
-        if(!gl) throw new Error("no webgl");
-        if(!c._linkLossHook){                 // B146: a lost context (sleep, GPU reset, too many contexts) used to end the lines
-          c._linkLossHook = true;
-          c.addEventListener("webglcontextlost", e => { e.preventDefault(); L.gl = null; L.p = null; L.failed = true; log("context lost"); });
-          c.addEventListener("webglcontextrestored", () => { L.failed = false; log("context restored"); });
-        }
-        const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
-                                 if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)){ const m = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(m); } return s; };
-        let vso = null, fso = null, p = null;
-        try {
-          vso = sh(gl.VERTEX_SHADER, vs); fso = sh(gl.FRAGMENT_SHADER, fs);
-          p = gl.createProgram();
-          gl.attachShader(p, vso); gl.attachShader(p, fso);
-          gl.bindAttribLocation(p, 0, "a_texCoord"); gl.bindAttribLocation(p, 1, "a_position"); gl.bindAttribLocation(p, 2, "a_color");
-          gl.linkProgram(p);
-          if(!gl.getProgramParameter(p, gl.LINK_STATUS)){ const m = gl.getProgramInfoLog(p); gl.deleteProgram(p); throw new Error(m); }
-        } finally { if(vso) gl.deleteShader(vso); if(fso) gl.deleteShader(fso); }
+        const gl = view.gl;
+        if(!gl || view.gpuLost || gl.isContextLost()) throw new Error("context lost");
+        const p = linkGlProgram(gl, vs, fs, "linkfx", [[0, "a_texCoord"], [1, "a_position"], [2, "a_color"]]);
         for(const n of ["u_MVPMatrix", "u_curve_height", "u_curve_power", "u_curve_side", "u_use_bezier", "u_origin", "u_control1",
                         "u_control2", "u_end_point", "u_half_thickness", "u_texture", "u_time", "u_flow_speed", "u_flow_force",
                         "u_tint_color", "u_tint_strength", "u_alpha_mul"]) L.u[n] = gl.getUniformLocation(p, n);
@@ -122,27 +128,33 @@ const LINKFX = (() => {
         const uv = new Float32Array((SEG + 1) * 4);
         for(let i = 0; i <= SEG; i++){ const t = i / SEG; uv.set([t, 0, t, 1], i * 4); }
         L.buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, L.buf); gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
         L.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, L.tex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        L.p = p; L.gl = gl; log("ready");
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        L.p = p; L.gl = gl; log("ready (shared #cardglow)");
       }catch(e){ L.failed = true; console.warn("[linkfx] linked-card lines unavailable:", e); }
       L.loading = null;
     })();
   }
-  function render(lines){
-    const gl = L.gl, c = cv(), B = document.getElementById("board");
-    const bw = B.clientWidth, bh = B.clientHeight, dpr = window.devicePixelRatio || 1;
-    const W = Math.max(1, Math.round(bw * dpr)), Hh = Math.max(1, Math.round(bh * dpr));
-    if(c.width !== W || c.height !== Hh){ c.width = W; c.height = Hh; }
-    gl.viewport(0, 0, W, Hh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  const _mvpArr = new Float32Array(16);
+  function renderInView(view, batcher){
+    if(use2d() || !L.active || !L.gl || L.gl !== view.gl || !L.p) return;
+    const lines = connections();
     if(!lines.length) return;
-    const k = bh / 720, u = L.u;                         // design px -> clip (hand.js geo: X = bw/2 + (x-640)k, Y = y k)
+    const [bw, bh] = view.cssSize();
+    if(!bw || !bh) return;
+    const gl = view.gl, k = bh / 720, u = L.u;
+    batcher.end();
+    if(gl.bindVertexArray) gl.bindVertexArray(null);
     gl.useProgram(L.p);
     gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);   // additive; alpha 0 = adds onto the page (premultiplied canvas)
-    gl.uniformMatrix4fv(u.u_MVPMatrix, false, [2 * k / bw, 0, 0, 0, 0, 2 * k / bh, 0, 0, 0, 0, 1, 0, -1280 * k / bw, -1, 0, 1]);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+    _mvpArr[0] = 2 * k / bw; _mvpArr[5] = 2 * k / bh; _mvpArr[10] = 1;
+    _mvpArr[12] = -1280 * k / bw; _mvpArr[13] = -1; _mvpArr[15] = 1;
+    gl.uniformMatrix4fv(u.u_MVPMatrix, false, _mvpArr);
     gl.uniform1f(u.u_use_bezier, 1); gl.uniform1f(u.u_curve_height, 0); gl.uniform1f(u.u_curve_power, 2); gl.uniform1f(u.u_curve_side, 0);
     gl.uniform1f(u.u_half_thickness, HALF); gl.uniform1f(u.u_time, L.elapsed); gl.uniform1f(u.u_flow_speed, SPEED);
     gl.uniform1f(u.u_flow_force, FORCE); gl.uniform3f(u.u_tint_color, TINT[0], TINT[1], TINT[2]);
@@ -156,18 +168,26 @@ const LINKFX = (() => {
       gl.uniform2f(u.u_control2, l.c2.x, l.c2.y); gl.uniform2f(u.u_end_point, l.e.x, l.e.y);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2);
     }
+    gl.disableVertexAttribArray(0); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    view.shader.bind();
+    view.shader.setUniformi(spine.webgl.Shader.SAMPLER, 0);
+    view.shader.setUniform4x4f(spine.webgl.Shader.MVP_MATRIX, view.mvp.values);
+    batcher.begin(view.shader);
   }
 
   // B146 (U138 A12): plain 2D fallback when WebGL / the game's shader is unavailable on this PC -- same curve and
   // colours, a glow strip with light flowing along it (an approximation of line_connect_1, not the game's texture)
   function cv2(){
     let c = document.getElementById("cardlink2d");
-    if(!c){ const g = cv(); if(!g) return null; c = document.createElement("canvas"); c.id = "cardlink2d"; g.after(c); }
+    if(!c){ const g = hostCanvas(); if(!g) return null; c = document.createElement("canvas"); c.id = "cardlink2d"; g.before(c); }
     return c;
   }
   function render2d(lines){
-    const c = cv2(), B = document.getElementById("board"); if(!c || !B) return;
-    const bw = B.clientWidth, bh = B.clientHeight, dpr = window.devicePixelRatio || 1;
+    const c = cv2(); if(!c) return;
+    const bw = HAND.state.bw || (document.getElementById("board")?.clientWidth || 0);
+    const bh = HAND.state.bh || (document.getElementById("board")?.clientHeight || 0);
+    if(!bw || !bh) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = Math.max(1, Math.round(bw * dpr)), Hh = Math.max(1, Math.round(bh * dpr));
     if(c.width !== W || c.height !== Hh){ c.width = W; c.height = Hh; }
     const g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, Hh);
@@ -191,23 +211,32 @@ const LINKFX = (() => {
   if(typeof window !== "undefined") window.addEventListener("storage", e => { if(!e || !e.key || e.key === "czn_link2d") _link2dPref = readLink2d(); });
   const use2d = () => { if(L.failed) return true; if(_link2dPref === null) _link2dPref = readLink2d(); return _link2dPref; };
 
-  // every frame (CardConnectEffect.update + refreshCardConnectEffect)
+  function needsDraw(){ return !use2d() && (L.active || L.clear); }
+
+  // every frame (CardConnectEffect.update + refreshCardConnectEffect); runs before drawGlow so shared #cardglow renders it
   function draw(dt){
-    if(typeof HAND === "undefined" || !cv()) return;
+    if(typeof HAND === "undefined" || !hostCanvas()) return;
     sync(typeof S !== "undefined" ? S : null);
     if(!L.active && !L.clear) return;
     const two = use2d();
-    if(!two && !L.gl){ init(); }
-    const out = two ? render2d : (L.gl ? render : null);
-    if(L.c2d && (!two || !L.active)){ render2d([]); L.c2d = false; }        // clear the fallback when not used
-    if(!out){ return; }                                                      // still loading the shader
-    if(!L.active){ out([]); L.clear = false; return; }
+    if(L.c2d && (!two || !L.active)){ render2d([]); L.c2d = false; }
+    if(!two){
+      const gv = typeof glowView === "function" ? glowView() : null;
+      if(gv){ attachView(gv); if(!L.gl) init(gv); }
+      if(!L.active){ L.clear = false; return; }
+      L.elapsed += dt;
+      const step = FADE * dt;
+      L.op = L.op < L.target ? Math.min(L.target, L.op + step) : Math.max(L.target, L.op - step);
+      L.clear = true;
+      return;
+    }
+    if(!L.active){ render2d([]); L.clear = false; return; }
     L.elapsed += dt;
     const step = FADE * dt;
     L.op = L.op < L.target ? Math.min(L.target, L.op + step) : Math.max(L.target, L.op - step);
-    out(connections());
-    if(two) L.c2d = true;
+    render2d(connections());
+    L.c2d = true;
     L.clear = true;
   }
-  return {draw, sync, get state(){ return L; }, anchor, connections};
+  return {draw, sync, attachView, needsDraw, get state(){ return L; }, anchor, connections};
 })();

@@ -1,10 +1,48 @@
 // Minimal WebGL scaffolding for the Rigby2D Spine adapter.
-const VERT = `attribute vec2 a_position; attribute vec4 a_color; attribute vec2 a_texCoords; attribute vec4 a_color2;
+const TWO_COLOR_VS = `attribute vec2 a_position; attribute vec4 a_color; attribute vec2 a_texCoords; attribute vec4 a_color2;
 uniform mat4 u_projTrans; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords;
 void main(){v_light=a_color;v_dark=a_color2;v_texCoords=a_texCoords;gl_Position=u_projTrans*vec4(a_position,0.0,1.0);}`;
 
 const FRAG = `precision mediump float; varying vec4 v_light; varying vec4 v_dark; varying vec2 v_texCoords; uniform sampler2D u_texture;
 void main(){vec4 t=texture2D(u_texture,v_texCoords);float a=t.a*v_light.a;vec3 rgb=((t.a-1.0)*v_dark.a+1.0-t.rgb)*v_dark.rgb+t.rgb*v_light.rgb;gl_FragColor=vec4(rgb,a);}`;
+
+function compileProgram(gl, vert, frag, label = 'shader', attribBindings = null) {
+  let v = null;
+  let f = null;
+  function compile(type, source) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      const m = gl.getShaderInfoLog(s);
+      gl.deleteShader(s);
+      throw Error(`${label} shader: ${m}`);
+    }
+    return s;
+  }
+  try {
+    v = compile(gl.VERTEX_SHADER, vert);
+    f = compile(gl.FRAGMENT_SHADER, frag);
+    const p = gl.createProgram();
+    gl.attachShader(p, v);
+    gl.attachShader(p, f);
+    if (attribBindings) {
+      for (let i = 0; i < attribBindings.length; i++) {
+        gl.bindAttribLocation(p, attribBindings[i][0], attribBindings[i][1]);
+      }
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      const m = gl.getProgramInfoLog(p);
+      gl.deleteProgram(p);
+      throw Error(`${label} program: ${m}`);
+    }
+    return p;
+  } finally {
+    if (v) gl.deleteShader(v);
+    if (f) gl.deleteShader(f);
+  }
+}
 
 const BATCHER_ATTRS = Object.freeze([
   ['a_position', 2, 0],
@@ -12,8 +50,12 @@ const BATCHER_ATTRS = Object.freeze([
   ['a_texCoords', 2, 6],
   ['a_color2', 4, 8],
 ]);
-const INIT_VBO_BYTES = 64 * 1024;
-const INIT_IBO_BYTES = 16 * 1024;
+const MAX_BATCH_VERTS = 65535;
+const MAX_BATCH_INDICES = 196605;
+const INIT_CPU_VERTS = 4096;
+const INIT_CPU_INDICES = 12288;
+const INIT_VBO_BYTES = 256 * 1024;
+const INIT_IBO_BYTES = 64 * 1024;
 
 class Context {
   constructor(gl) {
@@ -68,12 +110,27 @@ class Matrix4 {
     a.set(out);
     return this;
   }
+  rotateAround(cx, cy, deg) {
+    const rad = (deg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const sn = Math.sin(rad);
+    const r = _rotMatTmp.identity();
+    const v = r.values;
+    v[0] = c;
+    v[1] = sn;
+    v[4] = -sn;
+    v[5] = c;
+    v[12] = cx - c * cx + sn * cy;
+    v[13] = cy - sn * cx - c * cy;
+    return this.multiply(r);
+  }
 }
+const _rotMatTmp = new Matrix4();
 
 class Shader {
   static SAMPLER = 'u_texture';
   static MVP_MATRIX = 'u_projTrans';
-  static newTwoColoredTextured(ctx) { return new Shader(ctx, VERT, FRAG); }
+  static newTwoColoredTextured(ctx) { return new Shader(ctx, TWO_COLOR_VS, FRAG); }
 
   constructor(ctx, vert, frag) {
     this.ctx = ctx;
@@ -84,39 +141,9 @@ class Shader {
   }
 
   restore() {
-    const g = this.ctx.gl;
-    let v = null;
-    let f = null;
-    function compile(type, source) {
-      const s = g.createShader(type);
-      g.shaderSource(s, source);
-      g.compileShader(s);
-      if (!g.getShaderParameter(s, g.COMPILE_STATUS)) {
-        const m = g.getShaderInfoLog(s);
-        g.deleteShader(s);
-        throw Error('shader: ' + m);
-      }
-      return s;
-    }
-    try {
-      v = compile(g.VERTEX_SHADER, this.vert);
-      f = compile(g.FRAGMENT_SHADER, this.frag);
-      const p = g.createProgram();
-      g.attachShader(p, v);
-      g.attachShader(p, f);
-      g.linkProgram(p);
-      if (!g.getProgramParameter(p, g.LINK_STATUS)) {
-        const m = g.getProgramInfoLog(p);
-        g.deleteProgram(p);
-        throw Error('program: ' + m);
-      }
-      this.program = p;
-      this.uniforms = new Map();
-      this.attributes = new Map();
-    } finally {
-      if (v) g.deleteShader(v);
-      if (f) g.deleteShader(f);
-    }
+    this.program = compileProgram(this.ctx.gl, this.vert, this.frag, 'spine');
+    this.uniforms = new Map();
+    this.attributes = new Map();
   }
 
   bind() { this.ctx.gl.useProgram(this.program); }
@@ -221,10 +248,31 @@ class GLTexture {
 class PolygonBatcher {
   constructor(ctx) {
     this.ctx = ctx;
-    this.vertices = new Float32Array(65535 * 12);
-    this.indices = new Uint16Array(196605);
+    this._maxV = INIT_CPU_VERTS;
+    this._maxI = INIT_CPU_INDICES;
+    this.vertices = new Float32Array(this._maxV * 12);
+    this.indices = new Uint16Array(this._maxI);
     ctx.addRestorable(this);
     this.restore();
+  }
+
+  _ensureCap(needV, needI) {
+    if (needV > this._maxV) {
+      let cap = this._maxV;
+      while (cap < needV) cap = Math.min(MAX_BATCH_VERTS, cap * 2);
+      const next = new Float32Array(cap * 12);
+      if (this.nv > 0) next.set(this.vertices.subarray(0, this.nv * 12));
+      this.vertices = next;
+      this._maxV = cap;
+    }
+    if (needI > this._maxI) {
+      let cap = this._maxI;
+      while (cap < needI) cap = Math.min(MAX_BATCH_INDICES, cap * 2);
+      const next = new Uint16Array(cap);
+      if (this.ni > 0) next.set(this.indices.subarray(0, this.ni));
+      this.indices = next;
+      this._maxI = cap;
+    }
   }
 
   restore() {
@@ -233,6 +281,8 @@ class PolygonBatcher {
     this.ibo = g.createBuffer();
     this._vboCap = INIT_VBO_BYTES;
     this._iboCap = INIT_IBO_BYTES;
+    this._vboCursor = 0;
+    this._iboCursor = 0;
     g.bindBuffer(g.ARRAY_BUFFER, this.vbo);
     g.bufferData(g.ARRAY_BUFFER, this._vboCap, g.DYNAMIC_DRAW);
     g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.ibo);
@@ -297,11 +347,12 @@ class PolygonBatcher {
 
   draw(texture, vertices, indices) {
     const n = vertices.length / 12;
-    if (n > 65535 || indices.length > this.indices.length) throw Error('mesh exceeds buffer capacity');
-    if (this.texture !== texture || this.nv + n > 65535 || this.ni + indices.length > this.indices.length) {
+    if (n > MAX_BATCH_VERTS || indices.length > MAX_BATCH_INDICES) throw Error('mesh exceeds buffer capacity');
+    if (this.texture !== texture || this.nv + n > MAX_BATCH_VERTS || this.ni + indices.length > MAX_BATCH_INDICES) {
       this.flush();
       this.texture = texture;
     }
+    this._ensureCap(this.nv + n, this.ni + indices.length);
     const base = this.nv * 12;
     this.vertices.set(vertices, base);
     const usx = texture._usx ?? 1;
@@ -321,11 +372,12 @@ class PolygonBatcher {
   // Rigby app adapter fast path: write geometry directly into the batch buffer.
   drawRigGeometry(texture, xy, uv, indices, lr, lg, lb, alpha, dark) {
     const n = xy.length / 2;
-    if (n > 65535 || indices.length > this.indices.length) throw Error('mesh exceeds buffer capacity');
-    if (this.texture !== texture || this.nv + n > 65535 || this.ni + indices.length > this.indices.length) {
+    if (n > MAX_BATCH_VERTS || indices.length > MAX_BATCH_INDICES) throw Error('mesh exceeds buffer capacity');
+    if (this.texture !== texture || this.nv + n > MAX_BATCH_VERTS || this.ni + indices.length > MAX_BATCH_INDICES) {
       this.flush();
       this.texture = texture;
     }
+    this._ensureCap(this.nv + n, this.ni + indices.length);
     const out = this.vertices;
     const base = this.nv * 12;
     const dr = dark ? dark[0] * alpha : 0;
@@ -383,21 +435,40 @@ class PolygonBatcher {
       g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.ibo);
     }
 
-    if (vBytes > this._vboCap) {
-      while (this._vboCap < vBytes) this._vboCap *= 2;
+    // Ring-buffer streaming with base-vertex index baking (avoids GPU stalls without touching VAO pointers).
+    const maxVboBytes = MAX_BATCH_VERTS * 48;
+    let vboCapVerts = Math.min(MAX_BATCH_VERTS, (this._vboCap / 48) | 0);
+    if (this.nv > vboCapVerts) {
+      while (this._vboCap < vBytes) this._vboCap = Math.min(maxVboBytes, this._vboCap * 2);
       g.bufferData(g.ARRAY_BUFFER, this._vboCap, g.DYNAMIC_DRAW);
+      this._vboCursor = 0;
+    } else if (this._vboCursor + this.nv > vboCapVerts) {
+      g.bufferData(g.ARRAY_BUFFER, this._vboCap, g.DYNAMIC_DRAW);
+      this._vboCursor = 0;
     }
-    g.bufferSubData(g.ARRAY_BUFFER, 0, vView);
+    const baseVert = this._vboCursor;
+    g.bufferSubData(g.ARRAY_BUFFER, baseVert * 48, vView);
 
-    if (iBytes > this._iboCap) {
+    const iboCapIdx = (this._iboCap / 2) | 0;
+    if (this.ni > iboCapIdx) {
       while (this._iboCap < iBytes) this._iboCap *= 2;
       g.bufferData(g.ELEMENT_ARRAY_BUFFER, this._iboCap, g.DYNAMIC_DRAW);
+      this._iboCursor = 0;
+    } else if (this._iboCursor + this.ni > iboCapIdx) {
+      g.bufferData(g.ELEMENT_ARRAY_BUFFER, this._iboCap, g.DYNAMIC_DRAW);
+      this._iboCursor = 0;
     }
-    g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, 0, iView);
+    const baseIdx = this._iboCursor;
+    if (baseVert > 0) {
+      for (let i = 0; i < this.ni; i++) iView[i] += baseVert;
+    }
+    g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, baseIdx * 2, iView);
 
     if (!this._vaos) this._bindAttribs(g, this.shader);
-    g.drawElements(g.TRIANGLES, this.ni, g.UNSIGNED_SHORT, 0);
+    g.drawElements(g.TRIANGLES, this.ni, g.UNSIGNED_SHORT, baseIdx * 2);
     if (this._vaos) g.bindVertexArray(null);
+    this._vboCursor = baseVert + this.nv;
+    this._iboCursor = baseIdx + this.ni;
     this.nv = this.ni = 0;
   }
 }
@@ -419,6 +490,8 @@ export function installGraphics() {
       Shader,
       GLTexture,
       PolygonBatcher,
+      compileProgram,
+      TWO_COLOR_VS,
     },
   };
 }

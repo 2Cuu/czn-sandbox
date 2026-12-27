@@ -184,6 +184,28 @@ export class SSRAArchive {
     return this._pathIndex.has(path);
   }
 
+  hasStream(path) {
+    const idx = this._pathIndex.get(path);
+    if (idx === undefined) return false;
+    return this.streams.has(this._meta[idx * META_STRIDE + 4]);
+  }
+
+  entryLength(path) {
+    const idx = this._pathIndex.get(path);
+    return idx === undefined ? 0 : this._meta[idx * META_STRIDE + 3];
+  }
+
+  listPrefix(prefix, suffix = "", requireStream = false) {
+    const out = [];
+    for (const [path, idx] of this._pathIndex) {
+      if (prefix && !path.startsWith(prefix)) continue;
+      if (suffix && !path.endsWith(suffix)) continue;
+      if (requireStream && !this.streams.has(this._meta[idx * META_STRIDE + 4])) continue;
+      out.push(path);
+    }
+    return out;
+  }
+
   get canReadSync() {
     if (typeof FileReaderSync !== "undefined") return true;
     for (const spans of this.streams.values()) {

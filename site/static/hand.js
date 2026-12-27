@@ -27,7 +27,8 @@ const HAND = (() => {
   const ST = {IDLE: 0, PICK: 3, SEL_T: 4, SEL_F: 5, ENTRY: 20, USE: 21, ROW: 22, GONE: 23, USING: 24};
   const SMALL = 122, BIG = 210;            // .gcard base widths in CSS px; drawn at 436 x layout scale design px
   const H = {slots: null, use: {x: 640, y: 186, s: 0.4, r: 0}, cards: new Map(), order: [], pick: null, sel: null,
-             touch: null, ptr: {x: 640, y: 0}, lowered: false, raf: 0, last: 0, ext: false, dirty: false, bw: 0, bh: 0, picker: null, layer: null, loaded: null};
+             touch: null, ptr: {x: 640, y: 0}, lowered: false, raf: 0, last: 0, ext: false, dirty: false,
+             bw: 0, bh: 0, _obs: null, _resized: false, _board: null, picker: null, layer: null, loaded: null};
   const now = () => performance.now();
   const qOut = k => 1 - Math.pow(1 - k, 4), quOut = k => 1 - Math.pow(1 - k, 5), cOut = k => 1 - Math.pow(1 - k, 3);
   const qIn = k => k * k * k * k;
@@ -66,9 +67,44 @@ const HAND = (() => {
     return Array.from({length: n}, (_, i) => { const t = n > 1 ? i / (n - 1) : .5, span = Math.min(626, 90 * (n - 1));
       return {x: 640 - span / 2 + span * t, y: 40 - 28 * Math.pow(2 * t - 1, 2) * (n > 2 ? 1 : 0), s: n <= 4 ? 0.36 : 0.32, r: (t - .5) * Math.min(20, 3 * n)}; });
   }
+  function ensureBoardSize(){
+    const B = H._board || (H._board = $("#board"));
+    if(!B) return null;
+    if(!H._obs && typeof ResizeObserver !== "undefined"){
+      H._obs = new ResizeObserver(entries => {
+        const cr = entries[0] && entries[0].contentRect;
+        if(!cr) return;
+        const w = Math.round(cr.width), h = Math.round(cr.height);
+        if(w > 0 && h > 0 && (w !== H.bw || h !== H.bh)){ H.bw = w; H.bh = h; H._resized = true; H.dirty = true; }
+      });
+      H._obs.observe(B);
+    }
+    if(!H.bw || !H.bh){ H.bw = B.clientWidth; H.bh = B.clientHeight; if(H.bw && H.bh) H._resized = true; }
+    return B;
+  }
   function geo(){
-    const B = $("#board"), bw = B.clientWidth, bh = B.clientHeight, k = bh / 720;
+    ensureBoardSize();
+    const bw = H.bw, bh = H.bh, k = bh / 720;
     return {bw, bh, k, X: x => bw / 2 + (x - 640) * k, Y: y => bh - y * k, left: 640 - bw / 2 / k};
+  }
+  function cardTransform(uid){
+    const o = H.cards.get(uid);
+    if(!o || !o.el || !o.el.isConnected) return null;
+    ensureBoardSize();
+    const bw = H.bw, bh = H.bh;
+    if(!bw || !bh) return null;
+    const k = bh / 720, s = o.cur.s, w = 436 * s * k, h = w * 1.52;
+    const big = o.big != null ? o.big : s > 0.38;
+    const base = big ? BIG : SMALL, f = w / base;
+    return {
+      x: bw / 2 + (o.cur.x - 640) * k,
+      y: o.cur.y * k,
+      w, h,
+      artW: (base - 6) * f,
+      artH: (base * 1.52 - 6) * f,
+      rot: o.cur.r,
+      s, big, bw, bh,
+    };
   }
   function toDesign(ev){
     const B = $("#board").getBoundingClientRect(), k = B.height / 720;
@@ -127,15 +163,15 @@ const HAND = (() => {
   }
   const SNAP_PROPS = [["x", .35], ["y", .35], ["s", .002], ["r", .02]];
   function step(t){
-    const B = $("#board"); if(!B) return false;
-    const g = geo();
-    const resized = (g.bw !== H.bw || g.bh !== H.bh) && g.bw > 0 && g.bh > 0;
+    const B = ensureBoardSize(); if(!B) return false;
+    const resized = H._resized;
     if(resized){
-      H.bw = g.bw; H.bh = g.bh;
+      H._resized = false;
       if(H.picker && H.picker.win && typeof CSB !== "undefined") CSB.fit(H.picker.win.stage, B);
       H.dirty = true;
     }
     if(!H.dirty) return false;
+    const g = geo();
     const ts = t != null ? t : now();
     const dt = H.last ? Math.min(0.02, Math.max(0, (ts - H.last) / 1000)) : 0;
     H.last = ts;
@@ -547,7 +583,12 @@ const HAND = (() => {
   }
   function setLowered(v){ if(H.lowered === !!v) return; H.lowered = !!v; retarget(); }
   function el(uid){ const o = H.cards.get(uid); return o ? o.el.querySelector(".gcard") : null; }
-  function resize(){ if(H.picker && H.picker.win) CSB.fit(H.picker.win.stage, $("#board")); snapAll(); kick(); }
+  function resize(){
+    const B = H._board || (H._board = $("#board"));
+    if(B){ H.bw = B.clientWidth; H.bh = B.clientHeight; H._resized = false; }
+    if(H.picker && H.picker.win) CSB.fit(H.picker.win.stage, B);
+    snapAll(); kick();
+  }
 
   document.addEventListener("pointerdown", onDown, true);
   document.addEventListener("pointermove", onMove);
@@ -559,6 +600,6 @@ const HAND = (() => {
     P.hidden = !P.hidden; P.el.classList.toggle("peek", P.hidden);
     if(P.win){ const hide = P.win.find("n_btn_hide"); if(hide) for(const e of hide.querySelectorAll(".csb-Text")) e.textContent = P.hidden ? "Show" : "Hide"; }
   }
-  return {sync, retarget, resize, step, setExternalLoop, key, cancel, el, openPicker, closePicker, refreshPicker, togglePeek, setLowered, loadLayout,
+  return {sync, retarget, resize, step, setExternalLoop, key, cancel, el, cardTransform, openPicker, closePicker, refreshPicker, togglePeek, setLowered, loadLayout,
           get picker(){ return H.picker; }, get state(){ return H; }, ST};
 })();
