@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.6";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.6";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.6";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.6";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.6";
-import { runReplaySummary } from "./replay.mjs?v=0.3.6";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.6";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.6";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.7";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.7";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.7";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.7";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.7";
+import { runReplaySummary } from "./replay.mjs?v=0.3.7";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.7";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.7";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -162,6 +162,9 @@ export class GamecoreBridge {
     this.critMode = "random";
     this.immortal = false;
     this._critState = { depth: 0, mode: "random", isPre: false, isEnemyHit: true, recordProbs: false, suppressed: 0, applied: 0, calcStack: [], probByActionId: new Map() };
+    this._compareCrn = null;
+    this._activeStartWt = null;
+    this._activeStartUctx = null;
     this.totalActionBlocks = 0;
     this.result = null;
     this.waveIdx = 0;
@@ -190,7 +193,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.6";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.7";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -319,6 +322,15 @@ export class GamecoreBridge {
     this.text = textMap;
     this.rawStore = rawStore;
     const gameResDB = new BrowserGameResDB(tablesMap, textMap, loadTableSync, totalTableCount);
+    const origDbShuffle = gameResDB.shuffle.bind(gameResDB);
+    gameResDB.shuffle = (battleOrRng, key, arr) => {
+      const crn = this._compareCrn;
+      const activeUctx = this._activeStartUctx || this.uctx;
+      if (!crn || crn.inHook > 0 || battleOrRng !== activeUctx || Number(key) !== 0 || !Array.isArray(arr) || arr.length <= 1) {
+        return origDbShuffle(battleOrRng, key, arr);
+      }
+      return crn.onShuffle(arr, () => origDbShuffle(battleOrRng, key, arr));
+    };
     this.db = gameResDB;
 
     emitProgress("gamecore_vm", `Initializing Build ${this.build} local engine…`);
@@ -542,9 +554,13 @@ export class GamecoreBridge {
         wrappedApply.__cznImmortalWrapped = true;
         SkillEffectProc.prototype.procDamageApply = wrappedApply;
       }
+      const bridgeRefCrn = this;
       const origRandTF = RandomProvider.prototype.randomTFbyProbability;
       if (typeof origRandTF === "function" && !origRandTF.__cznCritWrapped) {
         const wrappedRandTF = function(...args) {
+          const crn = bridgeRefCrn._compareCrn;
+          const activeUctx = bridgeRefCrn._activeStartUctx || bridgeRefCrn.uctx;
+          const trackCrn = Boolean(crn && crn.inHook === 0 && this === activeUctx?.random && Number(args[0]) === 0);
           const top = critState.calcStack.length ? critState.calcStack[critState.calcStack.length - 1] : null;
           if (top && !critState.suppressed) {
             if (critState.recordProbs && !top.isPre && top.isEnemy) {
@@ -554,7 +570,9 @@ export class GamecoreBridge {
             }
             if (top.isEnemy && (critState.mode === "always" || critState.mode === "never")) {
               // Consume the native RNG roll so shared RANDOM_TYPE_BATTLE draws stay locked to `random` mode.
-              origRandTF.apply(this, args);
+              if (trackCrn) crn.inHook++;
+              try { origRandTF.apply(this, args); }
+              finally { if (trackCrn) crn.inHook--; }
               critState.applied++;
               return critState.mode === "always";
             }
@@ -562,11 +580,64 @@ export class GamecoreBridge {
               const rawPct = Number(args[1]);
               return Number.isFinite(rawPct) && rawPct >= 100;
             }
+            if (trackCrn) crn.inHook++;
+            try { return origRandTF.apply(this, args); }
+            finally { if (trackCrn) crn.inHook--; }
+          }
+          if (trackCrn) {
+            const pct = Number(args[1]);
+            if (Number.isFinite(pct) && pct > 0 && pct < 100) crn.onEntropy(`rtf:${Math.round(pct)}`);
+            crn.inHook++;
+            try { return origRandTF.apply(this, args); }
+            finally { crn.inHook--; }
           }
           return origRandTF.apply(this, args);
         };
         wrappedRandTF.__cznCritWrapped = true;
         RandomProvider.prototype.randomTFbyProbability = wrappedRandTF;
+      }
+      const wrapCompareRng = (method, sigFn) => {
+        const orig = RandomProvider.prototype[method];
+        if (typeof orig !== "function" || orig.__cznCompareWrapped) return;
+        const wrapped = function(...args) {
+          const crn = bridgeRefCrn._compareCrn;
+          const activeUctx = bridgeRefCrn._activeStartUctx || bridgeRefCrn.uctx;
+          if (!crn || crn.inHook > 0 || this !== activeUctx?.random || Number(args[0]) !== 0) {
+            return orig.apply(this, args);
+          }
+          const sig = sigFn(args);
+          if (sig) crn.onEntropy(sig);
+          crn.inHook++;
+          try { return orig.apply(this, args); }
+          finally { crn.inHook--; }
+        };
+        wrapped.__cznCompareWrapped = true;
+        RandomProvider.prototype[method] = wrapped;
+      };
+      wrapCompareRng("randRange", (a) => (Number(a[2]) > Number(a[1]) ? `rr:${a[1]}:${a[2]}` : null));
+      wrapCompareRng("randInt", (a) => (Number(a[1]) > 1 ? `ri:${a[1]}` : null));
+      wrapCompareRng("getRandomInt", (a) => (Number(a[2]) > Number(a[1]) ? `gri:${a[1]}:${a[2]}` : null));
+      wrapCompareRng("randFloat", () => "rf");
+      wrapCompareRng("randomArrayMember", (a) => (Array.isArray(a[1]) && a[1].length > 1 ? `ram:${a[1].length}` : null));
+      wrapCompareRng("randomArrayMembers", (a) => (Array.isArray(a[1]) && a[1].length > Number(a[2] || 0) ? `rams:${a[1].length}:${a[2]}` : null));
+      const origRpShuffle = RandomProvider.prototype.shuffleArray;
+      if (typeof origRpShuffle === "function" && !origRpShuffle.__cznCompareWrapped) {
+        const wrappedRpShuffle = function(...args) {
+          const crn = bridgeRefCrn._compareCrn;
+          const activeUctx = bridgeRefCrn._activeStartUctx || bridgeRefCrn.uctx;
+          if (!crn || crn.inHook > 0 || this !== activeUctx?.random || Number(args[0]) !== 0) {
+            return origRpShuffle.apply(this, args);
+          }
+          const arr = args[1];
+          if (Array.isArray(arr) && arr.length > 1) {
+            return crn.onShuffle(arr, () => origRpShuffle.apply(this, args));
+          }
+          crn.inHook++;
+          try { return origRpShuffle.apply(this, args); }
+          finally { crn.inHook--; }
+        };
+        wrappedRpShuffle.__cznCompareWrapped = true;
+        RandomProvider.prototype.shuffleArray = wrappedRpShuffle;
       }
     }
     if (BattleProc?.prototype && typeof BattleProc.prototype.initMonsters === "function" && !BattleProc.prototype.initMonsters.__cznWaveHooked) {
@@ -1070,6 +1141,14 @@ export class GamecoreBridge {
     return this._lbTooltipCsChanges;
   }
 
+  getHiddenDisplayTalents() {
+    if (!this.vm) return null;
+    if (this._hiddenDisplayTalentsVm === this.vm) return this._hiddenDisplayTalents;
+    this._hiddenDisplayTalentsVm = this.vm;
+    this._hiddenDisplayTalents = extractHiddenDisplayTalents(this.vm);
+    return this._hiddenDisplayTalents;
+  }
+
   _procAddCS(csp, wt, targetId, csId, val, opts = {}) {
     const {
       caster_id = targetId,
@@ -1382,7 +1461,9 @@ export class GamecoreBridge {
     const card = entry.skill || entry.card || b.cardMap?.[entry.card_id] || b.cardMap?.[entry.id] || null;
     const resId = String(entry.card_res_id ?? entry.res_id ?? card?.res_id ?? "");
     if (!resId) return { empty: true, blocked: "empty", card_id: "", card_uid: null };
-    const meta = (slot < 3 ? this.spec?.ep_slots?.[slot] : null) || {};
+    const meta = (entry.ui_meta && typeof entry.ui_meta === "object")
+      ? entry.ui_meta
+      : ((slot < 3 ? this.spec?.ep_slots?.[slot] : null) || {});
     const row = this.db.get("card", resId) || {};
     const isPartner = Boolean(entry.isPartner ?? card?.is_partner_skill ?? (String(meta.kind ?? entry.kind ?? "") === "partner"));
     const { blocked } = this._resolveEpEntryState(entry, card, row, meta, isPartner, true);
@@ -1458,6 +1539,8 @@ export class GamecoreBridge {
     if (SEED_TYPE.OUTGAME !== undefined) uctx.random.setSeed(SEED_TYPE.OUTGAME, s + 4);
 
     const wt = await uctx.getWorktable(BattleWorktable);
+    this._activeStartWt = wt;
+    this._activeStartUctx = uctx;
     const bp = BattleProc.getInstance();
     const bsp = BattleStateProc.getInstance();
     const bcp = BattleCardProc.getInstance();
@@ -2109,6 +2192,8 @@ export class GamecoreBridge {
     this._checkResult();
     return skipState ? null : this.getState();
     } finally {
+      this._activeStartWt = null;
+      this._activeStartUctx = null;
       this._skipCardDisplay = prevSkipDisp;
       this._leanClientData = prevLean;
     }
@@ -4339,9 +4424,16 @@ export class GamecoreBridge {
   }
 
   _talentBaseKey(t) {
-    return String(t || "")
-      .replace(/^(TALENT_(?:EXHAUST|REMOVE|RECALL|BIND|UNIQUE_TIPERA|CONNECT|COURSE))_\d.*$/, "$1")
-      .replace(/^TALENT_UNIQUE_OLGA[12]?$/, "TALENT_UNIQUE_OLGA");
+    const raw = String(t || "");
+    const m = /^(TALENT_[A-Z0-9_]+?)_\d+(?:_\d+(?:_.*)?)?$/.exec(raw);
+    const s = m ? m[1] : raw;
+    if (!s || !this.db) return s;
+    const hasEntry = (k) => Boolean(this.db.get("tooltip", k) || this.db.getKrText?.(k));
+    if (!hasEntry(s) && /\d+$/.test(s)) {
+      const parent = s.replace(/\d+$/, "");
+      if (parent && hasEntry(parent)) return parent;
+    }
+    return s;
   }
 
   _mergedRawTalents(c) {
@@ -5996,9 +6088,9 @@ export class GamecoreBridge {
       "_csNameCache", "_waveCompByKey", "_synthBattleIds", "_statusListCache",
       "_sepInst", "_cpInst", "_cspInst", "_tooltipCtx", "_tooltipAccessLog",
       "jbinBlobs", "_jbinFiltered", "_jbinPath", "_totalJbinFiles", "jbinArch",
-      "_lbTooltipCsChanges", "_lbTooltipCsChangesVm", "_CardProc", "_maxStress",
+      "_lbTooltipCsChanges", "_lbTooltipCsChangesVm", "_hiddenDisplayTalents", "_hiddenDisplayTalentsVm", "_CardProc", "_maxStress",
       "debug", "expectedBuild", "buildMismatch", "_undoMax", "_undoRecentFull", "_undoKeyframeStride",
-      "_previewCache", "_previewCacheKey",
+      "_previewCache", "_previewCacheKey", "_compareCrn", "_activeStartWt", "_activeStartUctx",
     ]);
     for (const k of Object.keys(this)) {
       if (skip.has(k)) continue;
@@ -6031,6 +6123,9 @@ export class GamecoreBridge {
       if (k === "_critStateSnap") continue;
       this[k] = v;
     }
+    this._compareCrn = null;
+    this._activeStartWt = null;
+    this._activeStartUctx = null;
     if (this._previewCache) this._previewCache.clear();
     this._previewCacheKey = "";
     if (this._critState && cs) {

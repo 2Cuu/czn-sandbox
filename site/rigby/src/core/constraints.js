@@ -2,8 +2,8 @@
 // Spine 3.8 transform and path constraints: compiled from `sk.extra`, animated by `anim.extra`,
 // and solved on a Pose's world transforms.
 
-import { wrapDegrees } from './math.js?v=0.3.6';
-import { ease } from './curve.js?v=0.3.6';
+import { wrapDegrees } from './math.js?v=0.3.7';
+import { ease } from './curve.js?v=0.3.7';
 
 const DEG = Math.PI / 180;
 const EPSILON = 1e-5;

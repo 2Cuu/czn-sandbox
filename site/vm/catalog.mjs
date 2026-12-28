@@ -2,7 +2,7 @@
 // Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
 // so manifest.ssra and db/*.db are read once in-memory.
 
-import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.6';
+import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.3.7';
 
 const td = new TextDecoder('utf-8');
 const TEXT_TABLES = {

@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.3.6";
-import { fastClone } from "./vm.mjs?v=0.3.6";
+import { round2, round4 } from "./catalog.mjs?v=0.3.7";
+import { fastClone } from "./vm.mjs?v=0.3.7";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -198,6 +198,237 @@ function classifyAlignment(total, matched, deferred, fillers, synthEnds) {
   return { mode, confidence: ratio >= 0.94 ? "high" : (ratio >= 0.78 ? "medium" : "low"), match_ratio: round4(ratio) };
 }
 
+function getRng0(br) {
+  const r = (br._activeStartUctx || br.uctx)?.random?.userRandoms?.get?.(0);
+  return r ? r.state : null;
+}
+
+function setRng0(br, st) {
+  const r = (br._activeStartUctx || br.uctx)?.random?.userRandoms?.get?.(0);
+  if (r && st != null) r.state = st;
+}
+
+function isCardUidArray(br, arr) {
+  const cm = (br._activeStartWt || br.wt)?.battle?.cardMap;
+  return Boolean(cm && Array.isArray(arr) && arr.length >= 2 && cm[arr[0]] && cm[arr[arr.length - 1]]);
+}
+
+function cardOrderKeys(br, arr) {
+  const cm = (br._activeStartWt || br.wt)?.battle?.cardMap || {};
+  const counts = new Map();
+  return arr.map((uid) => {
+    const c = cm[uid];
+    const owner = c ? (br.charVmToUi.get(Number(c.char_id)) || String(c.char_id)) : "";
+    const base = c ? br._baseCardId(c.res_id) : `u:${uid}`;
+    const root = c ? br._rootCardId(c.res_id) : base;
+    const key = `${owner}|${base}`;
+    const n = (counts.get(key) || 0) + 1;
+    counts.set(key, n);
+    return [key, `${owner}|${root}`];
+  });
+}
+
+function coupleCardArrayInPlace(br, arr, targetOrder) {
+  if (!Array.isArray(targetOrder) || !targetOrder.length || !isCardUidArray(br, arr)) return;
+  const cm = (br._activeStartWt || br.wt)?.battle?.cardMap || {};
+  const exactBuckets = new Map();
+  const rootBuckets = new Map();
+  const used = new Set();
+  for (const uid of arr) {
+    const c = cm[uid];
+    const owner = c ? (br.charVmToUi.get(Number(c.char_id)) || String(c.char_id)) : "";
+    const base = c ? br._baseCardId(c.res_id) : `u:${uid}`;
+    const root = c ? br._rootCardId(c.res_id) : base;
+    const ek = `${owner}|${base}`;
+    const rk = `${owner}|${root}`;
+    let el = exactBuckets.get(ek);
+    if (!el) { el = []; exactBuckets.set(ek, el); }
+    el.push(uid);
+    let rl = rootBuckets.get(rk);
+    if (!rl) { rl = []; rootBuckets.set(rk, rl); }
+    rl.push(uid);
+  }
+  const takeUnused = (list) => {
+    while (list && list.length) {
+      const u = list.shift();
+      if (!used.has(u)) { used.add(u); return u; }
+    }
+    return undefined;
+  };
+  const slots = new Array(targetOrder.length).fill(undefined);
+  // Pass 1: exact owner|baseCardId match (handles identical cards & _lbk/_pot upgrades)
+  for (let i = 0; i < targetOrder.length; i++) {
+    const u = takeUnused(exactBuckets.get(targetOrder[i][0]));
+    if (u !== undefined) slots[i] = u;
+  }
+  // Pass 2: fallback owner|rootCardId match (handles epiphany swaps _rspA vs _rspB)
+  for (let i = 0; i < targetOrder.length; i++) {
+    if (slots[i] !== undefined) continue;
+    const u = takeUnused(rootBuckets.get(targetOrder[i][1]));
+    if (u !== undefined) slots[i] = u;
+  }
+  const out = [];
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i] !== undefined) out.push(slots[i]);
+  }
+  // Append any variant-only extra cards (e.g. extra E6 created cards) in their shuffled order
+  for (const uid of arr) {
+    if (!used.has(uid)) out.push(uid);
+  }
+  if (out.length === arr.length) {
+    for (let i = 0; i < arr.length; i++) arr[i] = out[i];
+  }
+}
+
+function alignEpDeckToBaseline(specCopy, baseEpKeys) {
+  if (!Array.isArray(baseEpKeys) || !baseEpKeys.length) return;
+  const src = Array.isArray(specCopy.ep_deck) && specCopy.ep_deck.length
+    ? specCopy.ep_deck
+    : [...(specCopy.ep_active || specCopy.ep_slots || []).slice(0, 3), ...(specCopy.ep_extra || [])];
+  if (src.length <= 3) return;
+  const used = new Set();
+  const front = [];
+  const keyOf = (e) => (e && !e.empty ? `${String(e.owner || "")}|${String(e.kind || "ego")}` : "");
+  for (const want of baseEpKeys) {
+    if (!want) continue;
+    const idx = src.findIndex((e, i) => !used.has(i) && keyOf(e) === want);
+    if (idx >= 0) { used.add(idx); front.push(src[idx]); }
+  }
+  if (!front.length) return;
+  const rest = [];
+  for (let i = 0; i < src.length; i++) if (!used.has(i)) rest.push(src[i]);
+  const merged = [...front, ...rest];
+  specCopy.ep_deck = merged;
+  specCopy.ep_active = merged.slice(0, 3);
+  specCopy.ep_slots = specCopy.ep_active;
+  specCopy.ep_extra = merged.slice(3);
+}
+
+function createCrnSession(br, role, baseCrn) {
+  const isRec = role === "record";
+  const shufStates = isRec ? [] : (baseCrn?.shufStates || []);
+  const shufOrders = isRec ? [] : (baseCrn?.shufOrders || []);
+  const stepStart = isRec ? new Map() : (baseCrn?.stepStart || new Map());
+  const stepCalls = isRec ? new Map() : (baseCrn?.stepCalls || new Map());
+  let epActiveKeys = isRec ? null : (baseCrn?.epActiveKeys || null);
+  const sess = {
+    role,
+    inHook: 0,
+    shufIdx: 0,
+    postStartShufIdx: isRec ? 0 : (baseCrn?.postStartShufIdx || 0),
+    curKey: null,
+    stepCursor: 0,
+    captureEpOrder(specObj) {
+      if (!isRec || !specObj) return;
+      const act = Array.isArray(specObj.ep_active) ? specObj.ep_active : (Array.isArray(specObj.ep_slots) ? specObj.ep_slots : []);
+      epActiveKeys = act.slice(0, 3).map((e) => (e && !e.empty ? `${String(e.owner || "")}|${String(e.kind || "ego")}` : ""));
+    },
+    alignEpOrder(specObj) {
+      if (!isRec && epActiveKeys && specObj) alignEpDeckToBaseline(specObj, epActiveKeys);
+    },
+    enterStep(key) {
+      sess.curKey = key;
+      sess.stepCursor = 0;
+      if (isRec) {
+        if (key !== "start") stepStart.set(key, getRng0(br));
+        stepCalls.set(key, []);
+      } else if (key !== "start") {
+        const st = stepStart.get(key);
+        if (st != null) setRng0(br, st);
+      }
+    },
+    leaveStep() {
+      sess.curKey = null;
+      sess.stepCursor = 0;
+    },
+    markPostStart() {
+      if (isRec) sess.postStartShufIdx = sess.shufIdx;
+    },
+    exportStartPart() {
+      return {
+        postStartShufIdx: sess.postStartShufIdx,
+        shufStates: isRec ? shufStates.slice(0, sess.postStartShufIdx) : null,
+        shufOrders: isRec ? shufOrders.slice(0, sess.postStartShufIdx) : null,
+        startState: isRec ? stepStart.get("start") : null,
+        startCalls: isRec && stepCalls.has("start") ? stepCalls.get("start").slice() : null,
+      };
+    },
+    applyStartPart(part) {
+      if (!part) return;
+      if (isRec) {
+        shufStates.length = 0;
+        shufOrders.length = 0;
+        if (Array.isArray(part.shufStates)) shufStates.push(...part.shufStates);
+        if (Array.isArray(part.shufOrders)) shufOrders.push(...part.shufOrders);
+        if (part.startState != null) stepStart.set("start", part.startState);
+        if (Array.isArray(part.startCalls)) stepCalls.set("start", part.startCalls.slice());
+        sess.postStartShufIdx = part.postStartShufIdx || 0;
+      }
+      sess.shufIdx = part.postStartShufIdx || 0;
+    },
+    checkpoint() {
+      return { shufIdx: sess.shufIdx, shufLen: isRec ? shufStates.length : 0 };
+    },
+    rollback(cp, dropKey = null) {
+      if (!cp) return;
+      sess.shufIdx = cp.shufIdx;
+      if (isRec) {
+        shufStates.length = cp.shufLen;
+        shufOrders.length = cp.shufLen;
+        if (dropKey !== null) {
+          stepStart.delete(dropKey);
+          stepCalls.delete(dropKey);
+        }
+      }
+    },
+    onShuffle(arr, runOrig) {
+      const idx = sess.shufIdx++;
+      sess.inHook++;
+      try {
+        if (isRec) {
+          const st = getRng0(br);
+          const res = runOrig();
+          shufStates[idx] = st;
+          shufOrders[idx] = isCardUidArray(br, arr) ? cardOrderKeys(br, arr) : null;
+          return res;
+        }
+        if (idx < shufStates.length) setRng0(br, shufStates[idx]);
+        const res = runOrig();
+        if (idx < shufOrders.length && shufOrders[idx]) {
+          coupleCardArrayInPlace(br, arr, shufOrders[idx]);
+        }
+        return res;
+      } finally {
+        sess.inHook--;
+      }
+    },
+    onEntropy(sig) {
+      if (sess.inHook > 0 || sess.curKey === null) return;
+      const k = sess.curKey;
+      if (isRec) {
+        let list = stepCalls.get(k);
+        if (!list) { list = []; stepCalls.set(k, list); }
+        list.push([sig, getRng0(br)]);
+      } else {
+        const list = stepCalls.get(k);
+        if (!list || !list.length) return;
+        const lim = Math.min(list.length, sess.stepCursor + 5);
+        for (let j = sess.stepCursor; j < lim; j++) {
+          if (list[j][0] === sig) {
+            setRng0(br, list[j][1]);
+            sess.stepCursor = j + 1;
+            return;
+          }
+        }
+      }
+    },
+    exportData() {
+      return isRec ? { postStartShufIdx: sess.postStartShufIdx, shufStates, shufOrders, stepStart, stepCalls, epActiveKeys } : null;
+    },
+  };
+  return sess;
+}
+
 export async function runReplaySummary(spec, actions, opts = {}) {
   const critMode = String(opts.crit_mode || "expected").toLowerCase();
   const infiniteHp = Boolean(opts.infinite_hp);
@@ -207,25 +438,41 @@ export async function runReplaySummary(spec, actions, opts = {}) {
   const origTotal = acts.filter((a) => a && typeof a === "object" && a.type !== "lab_crit").length;
 
   const countValid = (arr) => (Array.isArray(arr) ? arr.reduce((n, x) => n + (x ? 1 : 0), 0) : 0);
-  const hintsForMode = (mode, overrideHints) => {
+  const pickHintBranch = (mode, overrideHints) => {
     const src = overrideHints !== undefined ? overrideHints : rawHints;
-    if (Array.isArray(src)) return src;
-    if (!src || typeof src !== "object") return null;
-    const pref = mode === "always" ? src.always : src.never;
-    const alt = mode === "always" ? src.never : src.always;
-    if (Array.isArray(pref) && Array.isArray(alt)) return countValid(alt) > countValid(pref) ? alt : pref;
-    return Array.isArray(pref) ? pref : (Array.isArray(alt) ? alt : null);
+    if (Array.isArray(src)) return { hints: src, crn: src._crn || null };
+    if (!src || typeof src !== "object") return { hints: null, crn: null };
+    const prefKey = mode === "always" ? "always" : "never";
+    const altKey = mode === "always" ? "never" : "always";
+    const pref = src[prefKey], alt = src[altKey];
+    let chosenKey = prefKey;
+    if (Array.isArray(pref) && Array.isArray(alt)) chosenKey = countValid(alt) > countValid(pref) ? altKey : prefKey;
+    else if (!Array.isArray(pref) && Array.isArray(alt)) chosenKey = altKey;
+    const hints = Array.isArray(src[chosenKey]) ? src[chosenKey] : null;
+    const crnMap = src.crn && typeof src.crn === "object" ? src.crn : null;
+    const crn = crnMap ? (crnMap[chosenKey] || crnMap[prefKey] || crnMap[altKey] || null) : null;
+    return { hints, crn };
   };
+  const hintsForMode = (mode, overrideHints) => pickHintBranch(mode, overrideHints).hints;
 
   const RETRY_WITH_SNAP = Symbol("RETRY_WITH_SNAP");
   const outerSnap = this._snapshotBridgeFields();
   let sharedStartSnap = null;
+  let sharedStartCrn = null;
 
-  const runSingle = async (mode, recordProbs = false, useStepSnap = false, overrideHints = undefined) => {
-    const collecting = collectHints && overrideHints === undefined;
-    const baselineHints = collecting ? null : hintsForMode(mode, overrideHints);
+  const runSingle = async (mode, recordProbs = false, useStepSnap = false, overrideHints = undefined, overrideInfHp = undefined, forceCollect = false) => {
+    const effInfHp = overrideInfHp !== undefined ? Boolean(overrideInfHp) : infiniteHp;
+    const collecting = forceCollect || (collectHints && overrideHints === undefined);
+    const branch = (collectHints && overrideHints === undefined) ? { hints: null, crn: null } : pickHintBranch(mode, overrideHints);
+    const baselineHints = branch.hints;
+    const baseCrn = branch.crn;
     const baseProfile = baselineHints ? buildRotationProfile(baselineHints) : null;
+    const crn = (collecting && !baseCrn) ? createCrnSession(this, "record", null) : (baseCrn ? createCrnSession(this, "apply", baseCrn) : null);
     const specCopy = { ...spec, crit_mode: mode };
+    if (crn) {
+      if (crn.role === "record") crn.captureEpOrder(specCopy);
+      else crn.alignEpOrder(specCopy);
+    }
     const divergences = [];
     const hints = collecting ? new Array(acts.length).fill(null) : null;
     let killTurn = null, actionsRun = 0, origMatched = 0, deferredCount = 0, fillerPlays = 0, synthEnds = 0;
@@ -239,8 +486,12 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       this._critState.applied = 0;
       this._critState.calcStack.length = 0;
     }
-    if (sharedStartSnap) {
+    this._compareCrn = crn;
+    try {
+    if (sharedStartSnap && effInfHp === infiniteHp) {
       this._restorePreviewSnap(sharedStartSnap, true, { restoreWarnings: true });
+      this._compareCrn = crn;
+      if (crn && sharedStartCrn) crn.applyStartPart(sharedStartCrn);
       this.spec = specCopy;
       this.critMode = mode;
       this._undoStack = [];
@@ -256,26 +507,37 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         this._critState.calcStack.length = 0;
       }
     } else {
+      crn?.enterStep("start");
       try {
-        await this.startBattle(specCopy, { _replaying: true, _skipState: true });
-      } catch (startErr) {
-        if (Array.isArray(specCopy.start_picks) && specCopy.start_picks.length) {
-          const { start_picks: _sp, ...retrySpec } = specCopy;
-          await this.startBattle(retrySpec, { _replaying: true, _skipState: true });
-        } else throw startErr;
+        try {
+          await this.startBattle(specCopy, { _replaying: true, _skipState: true });
+        } catch (startErr) {
+          if (Array.isArray(specCopy.start_picks) && specCopy.start_picks.length) {
+            const { start_picks: _sp, ...retrySpec } = specCopy;
+            if (crn) crn.shufIdx = 0;
+            crn?.enterStep("start");
+            await this.startBattle(retrySpec, { _replaying: true, _skipState: true });
+          } else throw startErr;
+        }
+      } finally {
+        crn?.leaveStep();
       }
+      crn?.markPostStart();
       // Reuse Turn-1 post-startBattle state across expected-mode passes whenever startBattle
       // was completely independent of crit_mode (zero crit checks, zero start damage, zero start interrupts).
       if (
         critMode === "expected"
+        && effInfHp === infiniteHp
         && (this._critState?.applied ?? 1) === 0
         && !this._hasPendingInterrupt()
         && !(this.log || []).some((e) => e?.kind === "damage")
       ) {
         try {
           sharedStartSnap = this._capturePreviewSnap({ includeRedo: false });
+          sharedStartCrn = crn ? crn.exportStartPart() : null;
         } catch (_) {
           sharedStartSnap = null;
+          sharedStartCrn = null;
         }
       }
     }
@@ -283,7 +545,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       const { STAT_TYPE } = this.mods;
       const monMetaCache = new Map();
       const cacheAliveMons = () => {
-        if (!infiniteHp || !this.wt?.battle) return;
+        if (!effInfHp || !this.wt?.battle) return;
         const b = this.wt.battle;
         for (const mon of (b.monsters || [])) {
           if (!mon || mon.state === "death" || mon.state === false) continue;
@@ -302,7 +564,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       cacheAliveMons();
 
       const healUnits = () => {
-        if (!infiniteHp || !this.wt?.battle) return;
+        if (!effInfHp || !this.wt?.battle) return;
         cacheAliveMons();
         const b = this.wt.battle;
         const pInfo = b.char?.status?.info;
@@ -341,10 +603,19 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         if (this.result === "lose" || this.result === "win") this.result = null;
       };
 
-      const defaultAutoPick = (pend) => {
+      const defaultAutoPick = (pend, avoidBases = null) => {
         const optsList = Array.isArray(pend?.options) ? pend.options : [];
         if (pend?.kind === "option" || pend?.ui === "option") return [optsList[0]?.uid ?? optsList[0]?.id ?? 0];
-        return optsList.slice(0, Math.max(0, Number(pend?.min ?? pend?.count ?? 0))).map((o) => o?.uid ?? o?.id ?? 0);
+        const need = Math.max(0, Number(pend?.min ?? pend?.count ?? 0));
+        if (!need || !optsList.length) return [];
+        if (!avoidBases || !avoidBases.size) return optsList.slice(0, need).map((o) => o?.uid ?? o?.id ?? 0);
+        const pref = [], rest = [];
+        for (const o of optsList) {
+          const bk = `${String(o?.owner || "")}|${this._baseCardId(o?.card_id || "")}`;
+          if (o?.card_id && avoidBases.has(bk)) rest.push(o);
+          else pref.push(o);
+        }
+        return [...pref, ...rest].slice(0, need).map((o) => o?.uid ?? o?.id ?? 0);
       };
 
       const sampleCrits = () => {
@@ -358,9 +629,15 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         }
       };
 
-      const remapOnePick = (pend, rawPick, hintPick) => {
+      const remapOnePick = (pend, rawPick, hintPick, avoidBases = null) => {
         const optsList = Array.isArray(pend?.options) ? pend.options : [];
-        if (pend?.kind === "option" || pend?.ui === "option" || !optsList.length) return rawPick;
+        if (!optsList.length) return rawPick;
+        if (pend?.kind === "option" || pend?.ui === "option") {
+          const arr = Array.isArray(rawPick) ? rawPick : (rawPick != null ? [rawPick] : []);
+          const valid = new Set(optsList.map((o) => String(o?.uid ?? o?.id ?? "")));
+          if (arr.length && arr.every((x) => valid.has(String(x)))) return rawPick;
+          return [optsList[0]?.uid ?? optsList[0]?.id ?? 0];
+        }
         const availByUid = new Map(), availCards = [];
         for (const o of optsList) {
           const oUid = Number(o?.uid ?? o?.id ?? NaN);
@@ -384,20 +661,47 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           if (alt) { mapped.push(alt.uid); used.add(alt.uid); }
         }
         const minNeed = Math.max(0, Number(pend?.min ?? pend?.count ?? 0));
+        const maxCap = Number(pend?.max ?? 0);
+        const wantNeed = Math.max(minNeed, Math.min(arr.length, availCards.length));
+        const targetNeed = maxCap > 0 ? Math.min(wantNeed, maxCap) : wantNeed;
+        if (mapped.length < targetNeed && avoidBases && avoidBases.size) {
+          for (const cv of availCards) {
+            if (mapped.length >= targetNeed) break;
+            if (used.has(cv.uid)) continue;
+            if (avoidBases.has(`${cv.owner}|${this._baseCardId(cv.card_id)}`)) continue;
+            mapped.push(cv.uid); used.add(cv.uid);
+          }
+        }
         for (const cv of availCards) {
-          if (mapped.length >= minNeed) break;
+          if (mapped.length >= targetNeed) break;
           if (!used.has(cv.uid)) { mapped.push(cv.uid); used.add(cv.uid); }
         }
         return mapped;
       };
 
       const fixTarget = (actCopy) => {
-        if (actCopy.target == null || actCopy.target === "" || !["play", "ego", "lab_cs"].includes(actCopy.type)) return;
-        const tStr = String(actCopy.target);
-        if (tStr === "party" || this.charUiToVm?.has(tStr) || /^c\d+(?:_\d+)?$/.test(tStr)) return;
-        const vmMonId = this.monUiToVm.get(tStr);
-        const monObj = vmMonId != null ? (this.wt.battle.monsters || []).find((m) => m && Number(m.id) === Number(vmMonId)) : null;
-        if (monObj && this._isMonAlive(monObj)) return;
+        if (!["play", "ego", "lab_cs"].includes(actCopy.type)) return;
+        const tStr = actCopy.target != null ? String(actCopy.target) : "";
+        let needMon = false;
+        if (actCopy.type === "play" && actCopy.uid != null) {
+          const cObj = this.wt.battle.cardMap?.[Number(actCopy.uid)];
+          needMon = Boolean(this._needsMonsterTarget?.((cObj ? this.db?.get?.("card", cObj.res_id) : null)?.target_for_ui));
+        } else if (actCopy.type === "ego") {
+          const es = this._replayEgoSlotCheck
+            ? this._replayEgoSlotCheck(Number(actCopy.slot))
+            : this._epStateView?.().slots?.[Number(actCopy.slot)];
+          needMon = Boolean(this._needsMonsterTarget?.((es?.card_id ? this.db?.get?.("card", es.card_id) : null)?.target_for_ui));
+        }
+        const isAllyTgt = tStr === "party" || this.charUiToVm?.has(tStr) || /^c\d+(?:_\d+)?$/.test(tStr);
+        if (!tStr) {
+          if (!needMon) return;
+        } else if (isAllyTgt) {
+          if (!needMon) return;
+        } else {
+          const vmMonId = this.monUiToVm.get(tStr);
+          const monObj = vmMonId != null ? (this.wt.battle.monsters || []).find((m) => m && Number(m.id) === Number(vmMonId)) : null;
+          if (monObj && this._isMonAlive(monObj)) return;
+        }
         let defVm = -1;
         if (actCopy.type === "play" && actCopy.uid != null) {
           const cid = Number(actCopy.uid), cObj = this.wt.battle.cardMap?.[cid];
@@ -499,17 +803,24 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       const pushPick = (p) => this.performAction({ ...this.pendingAction, picks: [...(this.pendingAction?.picks || []), p] }, { _replaying: true, _skipState: true });
 
       // Auto-resolve any mandatory start_pick unlocked in variant (e.g. Adelheid E0->E6)
-      for (let g = 0; this._hasPendingInterrupt() && g < 4; g++) {
-        const autoPick = defaultAutoPick(this._extractPending());
-        try { await pushPick(autoPick); }
-        catch (_) { this.pendingAction = null; break; }
-        divergences.push({ index: -1, step: 0, action: "start_pick", card: "Battle Start", reason: `Start-of-battle choice opened (auto-picked ${autoPick.length})` });
+      if (this._hasPendingInterrupt()) {
+        crn?.enterStep("start_pick");
+        try {
+          for (let g = 0; this._hasPendingInterrupt() && g < 4; g++) {
+            const autoPick = defaultAutoPick(this._extractPending());
+            try { await pushPick(autoPick); }
+            catch (_) { this.pendingAction = null; break; }
+            divergences.push({ index: -1, step: 0, action: "start_pick", card: "Battle Start", reason: `Start-of-battle choice opened (auto-picked ${autoPick.length})` });
+          }
+        } finally {
+          crn?.leaveStep();
+        }
       }
       captureDamageStep("start", 0);
       sampleCrits();
       healUnits();
 
-      const execOne = async (actCopy, stepKey, { origIdx = -1, bHint = null, stepLabel = "", avoidDeath = false, isFiller = false, chosenView = null, egoInfo = null, handViews = null } = {}) => {
+      const execOne = async (actCopy, stepKey, { origIdx = -1, bHint = null, stepLabel = "", avoidDeath = false, isFiller = false, chosenView = null, egoInfo = null, handViews = null, avoidBases = null } = {}) => {
         fixTarget(actCopy);
         const turnBefore = Number(this.wt?.battle?.turn || 1);
         const apBefore = Number(this.wt?.battle?.energy ?? 0);
@@ -518,8 +829,12 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         const logStart = (this.log || []).length;
         const needRollback = actCopy.type === "play" || actCopy.type === "ego" || actCopy.type === "end";
         let preSnap = null;
+        let preCrn = null;
         if ((useStepSnap || isFiller) && needRollback) {
-          try { preSnap = this._capturePreviewSnap(); } catch (_) {}
+          try {
+            preSnap = this._capturePreviewSnap();
+            if (crn) preCrn = crn.checkpoint();
+          } catch (_) {}
         }
 
         const stepHint = collecting ? { type: actCopy.type, turnBefore } : null;
@@ -534,9 +849,11 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         }
 
         const origPicks = Array.isArray(actCopy.picks) && actCopy.picks.length ? actCopy.picks : null;
+        const useCrnStep = Boolean(crn && origIdx >= 0 && !isFiller);
         let stepMutated = false;
+        if (useCrnStep) crn.enterStep(origIdx);
         try {
-          if (origPicks && (collecting || bHint?.picks?.length)) {
+          if (origPicks) {
             const { picks: _omit, ...firstAct } = actCopy;
             await this.performAction(firstAct, { _replaying: true, _skipState: true });
             stepMutated = true;
@@ -553,7 +870,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
                   : null);
                 await pushPick(rawP);
               } else {
-                await pushPick(remapOnePick(pend, rawP, bHint.picks[pc]));
+                await pushPick(remapOnePick(pend, rawP, bHint?.picks?.[pc] ?? null, avoidBases));
               }
             }
             if (stepHint && pickHints) stepHint.picks = pickHints;
@@ -563,20 +880,25 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           }
 
           for (let g = 0; this._hasPendingInterrupt() && g < 4; g++) {
-            const autoPick = defaultAutoPick(this._extractPending());
+            const autoPick = defaultAutoPick(this._extractPending(), avoidBases);
             await pushPick(autoPick);
             divergences.push({ index: origIdx, step: origIdx + 1, action: actCopy.type, card: stepLabel, reason: `${stepLabel} opened an extra choice in variant (auto-picked ${autoPick.length})` });
           }
 
           // Party-wipe guard (covers Great Rift too, where HP <= 0 sets result="win")
-          if (avoidDeath && !infiniteHp && isPartyDead(this)) {
+          if (avoidDeath && !effInfHp && isPartyDead(this)) {
             if (!preSnap && !useStepSnap && needRollback) throw RETRY_WITH_SNAP;
-            if (preSnap) { this._restorePreviewSnap(preSnap, false); return { ok: false, fatal: true }; }
+            if (preSnap) {
+              this._restorePreviewSnap(preSnap, false);
+              if (crn && preCrn) crn.rollback(preCrn, useCrnStep ? origIdx : null);
+              return { ok: false, fatal: true };
+            }
           }
 
           const turnAfter = Number(this.wt?.battle?.turn || 1);
           if (isFiller && turnAfter > turnBefore && preSnap) {
             this._restorePreviewSnap(preSnap, false);
+            if (crn && preCrn) crn.rollback(preCrn);
             return { ok: false, endedEarly: true };
           }
 
@@ -604,17 +926,20 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           if (!useStepSnap && !isFiller && needRollback && (stepMutated || !err?._vmUntouched)) throw RETRY_WITH_SNAP;
           if (preSnap) {
             try { this._restorePreviewSnap(preSnap, false); } catch (_) {}
+            if (crn && preCrn) crn.rollback(preCrn, useCrnStep ? origIdx : null);
           } else {
             captureDamageStep(stepKey, logStart);
             if (this._hasPendingInterrupt()) {
-              try { await pushPick(defaultAutoPick(this._extractPending())); } catch (_) { this.pendingAction = null; }
+              try { await pushPick(defaultAutoPick(this._extractPending(), avoidBases)); } catch (_) { this.pendingAction = null; }
             }
           }
           return { ok: false, err };
+        } finally {
+          if (useCrnStep) crn.leaveStep();
         }
       };
 
-      const battleStopped = () => !infiniteHp && (isTrueWin(this) || isPartyDead(this));
+      const battleStopped = () => !effInfHp && (isTrueWin(this) || isPartyDead(this));
 
       if (!baseProfile) {
         for (let i = 0; i < acts.length; i++) {
@@ -650,12 +975,18 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         }
       } else {
         let fillSeq = 0;
+        const carried = [];
+        const consumedFuture = new Set();
+        const isRetainUid = (uid) => {
+          const cObj = this.wt?.battle?.cardMap?.[Number(uid)];
+          return Boolean(cObj && this._cardTalents?.(cObj)?.includes?.("TALENT_RETAIN"));
+        };
         for (let ti = 0; ti < baseProfile.turns.length; ti++) {
           if (battleStopped()) break;
           healUnits();
           const seg = baseProfile.turns[ti];
           const curVmTurn = Number(this.wt?.battle?.turn || 1);
-          const pending = [...seg.items];
+          const pending = seg.items.filter((oi) => !consumedFuture.has(oi));
           const fatalDeferred = new Set(), badFillerUids = new Set();
           const closerAct = seg.closer != null ? acts[seg.closer] : null;
           const closerHint = seg.closer != null ? baselineHints[seg.closer] : null;
@@ -688,7 +1019,18 @@ export async function runReplaySummary(spec, actions, opts = {}) {
               stepLabel = eg.label;
             } else if (tier === "fuzzy") return false;
 
-            const r = await execOne(actCopy, oi, { origIdx: oi, bHint: bh, stepLabel, chosenView, avoidDeath: true });
+            let avoidBases = null;
+            if (pending.length > 1) {
+              avoidBases = new Set();
+              for (let pj = 0; pj < pending.length; pj++) {
+                if (pj === pi) continue;
+                const pOi = pending[pj];
+                const pCid = baselineHints[pOi]?.card_id || acts[pOi]?.card_id || "";
+                const pOwn = baselineHints[pOi]?.owner || acts[pOi]?.owner || "";
+                if (pCid) avoidBases.add(`${pOwn}|${this._baseCardId(pCid)}`);
+              }
+            }
+            const r = await execOne(actCopy, oi, { origIdx: oi, bHint: bh, stepLabel, chosenView, avoidDeath: true, avoidBases });
             if (r.ok) {
               if (pi > 0 || oi < lastPlayedOrig) deferredCount++;
               if (oi > lastPlayedOrig) lastPlayedOrig = oi;
@@ -735,6 +1077,56 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             return cid && hasBaseInZones(this, this._baseCardId(cid), baselineHints[oi]?.owner || acts[oi]?.owner || "", ["deck"]);
           });
 
+          const tryPlayCarried = async (handViews) => {
+            for (let ci = 0; ci < carried.length; ci++) {
+              const ent = carried[ci];
+              const oi = ent.oi;
+              if (fatalDeferred.has(oi)) continue;
+              const a = acts[oi], bh = baselineHints[oi];
+              if (!a || a.type !== "play" || a.uid == null) continue;
+              const cv = findPlayCard(handViews, a, bh, { tier: "strict", isCloser: false });
+              if (!cv) continue;
+              const stepLabel = cv.name || cv.card_id || `Card #${cv.uid}`;
+              const r = await execOne({ ...a, uid: Number(cv.uid) }, oi, { origIdx: oi, bHint: bh, stepLabel, chosenView: cv, avoidDeath: true });
+              if (r.ok) {
+                deferredCount++;
+                origMatched++;
+                carried.splice(ci, 1);
+                fatalDeferred.clear(); badFillerUids.clear();
+                return true;
+              }
+              if (r.fatal) { fatalDeferred.add(oi); continue; }
+            }
+            return false;
+          };
+
+          const tryPlayLookahead = async (handViews) => {
+            if (ti + 1 >= baseProfile.turns.length) return false;
+            const nextSeg = baseProfile.turns[ti + 1];
+            const curAp = Number(this.wt?.battle?.energy ?? 0);
+            const reserveAp = closerIsPlay ? closerCost : 0;
+            for (const oi of nextSeg.items) {
+              if (consumedFuture.has(oi) || fatalDeferred.has(oi)) continue;
+              const a = acts[oi], bh = baselineHints[oi];
+              if (!a || a.type !== "play" || a.uid == null || bh?.endedTurn) continue;
+              const cv = findPlayCard(handViews, a, bh, { tier: "strict", isCloser: false });
+              if (!cv || isRetainUid(cv.uid)) continue;
+              const cCost = Number(cv.cost ?? 0);
+              if (cCost > 0 && curAp - cCost < reserveAp) continue;
+              const stepLabel = cv.name || cv.card_id || `Card #${cv.uid}`;
+              const r = await execOne({ ...a, uid: Number(cv.uid) }, oi, { origIdx: oi, bHint: bh, stepLabel, chosenView: cv, avoidDeath: true });
+              if (r.ok) {
+                deferredCount++;
+                origMatched++;
+                consumedFuture.add(oi);
+                fatalDeferred.clear(); badFillerUids.clear();
+                return true;
+              }
+              if (r.fatal) { fatalDeferred.add(oi); continue; }
+            }
+            return false;
+          };
+
           for (let safety = 0; safety < 90; safety++) {
             if (battleStopped()) break;
             if (Number(this.wt?.battle?.turn || 1) > curVmTurn) { turnEndedEarly = true; break; }
@@ -747,13 +1139,26 @@ export async function runReplaySummary(spec, actions, opts = {}) {
               if (fillerGuard < 6 && hasBuried(true) && await tryFiller(hv, "stall")) { fillerGuard++; continue; }
             }
             if (await tryScan("strict", hv) || await tryScan("fuzzy", hv)) continue;
+            if (carried.length > 0 && await tryPlayCarried(hv)) continue;
             if (fillerGuard < 6 && hasBuried(false) && await tryFiller(hv, "stall")) { fillerGuard++; continue; }
             if (closerIsPlay && unlockGuard < 3 && !findCloser(hv) && await tryFiller(hv, "unlock_closer", closerOwner)) { unlockGuard++; continue; }
+            if (await tryPlayLookahead(hv)) continue;
             break;
           }
 
           for (const oi of pending) {
             const a = acts[oi], bh = baselineHints[oi], cid = bh?.card_id || a?.card_id || "";
+            const own = bh?.owner || a?.owner || "";
+            const canCarry = !fatalDeferred.has(oi)
+              && !turnEndedEarly
+              && ti < baseProfile.turns.length - 1
+              && a?.type === "play"
+              && cid
+              && hasBaseInZones(this, this._baseCardId(cid), own, ["deck", "discard"]);
+            if (canCarry) {
+              carried.push({ oi, fromTurn: seg.turn });
+              continue;
+            }
             const nm = bh?.name || (cid ? (this.db?.getCardNameText?.(cid) || cid) : a?.type || `#${oi + 1}`);
             const reason = fatalDeferred.has(oi) ? `${nm} skipped (would wipe party on T${seg.turn})`
               : (turnEndedEarly ? `${nm} skipped (T${seg.turn} ended early)` : `${nm} unavailable on T${seg.turn}`);
@@ -784,6 +1189,11 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             }
           }
         }
+        for (const ent of carried) {
+          const oi = ent.oi, a = acts[oi], bh = baselineHints[oi], cid = bh?.card_id || a?.card_id || "";
+          const nm = bh?.name || (cid ? (this.db?.getCardNameText?.(cid) || cid) : a?.type || `#${oi + 1}`);
+          divergences.push({ index: oi, step: oi + 1, action: a?.type || "play", card: nm, reason: `${nm} unavailable on T${ent.fromTurn}` });
+        }
       }
 
       const t = this.totals || {};
@@ -804,6 +1214,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         by_turn: { ...(t.by_turn || {}) },
         hits: Number(t.hits || 0),
         crits: Number(t.crits || 0),
+        crit_applied: this._critState?.applied ?? 0,
         kill_turn: killTurn,
         result: isPartyDead(this) ? "lose" : (this.result || null),
         turn: Number(this.wt?.battle?.turn || 1),
@@ -820,34 +1231,80 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         stepHits,
         cardLiveProbAcc,
         hints,
+        crn: (crn && collecting) ? crn.exportData() : null,
       };
+    } finally {
+      this._compareCrn = null;
+    }
   };
-  const runWithRetry = async (mode, recordProbs = false, overrideHints = undefined) => {
-    try { return await runSingle(mode, recordProbs, false, overrideHints); }
+  const runWithRetry = async (mode, recordProbs = false, overrideHints = undefined, overrideInfHp = undefined, forceCollect = false) => {
+    try { return await runSingle(mode, recordProbs, false, overrideHints, overrideInfHp, forceCollect); }
     catch (err) {
-      if (err === RETRY_WITH_SNAP) return await runSingle(mode, recordProbs, true, overrideHints);
+      if (err === RETRY_WITH_SNAP) return await runSingle(mode, recordProbs, true, overrideHints, overrideInfHp, forceCollect);
       throw err;
     }
   };
 
+  const buildInfHpRefOverride = async () => {
+    const refMode = String(spec?.crit_mode || "random").toLowerCase();
+    const ref = await runWithRetry((refMode === "always" || refMode === "never") ? refMode : "random", false, undefined, false, true);
+    if (!ref?.hints) return null;
+    return { never: ref.hints, always: ref.hints, crn: ref.crn ? { never: ref.crn, always: ref.crn } : null };
+  };
+
   try {
     if (critMode !== "expected") {
-      const r = await runWithRetry((critMode === "always" || critMode === "never") ? critMode : "random", true);
-      delete r.stepHits; delete r.cardLiveProbAcc;
+      const effMode = (critMode === "always" || critMode === "never") ? critMode : "random";
+      let r = await runWithRetry(effMode, true);
+      if (collectHints && infiniteHp && r.orig_matched < origTotal) {
+        const refOv = await buildInfHpRefOverride();
+        if (refOv) {
+          const guided = await runWithRetry(effMode, true, refOv);
+          if (guided.orig_matched > r.orig_matched) {
+            r = guided;
+            r.hints = refOv.never;
+            r.crn = refOv.crn?.never || null;
+          }
+        }
+      }
+      if (Array.isArray(r.hints) && r.crn) {
+        Object.defineProperty(r.hints, "_crn", { value: r.crn, enumerable: false, configurable: true });
+      }
+      delete r.stepHits; delete r.cardLiveProbAcc; delete r.crn;
       return r;
     }
 
     let rNev = await runWithRetry("never", true);
+    let infRefOv = null;
+    if (collectHints && infiniteHp && rNev.orig_matched < origTotal) {
+      infRefOv = await buildInfHpRefOverride();
+      if (infRefOv) {
+        const guidedNev = await runWithRetry("never", true, infRefOv);
+        if (guidedNev.orig_matched > rNev.orig_matched) {
+          rNev = guidedNev;
+          rNev.hints = infRefOv.never;
+          rNev.crn = infRefOv.crn?.never || null;
+        }
+      }
+    }
     let rAlw;
-    if (rNev.crit_applied === 0 && rNev.crits === 0 && hintsForMode("never") === hintsForMode("always")) {
+    if (rNev.crit_applied === 0 && rNev.crits === 0 && hintsForMode("never") === hintsForMode("always") && !infRefOv) {
       rAlw = rNev;
     } else {
-      rAlw = await runWithRetry("always", true);
+      rAlw = infRefOv
+        ? await runWithRetry("always", true, infRefOv)
+        : await runWithRetry("always", true);
+      if (infRefOv) {
+        rAlw.hints = infRefOv.always;
+        rAlw.crn = infRefOv.crn?.always || null;
+      }
       if (collectHints && rNev.orig_matched < rAlw.orig_matched && rAlw.hints) {
-        const guided = await runWithRetry("never", true, rAlw.hints);
+        const ov = { never: rAlw.hints, always: rAlw.hints, crn: rAlw.crn ? { never: rAlw.crn, always: rAlw.crn } : null };
+        const guided = await runWithRetry("never", true, ov, undefined, true);
         if (guided.orig_matched > rNev.orig_matched) rNev = guided;
       } else if (collectHints && rAlw.orig_matched < rNev.orig_matched && rNev.hints) {
-        const guided = await runWithRetry("always", true, rNev.hints);
+        const ov = { never: rNev.hints, always: rNev.hints, crn: rNev.crn ? { never: rNev.crn, always: rNev.crn } : null };
+        const guided = await runWithRetry("always", true, ov, undefined, true);
         if (guided.orig_matched > rAlw.orig_matched) rAlw = guided;
       }
     }
@@ -965,9 +1422,14 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       non_crit_damage: rNev.total_damage,
       all_crit_damage: rAlw.total_damage,
       divergences: best.divergences,
-      hints: (rNev.hints || rAlw.hints) ? { never: rNev.hints || null, always: rAlw.hints || null } : null,
+      hints: (rNev.hints || rAlw.hints) ? {
+        never: rNev.hints || null,
+        always: rAlw.hints || null,
+        crn: (rNev.crn || rAlw.crn) ? { never: rNev.crn || null, always: rAlw.crn || null } : null,
+      } : null,
     };
   } finally {
+    this._compareCrn = null;
     this._restoreBridgeFields(outerSnap);
   }
 }

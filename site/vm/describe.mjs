@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.6';
-import { gearStats } from './domain_core.mjs?v=0.3.6';
-import { gFloor, gRound, EGO_RES } from './stages.mjs?v=0.3.6';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.7';
+import { gearStats } from './domain_core.mjs?v=0.3.7';
+import { gFloor, gRound, EGO_RES } from './stages.mjs?v=0.3.7';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -23,30 +23,29 @@ const COUNTED_TALENTS = {
   TALENT_REMOVE: 'remove_count',
   TALENT_RECALL: 'recall_count',
 };
-const _NUMBERED_TAL = /^(TALENT_(?:EXHAUST|REMOVE|RECALL|CONNECT))_(\d+)$/;
-// Exact hidden-talent filter from native game/tooltip.js #240 (getTalent).
-const HIDDEN_DISPLAY_TALENTS = new Set([
-  'TALENT_NONE',
-  'TALENT_IRREMOVABLE',
-  'TALENT_MOVE_TO_DISCARD',
-  'TALENT_OPTION_SELECT',
-  'TALENT_VALLISTA',
-  'TALENT_POACHER',
-  'TALENT_DEXTERITY_BASE_DMG',
-  'TALENT_DMG_DECREASE_BASE_DMG',
-  'TALENT_RHYTHM',
-  'TALENT_DICE',
-]);
-const TEXT_FALLBACK_TALENTS = new Set(['TALENT_BULLET', 'TALENT_SHADOW', 'TALENT_REPLICATION']);
+const _NUMBERED_TAL = /^(TALENT_[A-Z0-9_]+?)_(\d+)(?:_(\d+)(?:_.*)?)?$/;
 
 function talentBase(t) {
   const m = _NUMBERED_TAL.exec(t || '');
-  return m ? [m[1], Number(m[2])] : [t || '', 0];
+  return m ? [m[1], Number(m[2]), m[3] != null ? Number(m[3]) : null] : [t || '', 0, null];
 }
 function talentBaseKey(t) {
-  return String(t || '')
-    .replace(/^(TALENT_(?:EXHAUST|REMOVE|RECALL|BIND|UNIQUE_TIPERA|CONNECT|COURSE))_\d.*$/, '$1')
-    .replace(/^TALENT_UNIQUE_OLGA[12]?$/, 'TALENT_UNIQUE_OLGA');
+  return talentBase(t)[0];
+}
+function _hasTalentEntry(data, k) {
+  if (!k) return false;
+  if (data.row('tooltip@tooltip', k) || data.row('tooltip', k)) return true;
+  const txt = data.text(k);
+  return Boolean(txt && txt !== '-');
+}
+function resolveTalentKey(data, raw) {
+  const base = talentBaseKey(raw);
+  if (!base || _hasTalentEntry(data, base)) return base;
+  if (/\d+$/.test(base)) {
+    const parent = base.replace(/\d+$/, '');
+    if (parent && _hasTalentEntry(data, parent)) return parent;
+  }
+  return base;
 }
 export function egoCommon(x) { return EGO_COMMON[x || ''] || 'NONE'; }
 export function egoLabel(cat, ego) {
@@ -149,18 +148,18 @@ export class GameData {
   }
   talentTitle(talent) {
     const raw = String(talent || '');
-    const cm = /^TALENT_COURSE_(\d+)$/.exec(raw);
-    if (cm) {
-      const r = this.row('tooltip@tooltip', 'TALENT_COURSE') || this.row('tooltip', 'TALENT_COURSE');
-      const t = r ? this.text(r.title) : '';
-      return t ? t.replaceAll('#course_no#', cm[1]) : `Course ${cm[1]}`;
-    }
-    const key = /^TALENT_UNIQUE_OLGA[12]?$/.test(raw) ? 'TALENT_UNIQUE_OLGA' : raw.replace(/_\d.*$/, '');
+    const [, parsedN] = talentBase(raw);
+    const key = resolveTalentKey(this, raw);
     if (!key || key === 'TALENT_NONE') return '';
     const r = this.row('tooltip@tooltip', key) || this.row('tooltip', key);
-    const t = r ? this.text(r.title) : '';
-    if (t) return t.replace(/\s*\(#.*$/, '');
-    return TEXT_FALLBACK_TALENTS.has(key) ? (this.text(key) || '') : '';
+    let t = r ? this.text(r.title) : '';
+    if (!t) {
+      const fb = this.text(key);
+      t = (fb && fb !== '-') ? fb : '';
+    }
+    if (!t) return '';
+    if (parsedN > 0 && /#course_no#/i.test(t)) return t.replaceAll('#course_no#', String(parsedN));
+    return t.replace(/\s*\(#.*$/, '').trim();
   }
   constVal(key, def = 0) {
     const r = this.row('constant_metagame@constant_meta', key);
@@ -1207,6 +1206,45 @@ export function markup(text, data, calc = null) {
   return t.replaceAll('\u200b', '').trim();
 }
 
+function _resolveTalentToken(tok, card, parsedN, parsedMax) {
+  if (tok === 'course_no') return card.course_no != null ? Number(card.course_no) : (parsedN > 0 ? parsedN : null);
+  if (tok === 'bind_max_count') {
+    const v = card.bind_max ?? parsedMax;
+    return (v != null && Number(v) > 0) ? Number(v) : null;
+  }
+  if (tok === 'bind_count') {
+    const max = card.bind_max ?? parsedMax;
+    const raw = card.bind ?? (parsedN > 0 ? parsedN : (max > 0 ? 1 : null));
+    if (raw == null) return null;
+    return max > 0 ? Math.min(Number(max), Math.max(1, Number(raw))) : Number(raw);
+  }
+  const m = /^([a-z]+)_(count|max_count)$/.exec(tok);
+  if (m) {
+    const grp = card[m[1]];
+    if (grp && typeof grp === 'object') {
+      const v = m[2] === 'max_count' ? grp.max : grp.count;
+      return v != null ? Number(v) : null;
+    }
+    if (m[2] === 'max_count' && parsedN > 0 && Object.prototype.hasOwnProperty.call(card, `${m[1]}_count`)) {
+      return parsedN;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(card, tok) && card[tok] != null && card[tok] !== '') {
+    return Number(card[tok]);
+  }
+  return null;
+}
+
+function _fillTemplate(tpl, resolver) {
+  let ok = true;
+  const out = tpl.replace(/#([a-z0-9_]+)#/gi, (_, tok) => {
+    const v = resolver(tok);
+    if (v == null || !Number.isFinite(v)) { ok = false; return ''; }
+    return fmtNum(v);
+  });
+  return ok ? out.trim() : '';
+}
+
 export function cardTalentEntries(dataOrCat, card, { live = false } = {}) {
   const data = gameDataFor(dataOrCat);
   if (!card || typeof card !== 'object') return [];
@@ -1215,74 +1253,65 @@ export function cardTalentEntries(dataOrCat, card, { live = false } = {}) {
     : (card.card_id ? lst(data.card(card.card_id).talent) : []);
   if (!rawList.length) return [];
 
+  const hidden = data.src?.extras?._hiddenDisplayTalents;
+  const isHidden = (id, base) => {
+    if (!id || id === 'TALENT_NONE') return true;
+    return hidden instanceof Set && (hidden.has(id) || hidden.has(base));
+  };
+
   const addedSet = new Set();
   if (live && Array.isArray(card.extra_talents)) {
-    for (const t of card.extra_talents) if (t) addedSet.add(talentBaseKey(t));
+    for (const t of card.extra_talents) if (t) addedSet.add(resolveTalentKey(data, t));
   }
 
   const out = [];
   const seen = new Set();
   for (const raw of rawList) {
     const id = String(raw || '').trim();
-    if (!id || HIDDEN_DISPLAY_TALENTS.has(id)) continue;
-    const base = talentBaseKey(id);
-    if (HIDDEN_DISPLAY_TALENTS.has(base)) continue;
-    const dedupKey = base === 'TALENT_COURSE' ? id : base;
+    const [, parsedN, parsedMax] = talentBase(id);
+    const key = resolveTalentKey(data, id);
+    if (isHidden(id, key)) continue;
+    const tipRow = data.row('tooltip@tooltip', key) || data.row('tooltip', key);
+    const tipNRow = data.row('tooltip@tooltip', `${key}_N`) || data.row('tooltip', `${key}_N`);
+    const tipTitle = tipRow ? data.text(tipRow.title) : '';
+    const dedupKey = parsedN > 0 && /#[a-z0-9_]+#/i.test(tipTitle) && !tipNRow ? id : key;
     if (seen.has(dedupKey)) continue;
+    const txtTitle = (() => { const v = data.text(key); return (v && v !== '-') ? v : ''; })();
 
     let label = '';
-    if (id === 'TALENT_UNPLAYABLE') {
-      label = data.talentTitle(id) || 'Unactivatable';
-    } else if (base === 'TALENT_EXHAUST' || base === 'TALENT_RECALL' || base === 'TALENT_REMOVE') {
-      const attr = COUNTED_TALENTS[base];
-      const parsedN = talentBase(id)[1];
-      const rawCnt = card[attr];
+    const countAttr = COUNTED_TALENTS[key];
+    if (countAttr && tipNRow) {
+      const rawCnt = card[countAttr];
       const n = (rawCnt !== undefined && rawCnt !== null && rawCnt !== '')
         ? Number(rawCnt) + 1
         : (parsedN > 0 ? parsedN : 1);
-      if (base === 'TALENT_RECALL' && n <= 0) continue;
+      if (key === 'TALENT_RECALL' && n <= 0) continue;
       if (n > 1) {
-        const rn = data.row('tooltip@tooltip', `${base}_N`) || data.row('tooltip', `${base}_N`);
-        const tn = rn ? data.text(rn.title) : '';
-        label = tn ? tn.replaceAll(`#${attr}#`, fmtNum(n)) : `${data.talentTitle(base)} ${fmtNum(n)}`;
+        const tn = data.text(tipNRow.title) || '';
+        label = _fillTemplate(tn, (tok) => (tok === countAttr ? n : _resolveTalentToken(tok, card, parsedN, parsedMax)))
+          || `${tipTitle.replace(/\s*\(#.*$/, '').trim()} ${fmtNum(n)}`;
       } else {
-        label = data.talentTitle(base);
+        label = tipTitle ? tipTitle.replace(/\s*\(#.*$/, '').trim() : txtTitle;
       }
-    } else if (base === 'TALENT_BIND') {
-      const bm = /^TALENT_BIND_(\d+)_(\d+)$/.exec(id);
-      const max = Number(card.bind_max ?? (bm ? bm[2] : 0));
-      const cur = Number(card.bind ?? (bm ? bm[1] : (max > 0 ? 1 : 0)));
-      const bt = data.talentTitle(base) || 'Bind';
-      label = max > 0 ? `${bt} (${fmtNum(Math.min(max, Math.max(1, cur)))}/${fmtNum(max)})` : bt;
-    } else if (base === 'TALENT_UNIQUE_TIPERA') {
-      const tm = /^TALENT_UNIQUE_TIPERA_(\d+)$/.exec(id);
-      const bt = data.talentTitle(base) || 'Form Upgrade';
-      if (card.tipera && Number(card.tipera.max) > 0) {
-        label = `${bt} (${fmtNum(card.tipera.count ?? 0)}/${fmtNum(card.tipera.max)})`;
-      } else if (tm && Number(tm[1]) > 0) {
-        label = `${bt} (0/${fmtNum(Number(tm[1]))})`;
-      } else {
-        label = bt;
-      }
-    } else if (base === 'TALENT_UNIQUE_OLGA') {
-      const bt = data.talentTitle(base) || 'Rapacity';
-      if (card.olga && Number(card.olga.max) > 0) {
-        label = `${bt} (${fmtNum(card.olga.count ?? 0)}/${fmtNum(card.olga.max)})`;
-      } else {
-        label = bt;
-      }
-    } else if (DESIRE_TALENTS.includes(id)) {
-      const bt = data.talentTitle(id) || humanize(id.replace(/^TALENT_/, ''));
-      const n = card.desire?.[id] != null
-        ? Math.trunc(Number(card.desire[id]))
-        : rawList.filter(x => x === id).length;
-      label = n > 1 ? `${bt} ${fmtNum(n)}` : bt;
-    } else if (id === 'TALENT_CONNECT_INFINITE') {
-      label = data.talentTitle(id) || 'Linked ∞';
-    } else if (base === 'TALENT_CONNECT') {
-      label = data.talentTitle(base) || 'Linked';
     } else {
-      label = data.talentTitle(id);
+      const tokenLookup = (tok) => _resolveTalentToken(tok, card, parsedN, parsedMax);
+      // Prefer templated text/tooltip title when all live tokens resolve (Bind, Form Upgrade, Rapacity, Course).
+      const tpl = (txtTitle && txtTitle.includes('#') && _fillTemplate(txtTitle, tokenLookup))
+        || (tipTitle && tipTitle.includes('#') && _fillTemplate(tipTitle, tokenLookup));
+      if (tpl) {
+        label = tpl;
+      } else if (tipTitle) {
+        label = tipTitle.replace(/\s*\(#.*$/, '').trim();
+      } else if (txtTitle) {
+        label = txtTitle.replace(/\s*\(#.*$/, '').trim();
+      }
+      // Desire stacks (from game/tooltip.js #240: append count when > 1).
+      if (label && DESIRE_TALENTS.includes(id)) {
+        const n = card.desire?.[id] != null
+          ? Math.trunc(Number(card.desire[id]))
+          : rawList.filter(x => x === id).length;
+        if (n > 1) label = `${label} ${fmtNum(n)}`;
+      }
     }
 
     label = String(label || '').trim();
@@ -1290,9 +1319,9 @@ export function cardTalentEntries(dataOrCat, card, { live = false } = {}) {
     seen.add(dedupKey);
     out.push({
       id,
-      base,
+      base: key,
       label,
-      added: addedSet.has(base),
+      added: addedSet.has(key),
       ...(id === 'TALENT_UNPLAYABLE' ? { unplayable: true } : {}),
     });
   }

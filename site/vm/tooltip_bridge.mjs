@@ -8,9 +8,9 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.3.6";
-import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.6";
-import { fastClone } from "./vm.mjs?v=0.3.6";
+import { round2 } from "./catalog.mjs?v=0.3.7";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.7";
+import { fastClone } from "./vm.mjs?v=0.3.7";
 
 const _hasOwn = Object.prototype.hasOwnProperty;
 
@@ -251,6 +251,38 @@ export function extractLimitBreakTooltipCsChanges(vm) {
     }
   }
   return null;
+}
+
+/**
+ * Extract the hidden internal card talents directly from `game/tooltip.js` (`getTalent`
+ * closure) in `main.jbin`, so future patches that add/remove hidden talents stay automatic
+ * without hardcoding talent names.
+ */
+export function extractHiddenDisplayTalents(vm) {
+  if (!vm || typeof vm.loadIR !== "function") return null;
+  let ir;
+  try { ir = vm.loadIR("game/tooltip.js"); } catch (_) { return null; }
+  if (!ir || !Array.isArray(ir.fns) || !ir.fns.length) return null;
+  const baseOp = (op) => (typeof op === "string" && op.indexOf(".") !== -1 ? op.replace(/\.(?:Wide|ExtraWide)$/, "") : op);
+  const hidden = new Set();
+  for (const fn of ir.fns) {
+    const ins = fn?.ins || [], cp = fn?.cp || [];
+    if (!cp.some((c) => c && c.t === "str" && c.v === "talentString is undefined:")) continue;
+    for (let i = 0; i + 4 < ins.length; i++) {
+      if (
+        baseOp(ins[i].op) === "GetNamedProperty"
+        && baseOp(ins[i + 1].op) === "TestEqual"
+        && baseOp(ins[i + 2].op) === "JumpIfFalse"
+        && baseOp(ins[i + 3].op) === "LdaUndefined"
+        && baseOp(ins[i + 4].op) === "Return"
+      ) {
+        const name = cp[ins[i].a?.[1]?.[1]]?.v;
+        if (typeof name === "string" && name.startsWith("TALENT_")) hidden.add(name);
+      }
+    }
+    break;
+  }
+  return hidden.size ? hidden : null;
 }
 
 function buildLimitBreakBattleCSChanges(bridge) {
