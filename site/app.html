@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.3.7">
+<meta name="czn-build" content="0.3.8">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.3.7"></script><script src="relay.js?v=0.3.7"></script>
+<script src="browser-setup.js?v=0.3.8"></script><script src="relay.js?v=0.3.8"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.3.7"></script>
-<script src="static/fx.js?v=0.3.7"></script>
-<script src="static/audio.js?v=0.3.7"></script>
-<script src="static/csbui.js?v=0.3.7"></script>
-<script src="static/hand.js?v=0.3.7"></script>
-<script src="static/linkfx.js?v=0.3.7"></script>
-<script src="static/ghud.js?v=0.3.7"></script>
-<script src="static/bxui.js?v=0.3.7"></script>
-<script src="static/teamui.js?v=0.3.7"></script>
-<script src="static/pieceui.js?v=0.3.7"></script>
-<script src="static/potui.js?v=0.3.7"></script>
-<script src="static/deckui.js?v=0.3.7"></script>
-<script src="static/pickui.js?v=0.3.7"></script>
-<script src="static/mobhud.js?v=0.3.7"></script>
-<script src="static/stageui.js?v=0.3.7"></script>
-<script src="static/compare.js?v=0.3.7"></script>
-<script src="static/labui.js?v=0.3.7"></script>
-<script src="static/stage_gl.js?v=0.3.7"></script>
-<script src="static/stage_scene.js?v=0.3.7"></script>
+<script src="static/postfx.js?v=0.3.8"></script>
+<script src="static/fx.js?v=0.3.8"></script>
+<script src="static/audio.js?v=0.3.8"></script>
+<script src="static/csbui.js?v=0.3.8"></script>
+<script src="static/hand.js?v=0.3.8"></script>
+<script src="static/linkfx.js?v=0.3.8"></script>
+<script src="static/ghud.js?v=0.3.8"></script>
+<script src="static/bxui.js?v=0.3.8"></script>
+<script src="static/teamui.js?v=0.3.8"></script>
+<script src="static/pieceui.js?v=0.3.8"></script>
+<script src="static/potui.js?v=0.3.8"></script>
+<script src="static/deckui.js?v=0.3.8"></script>
+<script src="static/pickui.js?v=0.3.8"></script>
+<script src="static/mobhud.js?v=0.3.8"></script>
+<script src="static/stageui.js?v=0.3.8"></script>
+<script src="static/compare.js?v=0.3.8"></script>
+<script src="static/labui.js?v=0.3.8"></script>
+<script src="static/stage_gl.js?v=0.3.8"></script>
+<script src="static/stage_scene.js?v=0.3.8"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.3.7">
+<link rel="stylesheet" href="static/app.css?v=0.3.8">
 </head>
 <body>
 <div id="app">
@@ -45,6 +45,7 @@
     <button class="primary" onclick="newBattle()" title="Start or restart the battle with your current team & stage">New battle</button>
     <button onclick="undo()" title="Undo last action (Ctrl+Z)">Undo</button>
     <button onclick="redo()" title="Redo undone action (Ctrl+Y / Ctrl+Shift+Z)">Redo</button>
+    <button id="rerollEgoBtn" onclick="act({type:'ep_reroll'})" title="Shuffle unused Ego &amp; Partner skills into the 3 visible slots (used skills stay used)">Reroll Ego</button>
     <span id="err" class="h-err" onclick="this.textContent=''" title="Click to dismiss"></span>
     <div class="hdr-right">
       <button id="sidebtn" class="is-open" onclick="toggleSide()" title="Hide or show the side panel (\)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="10" y1="2.5" x2="10" y2="13.5"/></svg><span class="sbl">Panel</span></button>
@@ -121,11 +122,11 @@
         <div class="cmp-top2">
           <div class="cmp-fg">
             <label for="cmpSlot">Combatant</label>
-            <select id="cmpSlot" onchange="updateComparePlaceholders()"></select>
+            <select id="cmpSlot" onchange="onCompareSlotChange()"></select>
           </div>
           <div class="cmp-fg">
             <label for="cmpCrit">Crit model</label>
-            <select id="cmpCrit">
+            <select id="cmpCrit" onchange="onCompareSettingChange()">
               <option value="expected">Expected crit</option>
               <option value="always">Always crit (100%)</option>
               <option value="never">Never crit (0%)</option>
@@ -136,8 +137,13 @@
         <div class="cmp-fg">
           <div class="cmp-ov-hd">
             <label style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)">Quick overrides <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--mut2)">(blank = current)</span></label>
-            <label class="cmp-chk-inline" title="Keep party &amp; enemy HP topped up so fragile variants complete and strong variants do not clip damage on an early kill"><input id="cmpInf" type="checkbox"><span>Inf HP</span></label>
+            <label class="cmp-chk-inline" title="Keep party &amp; enemy HP topped up so fragile variants complete and strong variants do not clip damage on an early kill"><input id="cmpInf" type="checkbox" onchange="onCompareSettingChange()"><span>Inf HP</span></label>
           </div>
+          <div class="cmp-prow">
+            <label for="cmpPartner">Partner</label>
+            <select id="cmpPartner" onchange="onComparePartnerChange()"></select>
+          </div>
+          <div id="cmpPartnerHint" class="cmp-phint" hidden></div>
           <div class="cmp-ov4">
             <label class="mf"><span>Char Lv</span><input id="cmpLv" type="number" min="1" max="80" placeholder="keep"></label>
             <label class="mf"><span>Ego (0–6)</span><input id="cmpLim" type="number" min="0" max="6" placeholder="keep"></label>
@@ -150,9 +156,11 @@
           <button type="button" onclick="runCompareRotation(true)" title="Compare edits made in the Team tab (Fragments, Gear, Decks, Potentials, Partners, Levels) against the active fight">Compare Team Tab</button>
         </div>
         <div class="cmp-acts cmp-acts-sub" style="display:flex">
-          <button type="button" onclick="runSubstatRank()" title="Simulate +1 Legendary max Memory Fragment substat roll (ATK, DEF, Crit, Extra Attack, DoT) for the selected combatant">Rank +1 Substat Rolls</button>
-          <button type="button" onclick="resetCompareInputs()" title="Clear override fields and output">Reset</button>
+          <button type="button" onclick="runSubstatRank()" title="Simulate +1 Legendary max Memory Fragment substat roll (ATK, DEF, Crit, Extra Attack, DoT) for the selected combatant">Rank +1 Substats</button>
+          <button type="button" id="cmpBatchToggle" onclick="toggleCompareBatch()" title="Run Ego sweeps (E0–E6), Partner sweeps, or a custom build queue in one batch">Batch ▾</button>
+          <button type="button" onclick="resetCompareInputs()" title="Clear Quick override fields (keeps comparison history)">Reset</button>
         </div>
+        <div id="cmpBatch" class="cmp-batch" hidden></div>
       </div>
       <div id="cmpOut"></div>
     </div>
@@ -226,7 +234,7 @@
           <input id="labEp" type="number" value="7" min="0" max="7" step="0.5">
           <button onclick="act({type:'ep',ap:+labEp.value})">Set</button>
           <div class="lab-chips">
-            <button onclick="act({type:'ep_reroll'})" title="Reshuffle the ego and partner skills: a random 3 become the visible slots, like at battle start">Reroll</button>
+            <button id="labEpRerollBtn" onclick="act({type:'ep_reroll'})" title="Shuffle unused Ego &amp; Partner skills into the 3 visible slots (used skills stay used)">Reroll</button>
           </div>
         </div>
         <div class="lab-pair">
@@ -294,12 +302,13 @@
           <div>
             <div class="lab-rep-h">
               <h4>Replay JSON</h4>
-              <div style="display:flex;gap:4px">
-                <button onclick="copyReplay(this)">Copy</button>
-                <button onclick="importReplay()" title="Paste a saved Replay JSON to reload its exact config and recorded actions">Import</button>
-              </div>
+              <span id="replayMeta" class="lab-rep-meta mut">0 actions · T1</span>
             </div>
-            <textarea id="replay" readonly></textarea>
+            <div class="lab-rep-acts">
+              <button type="button" onclick="copyReplay(this)" title="Copy current battle Replay JSON">Copy</button>
+              <button type="button" onclick="downloadReplay(this)" title="Download current battle Replay JSON as a .json file">Download .json</button>
+              <button type="button" onclick="openReplayIO('import')" title="View, paste, or open a Replay JSON file">Import / View…</button>
+            </div>
           </div>
         </div>
       </details>
@@ -307,10 +316,23 @@
   </aside>
 </div>
 <dialog id="setup"></dialog>
-<dialog id="ioDlg" style="width:min(720px,95vw)"><div class="bar" style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0" id="setupDlgTitle">Setup</h3><button class="primary" onclick="ioDlg.close()">Close</button></div>
+<dialog id="ioDlg" style="width:min(720px,95vw)" onclick="if(event.target===this)this.close()"><div class="bar" style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0" id="setupDlgTitle">Setup</h3><button class="primary" onclick="ioDlg.close()">Close</button></div>
   <div class="mut" style="font-size:11px;margin:4px 0" id="setupDlgSub"></div>
-  <textarea id="setupText" spellcheck="false" style="width:100%;height:140px;font-family:monospace;font-size:11px"></textarea>
+  <div id="ioExtra" hidden></div>
+  <textarea id="setupText" spellcheck="false" style="width:100%;height:150px;font-family:monospace;font-size:11px"></textarea>
   <div class="row" style="gap:6px;margin-top:4px" id="setupDlgBtns"></div><div id="ioMsg" style="font-size:11px;margin-top:4px"></div></dialog>
+<dialog id="cmpMatrixDlg" onclick="if(event.target===this)this.close()">
+  <div class="bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+    <h3 style="margin:0" id="cmpMatrixTitle">Compare Matrix</h3>
+    <div style="display:flex;gap:6px;align-items:center">
+      <span id="cmpMatrixMsg" class="mut" style="font-size:11px"></span>
+      <button type="button" onclick="copyCompareMatrixMd()">Copy Markdown</button>
+      <button type="button" onclick="downloadCompareMatrixCsv()">Download .csv</button>
+      <button type="button" class="primary" onclick="cmpMatrixDlg.close()">Close</button>
+    </div>
+  </div>
+  <div id="cmpMatrixBody" class="cmp-mx-body"></div>
+</dialog>
 <dialog id="pick"><div class="bar"><div id="pickSrc"></div><div class="pick-hd"><h3 id="pickTitle">Choose</h3><div class="pick-subrow"><span id="pickPill" class="pick-pill">0 / 1</span><span id="pickSub"></span></div></div>
   <div class="pick-btns"><button id="pickCancelBtn" onclick="pickCancel()">Cancel</button> <button class="primary" id="pickOk" onclick="pickConfirm()">Confirm</button></div></div>
   <div class="opts" id="pickOpts"></div></dialog>
@@ -334,7 +356,7 @@
   <button class="primary" onclick="potDlg.close()">Done</button></div></div>
   <div id="potBody"><div id="potBoard" class="sx bx">Loading…</div></div></dialog>
 <dialog id="epiDlg"></dialog>
-<dialog id="codeDlg" style="width:min(720px,95vw)"><div class="bar" style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Deck Code</h3><button class="primary" onclick="codeDlg.close()">Close</button></div>
+<dialog id="codeDlg" style="width:min(720px,95vw)" onclick="if(event.target===this)this.close()"><div class="bar" style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Deck Code</h3><button class="primary" onclick="codeDlg.close()">Close</button></div>
   <p class="mut" style="font-size:11px;margin:4px 0">Supports official in-game Build Preset codes and <b>cznmetadecks.com</b> share codes (<code>1.…</code>, including equipment &amp; multi-character teams).</p>
   <h4 style="margin:8px 0 4px">Export</h4>
   <div class="code-tabs" id="codeFmtTabs">
@@ -343,9 +365,9 @@
     <button type="button" class="sx-chip" data-fmt="meta_team" onclick="refreshCodeOut('meta_team')">cznmetadecks (full team)</button>
   </div>
   <textarea id="codeOut" readonly rows="3" style="width:100%;font-family:monospace;font-size:11px"></textarea>
-  <div class="row" style="gap:6px;margin-top:4px"><button onclick="codeCopy()">Copy</button><span id="codeOutMsg" class="mut" style="font-size:11px"></span></div>
+  <div class="row" style="gap:6px;margin-top:4px"><button type="button" onclick="codeCopy()">Copy</button><button type="button" onclick="codeDownload()">Download .txt</button><span id="codeOutMsg" class="mut" style="font-size:11px"></span></div>
   <h4 style="margin:12px 0 4px">Load a code</h4><textarea id="codeIn" rows="3" placeholder="paste an in-game Deck Code or cznmetadecks (1.…) code" style="width:100%;font-family:monospace;font-size:11px"></textarea>
-  <div class="row" style="gap:6px;margin-top:4px"><button class="primary" onclick="codeLoad()">Load code</button></div><div id="codeInMsg" style="font-size:11px;margin-top:4px"></div></dialog>
+  <div class="row" style="gap:6px;margin-top:4px"><button type="button" class="primary" onclick="codeLoad()">Load code</button><button type="button" onclick="codePaste()">Paste</button><button type="button" onclick="codeOpenFile()">Open file…</button></div><div id="codeInMsg" style="font-size:11px;margin-top:4px"></div></dialog>
 <dialog id="poolDlg"></dialog>
 <dialog id="pileDlg"><div class="bar"><div id="pileTabs" class="ptabs"></div><div class="row" style="gap:6px;align-items:center">
   <input id="pileFilter" type="search" placeholder="Filter cards…" oninput="paintPile()"><select id="pileWho" onchange="paintPile()" title="Show one character's cards"></select><button onclick="pileDlg.close()">Close</button></div></div>
@@ -4089,6 +4111,19 @@ function renderEgo(s){
   $("#egobar").querySelectorAll(".p[data-s]").forEach(el => { el.onclick = ev => { ev.stopPropagation(); clickEgo(+el.dataset.s); };
     el.onmouseenter = () => { const e = (S.ep_slots || [])[+el.dataset.s]; PV.hover = e && !e.empty ? {ego: "s" + el.dataset.s, slot: +el.dataset.s, needs_target: e.target, valid_targets: e.valid_targets} : null; updatePV(); };
     el.onmouseleave = () => { PV.hover = null; updatePV(); }; });
+  {
+    const qLen = Array.isArray(s.ep_queue) ? s.ep_queue.length : 0;
+    const canReroll = !s.result && qLen > 0;
+    const tip = s.result
+      ? "Battle ended"
+      : (qLen > 0
+        ? `Shuffle unused Ego & Partner skills (${qLen} in queue) into the 3 visible slots (used skills stay used)`
+        : "No unused Ego / Partner skills left in queue to swap in");
+    for(const id of ["#rerollEgoBtn", "#labEpRerollBtn"]){
+      const b = $(id);
+      if(b){ b.disabled = !canReroll; b.title = tip; }
+    }
+  }
   updatePV();
 }
 // ---------------- damage preview (hover a card / ego skill / aim / End Turn) ----------------
@@ -4573,7 +4608,7 @@ function paintPile(){
 }
 $("#pileDlg").addEventListener("close", () => { hideTip(); document.body.appendChild($("#tip")); $("#pileCards").innerHTML = ""; });
 // team editor
-function LIM(){ return (META && META.limits) || {level: 62, partner_level: 60, friendship: 40}; }
+function LIM(){ return (META && META.limits) || {level: 62, partner_level: 60, friendship: 40, limit: 6, partner_limit: 4}; }
 // B40 (U81): hide / show the side panel; remembered in localStorage czn.side; key "\\"
 function toggleSide(force){
   const hide = force != null ? !!force : !document.body.classList.contains("noside");
@@ -4675,95 +4710,152 @@ const b64u = {
               const u = new Uint8Array(s.length); for(let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
 };
 async function zpipe(u8, Stream){ return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new Stream("deflate-raw"))).arrayBuffer()); }
-async function setupEncode(o){
-  const raw = new TextEncoder().encode(JSON.stringify(o));
-  if(typeof CompressionStream === "undefined") return "CZNS0." + b64u.enc(raw);
-  return "CZNS1." + b64u.enc(await zpipe(raw, CompressionStream));
+async function cznPack(prefix, obj){
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  if(typeof CompressionStream === "undefined") return prefix + "0." + b64u.enc(raw);
+  return prefix + "1." + b64u.enc(await zpipe(raw, CompressionStream));
 }
+async function cznUnpack(prefix, compact){
+  const m = new RegExp(`^${prefix}([01])\\.([A-Za-z0-9_-]+)$`).exec(compact);
+  if(!m) return null;
+  let u8 = b64u.dec(m[2]);
+  if(m[1] === "1"){
+    if(typeof DecompressionStream === "undefined") throw new Error("this browser cannot unpack codes; paste JSON instead");
+    u8 = await zpipe(u8, DecompressionStream);
+  }
+  return JSON.parse(new TextDecoder().decode(u8));
+}
+const setupEncode = o => cznPack("CZNS", o);
 async function setupDecode(text){
   text = (text || "").trim();
   if(!text) throw new Error("paste a setup code or JSON first");
   if(text[0] === "{" || text[0] === "[") return setupNormalize(JSON.parse(text));
-  const m = /^CZNS([01])\.([A-Za-z0-9_-]+)$/.exec(text.replace(/\s+/g, ""));
-  if(!m) throw new Error("not a setup code (it should start with CZNS1.)");
-  let u8 = b64u.dec(m[2]);
-  if(m[1] === "1"){ if(typeof DecompressionStream === "undefined") throw new Error("this browser cannot unpack codes; paste the JSON instead"); u8 = await zpipe(u8, DecompressionStream); }
-  return setupNormalize(JSON.parse(new TextDecoder().decode(u8)));
+  const obj = await cznUnpack("CZNS", text.replace(/\s+/g, ""));
+  if(!obj) throw new Error("not a setup code (it should start with CZNS1.)");
+  return setupNormalize(obj);
+}
+const _charNameOf = id => ((META && META.chars || []).find(c => c.id === String(id)) || {}).name || String(id || "");
+const _slugOf = s => String(s || "unit").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "unit";
+function ioDownloadText(text, filename, mime = "application/json;charset=utf-8"){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([String(text ?? "")], {type: mime}));
+  a.download = filename; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function _ioSetMsg(el, text, color = ""){ if(el){ el.style.color = color; el.textContent = text; } }
+async function ioCopyFrom(taEl, msgEl, okMsg = "Copied."){
+  const txt = typeof taEl === "string" ? taEl : (taEl ? taEl.value : "");
+  let ok = false;
+  try{ await _copyTextToClipboard(txt); ok = true; }catch(_){}
+  if(!ok && taEl && typeof taEl.select === "function") taEl.select();
+  _ioSetMsg(msgEl, ok ? okMsg : "Selected — press Ctrl+C if it did not copy.", ok ? "#87e0a8" : "");
+  return ok;
+}
+async function ioPasteInto(taEl, msgEl){
+  if(!taEl) return false;
+  try{
+    if(navigator.clipboard && typeof navigator.clipboard.readText === "function"){
+      const txt = await navigator.clipboard.readText();
+      if(txt){ taEl.value = txt; _ioSetMsg(msgEl, "Pasted from clipboard.", "#87e0a8"); return true; }
+      _ioSetMsg(msgEl, "Clipboard is empty."); taEl.focus(); return false;
+    }
+  }catch(_){}
+  taEl.focus(); if(taEl.value) taEl.select();
+  _ioSetMsg(msgEl, "Clipboard access blocked — press Ctrl+V to paste.");
+  return false;
+}
+function ioPickFile(accept, onText){
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = accept || ".json,.txt,application/json,text/plain";
+  inp.onchange = async () => { const f = inp.files && inp.files[0]; if(f && onText) await onText(await f.text(), f.name); };
+  inp.click();
+}
+function _ioOpen({title, sub = "", extra = "", value = "", placeholder = "", readOnly = false, btns = "", select = false, focus = false}){
+  $("#setupDlgTitle").textContent = title;
+  $("#setupDlgSub").textContent = sub;
+  const ex = $("#ioExtra"); if(ex){ ex.innerHTML = extra; ex.hidden = !extra; }
+  const ta = $("#setupText");
+  ta.readOnly = !!readOnly; ta.placeholder = placeholder; ta.value = value;
+  $("#setupDlgBtns").innerHTML = btns;
+  _ioSetMsg($("#ioMsg"), "");
+  if(!ioDlg.open) ioDlg.showModal();
+  if(select) ta.select(); else if(focus) ta.focus();
 }
 let _setupExpFmt = "czns", _setupExpSeq = 0;
 async function setupExport(fmt){
-  const seq = ++_setupExpSeq;
+  const seq = ++_setupExpSeq, o = setupNow();
   _setupExpFmt = fmt === "metadecks" ? "metadecks" : "czns";
-  const o = setupNow();
-  $("#setupDlgTitle").textContent = "Export setup";
-  $("#setupText").readOnly = true; $("#ioMsg").textContent = "";
-  $("#setupDlgBtns").innerHTML = `<button class="primary" onclick="setupCopy()">Copy code</button>`
-    + `<button type="button" class="sx-chip ${_setupExpFmt === "czns" ? "on" : ""}" onclick="setupExport('czns')">Sandbox (CZNS1)</button>`
-    + `<button type="button" class="sx-chip ${_setupExpFmt === "metadecks" ? "on" : ""}" onclick="setupExport('metadecks')">cznmetadecks (1.…)</button>`
-    + `<button onclick="setupDownload()">Download .json</button>`;
-  if(!ioDlg.open) ioDlg.showModal();
-  if(_setupExpFmt === "metadecks"){
-    $("#setupText").value = "…";
-    $("#setupDlgSub").textContent = `${o.team.length} combatant(s) in cznmetadecks.com format (1.…): decks, epiphanies, ego limit, and equipment.`;
+  const isMeta = _setupExpFmt === "metadecks";
+  _ioOpen({
+    title: "Export setup", readOnly: true, value: isMeta ? "…" : "",
+    sub: isMeta
+      ? `${o.team.length} combatant(s) in cznmetadecks.com format (1.…): decks, epiphanies, ego limit, and equipment.`
+      : `${o.team.length} combatant(s) with levels, partners, decks + epiphanies, fragments, gear and potentials, plus stage, seed and options. Share the code, or download it as a file.`,
+    btns: `<button type="button" class="primary" onclick="setupCopy()">Copy code</button>`
+      + `<button type="button" class="sx-chip ${!isMeta ? "on" : ""}" onclick="setupExport('czns')">Sandbox (CZNS1)</button>`
+      + `<button type="button" class="sx-chip ${isMeta ? "on" : ""}" onclick="setupExport('metadecks')">cznmetadecks (1.…)</button>`
+      + `<button type="button" onclick="setupDownload()">Download ${isMeta ? ".txt" : ".json"}</button>`,
+  });
+  if(isMeta){
     const r = await fetch("api/builder/metadecks/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({team: o.team})});
     const j = await r.json().catch(() => ({error: "server error"}));
     if(seq !== _setupExpSeq) return;
-    if(!r.ok || j.error){ $("#setupText").value = ""; $("#ioMsg").style.color = "#ff8080"; $("#ioMsg").textContent = j.error || "export failed"; return; }
+    if(!r.ok || j.error){ $("#setupText").value = ""; _ioSetMsg($("#ioMsg"), j.error || "export failed", "#ff8080"); return; }
     $("#setupText").value = j.code || "";
-    $("#ioMsg").style.color = "";
-    $("#ioMsg").textContent = j.omitted && j.omitted.length ? `Note: cznmetadecks codes omit ${j.omitted.join(", ")} — use Sandbox (CZNS1) for full setup.` : "";
+    _ioSetMsg($("#ioMsg"), j.omitted && j.omitted.length ? `Note: cznmetadecks codes omit ${j.omitted.join(", ")} — use Sandbox (CZNS1) for full setup.` : "");
     $("#setupText").select();
     return;
   }
   const code = await setupEncode(o);
   if(seq !== _setupExpSeq) return;
-  $("#setupDlgSub").textContent = `${o.team.length} combatant(s) with levels, partners, decks + epiphanies, fragments, gear and potentials, plus stage, seed and options. Share the code, or download it as a file.`;
-  $("#setupText").value = code; $("#ioMsg").style.color = ""; $("#setupText").select();
+  $("#setupText").value = code; $("#setupText").select();
 }
-async function setupCopy(){
-  try{ await navigator.clipboard.writeText($("#setupText").value); $("#ioMsg").textContent = "Copied."; }
-  catch(_){ $("#setupText").select(); document.execCommand && document.execCommand("copy"); $("#ioMsg").textContent = "Selected — press Ctrl+C if it did not copy."; }
-}
+const setupCopy = () => ioCopyFrom($("#setupText"), $("#ioMsg"), "Copied.");
 function setupDownload(){
-  const blob = new Blob([JSON.stringify(setupNow(), null, 1)], {type: "application/json"});
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  a.download = `czn-setup-${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  const stamp = new Date().toISOString().slice(0, 10);
+  if(_setupExpFmt === "metadecks"){
+    const val = ($("#setupText").value || "").trim(); if(!val) return;
+    ioDownloadText(val + "\n", `czn-metadecks-${stamp}.txt`, "text/plain;charset=utf-8");
+    _ioSetMsg($("#ioMsg"), "Downloaded .txt.", "#87e0a8");
+  } else {
+    ioDownloadText(JSON.stringify(setupNow(), null, 1), `czn-setup-${stamp}.json`);
+    _ioSetMsg($("#ioMsg"), "Downloaded .json.", "#87e0a8");
+  }
 }
 function _metaBuildToMember(b, prevTeam){
   const match = (prevTeam || []).find(x => x && String(x.char_id) === String(b.char_id));
-  const out = match ? JSON.parse(JSON.stringify(match)) : {char_id: String(b.char_id), level: 60, friendship: 1, partner: null};
+  const defPot = (typeof TEAMUI !== "undefined" && TEAMUI.defaultPotential) ? TEAMUI.defaultPotential(b.char_id) : {};
+  const defLim = (typeof TEAMUI !== "undefined" && TEAMUI.defaultCharLimit) ? TEAMUI.defaultCharLimit(b.char_id) : 0;
+  const out = match ? JSON.parse(JSON.stringify(match)) : {char_id: String(b.char_id), level: 60, friendship: 1, limit: defLim, partner: null, potential: defPot};
   out.char_id = String(b.char_id);
-  out.limit = Number.isFinite(+b.limit) ? Math.max(0, Math.min(6, Math.trunc(+b.limit))) : (out.limit | 0);
-  out.cards = b.cards || [];
-  out.gear = b.gear || [];
+  const maxLim = LIM().limit ?? 6;
+  out.limit = (b.limit != null && Number.isFinite(+b.limit)) ? Math.max(0, Math.min(maxLim, Math.trunc(+b.limit))) : (match ? (out.limit | 0) : defLim);
+  out.cards = b.cards || []; out.gear = b.gear || [];
   delete out.deck; delete out.copies;
   return out;
 }
 function _applyMetaTeam(builds){
-  const prev = Array.isArray(team) ? team.slice() : [];
-  const used = new Set();
-  const next = builds.slice(0, 3).map(b => {
+  const prev = Array.isArray(team) ? team.slice() : [], used = new Set();
+  team = builds.slice(0, 3).map(b => {
     const mIdx = prev.findIndex((x, k) => !used.has(k) && x && String(x.char_id) === String(b.char_id));
     if(mIdx >= 0) used.add(mIdx);
     return _metaBuildToMember(b, mIdx >= 0 ? [prev[mIdx]] : []);
   });
-  team = next;
   renderSlots(); setupSave();
 }
 function setupImportOpen(){
-  $("#setupDlgTitle").textContent = "Import setup";
-  $("#setupDlgSub").textContent = "Paste a setup code (CZNS1.…), a cznmetadecks.com code (1.…), setup JSON or Lab replay text, or open a .json file. Loading starts a new battle with it.";
-  $("#setupText").value = ""; $("#setupText").readOnly = false; $("#ioMsg").textContent = "";
-  $("#setupDlgBtns").innerHTML = `<button class="primary" onclick="setupImport()">Load setup</button><label class="btn" style="cursor:pointer"><input type="file" accept=".json,.txt,application/json" style="display:none" onchange="setupFile(this)"><span style="border:1px solid var(--line);border-radius:6px;padding:3px 8px">Open file…</span></label>`;
-  ioDlg.showModal(); $("#setupText").focus();
+  _ioOpen({
+    title: "Import setup", focus: true,
+    sub: "Paste a setup code (CZNS1.…), a cznmetadecks.com code (1.…), setup JSON or Lab replay text, or open a file. Loading starts a new battle with it.",
+    placeholder: "Paste CZNS1.… code, cznmetadecks (1.…) code, or JSON",
+    btns: `<button type="button" class="primary" onclick="setupImport()">Load setup</button>`
+      + `<button type="button" onclick="ioPasteInto($('#setupText'), $('#ioMsg'))">Paste</button>`
+      + `<button type="button" onclick="ioPickFile('.json,.txt,application/json,text/plain', async t => { $('#setupText').value = t; await setupImport(); })">Open file…</button>`,
+  });
 }
-async function setupFile(inp){ const f = inp.files && inp.files[0]; try{ if(f){ $("#setupText").value = await f.text(); await setupImport(); } }finally{ if(inp) inp.value = ""; } }
 async function setupImport(){
-  const msg = $("#ioMsg");
   try{
-    const raw = ($("#setupText").value || "").trim();
-    const compact = raw.replace(/\s+/g, "");
+    const raw = ($("#setupText").value || "").trim(), compact = raw.replace(/\s+/g, "");
     if(/^\d+\.[A-Za-z0-9+/_-]+=*$/.test(compact)){
       const r = await fetch("api/builder/metadecks/import", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({code: raw})});
       const j = await r.json().catch(() => ({error: "server error"}));
@@ -4771,15 +4863,190 @@ async function setupImport(){
       if(!Array.isArray(j.builds) || !j.builds.length) throw new Error("no builds found in cznmetadecks code");
       _applyMetaTeam(j.builds);
       const preEl = $("#preset"); if(preEl && preEl.checked){ preEl.checked = false; setupSave(); }
-      ioDlg.close();
-      await newBattle(true);
-      return;
+      ioDlg.close(); await newBattle(true); return;
     }
     const o = await setupDecode(raw);
     if(o && o.node && !isNodeKnown(o.node) && typeof ensureMeta === "function") await ensureMeta();
-    setupApply(o); setupSave(); ioDlg.close();
-    await newBattle(true);
-  }catch(e){ msg.style.color = "#ff8080"; msg.textContent = "Could not load: " + (e && e.message || e); }
+    setupApply(o); setupSave(); ioDlg.close(); await newBattle(true);
+  }catch(e){ _ioSetMsg($("#ioMsg"), "Could not load: " + (e && e.message || e), "#ff8080"); }
+}
+
+// ---- Memory Fragments Import / Export (shared #ioDlg) ----
+const fragEncode = frags => cznPack("CZNF", {kind: "czn-sandbox-fragments", v: 1, fragments: frags || []});
+function normalizeImportedFragments(rawList){
+  if(!Array.isArray(rawList)) throw new Error("expected a fragments list");
+  const F = GEAR.meta && GEAR.meta.fragments;
+  if(!F) throw new Error("fragment metadata not loaded");
+  const setIds = new Set((F.sets || []).map(s => s.id)), rarIds = new Set((F.rarities || []).map(r => r.id));
+  const subMap = new Map((F.subs || []).map(o => [o.stat, o])), st = F.setting || {mains: {}, sets: []};
+  const defSet = (st.sets && st.sets[0] && st.sets[0][0]) || (F.sets[0] && F.sets[0].id) || "";
+  const near = (list, v) => list.reduce((b, a) => Math.abs(a - v) < Math.abs(b - v) ? a : b, list[0]);
+  const bySlot = new Map(), notes = [];
+  for(const raw of rawList){
+    if(!raw || typeof raw !== "object") continue;
+    const slot = Math.trunc(Number(raw.slot));
+    if(!(slot >= 1 && slot <= 6)){ notes.push(`skipped invalid slot ${raw.slot}`); continue; }
+    if(bySlot.has(slot)) notes.push(`duplicate slot ${slot} (kept latest)`);
+    let rarity = String(raw.rarity || "legend").toLowerCase();
+    if(!rarIds.has(rarity)){ notes.push(`slot ${slot}: unknown rarity → legend`); rarity = "legend"; }
+    const mx = maxLv(rarity);
+    let level = Number.isFinite(Number(raw.level)) ? Math.round(Number(raw.level)) : mx;
+    if(level < 0 || level > mx){ notes.push(`slot ${slot}: level clamped to 0–${mx}`); level = Math.max(0, Math.min(mx, level)); }
+    let set = String(raw.set || "");
+    if(!setIds.has(set)){ notes.push(`slot ${slot}: unknown set → default`); set = defSet; }
+    const validMains = (F.mains[slot] || []).map(o => o.stat);
+    let main = String(raw.main || "");
+    if(!validMains.includes(main)){
+      main = (st.mains && st.mains[slot] && st.mains[slot][0]) || validMains[0] || "";
+      notes.push(`slot ${slot}: invalid main → ${statLbl(main)}`);
+    }
+    const seenSubs = new Set([main]), subs = [];
+    for(const sx of (Array.isArray(raw.subs) ? raw.subs : [])){
+      if(subs.length >= 4 || !sx || typeof sx !== "object") continue;
+      const k = String(sx.stat || ""), o = subMap.get(k);
+      if(!o){ if(k) notes.push(`slot ${slot}: skipped unknown substat`); continue; }
+      if(seenSubs.has(k)){ notes.push(`slot ${slot}: skipped duplicate/main substat`); continue; }
+      seenSubs.add(k);
+      const rl = o.rolls[rarity] || [], ul = (o.ups[rarity] && o.ups[rarity].length) ? o.ups[rarity] : rl;
+      if(Array.isArray(sx.rolls) && sx.rolls.length && rl.length){
+        const capped = sx.rolls.slice(0, 1 + level).map((v, idx) => near(idx ? ul : rl, Number(v) || 0));
+        subs.push({stat: k, rolls: capped, value: +capped.reduce((a, b) => a + b, 0).toFixed(4)});
+      } else subs.push({stat: k, value: Number(sx.value) || (rl.length ? Math.max(...rl) : 0)});
+    }
+    const f = {slot, set, rarity, level, main, subs};
+    fragRolls(f); bySlot.set(slot, f);
+  }
+  return {fragments: [...bySlot.values()].sort((a, b) => a.slot - b.slot), notes};
+}
+let _fragIoMode = "export", _fragIoSeq = 0, _fragPendingTeam = null;
+function _fragTeamCopyBar(){
+  const others = (team || []).map((m, idx) => ({m, idx})).filter(x => x.m && x.idx !== GEAR.i);
+  if(!others.length) return "";
+  return `<div class="io-quick"><span class="mut">Quick copy:</span>${others.map(({m, idx}) => {
+    const nm = _charNameOf(m.char_id), cnt = (m.fragments || []).length;
+    return `<button type="button" class="sx-chip" ${cnt ? "" : "disabled"} onclick="fragCopyFromSlot(${idx})" title="${cnt ? `Copy ${cnt} fragment(s) from ${esc(nm)}` : `${esc(nm)} has no fragments`}">Copy from ${esc(nm)} (${cnt}/6)</button>`;
+  }).join("")}</div>`;
+}
+function fragCopyFromSlot(srcIdx){
+  const src = team && team[srcIdx], dst = team && team[GEAR.i];
+  if(!src || !dst || !(src.fragments || []).length) return;
+  const {fragments, notes} = normalizeImportedFragments(JSON.parse(JSON.stringify(src.fragments)));
+  dst.fragments = fragments; gearChanged();
+  if(_fragIoMode !== "import") openFragIO(_fragIoMode);
+  _ioSetMsg($("#ioMsg"), `Copied ${fragments.length} fragment${fragments.length === 1 ? "" : "s"} from ${_charNameOf(src.char_id)}.` + (notes.length ? ` (${notes.join("; ")})` : ""), "#87e0a8");
+}
+async function openFragIO(mode = "export"){
+  const seq = ++_fragIoSeq, m = team && team[GEAR.i]; if(!m) return;
+  _fragIoMode = mode; _fragPendingTeam = null;
+  const nm = _charNameOf(m.char_id), frags = Array.isArray(m.fragments) ? m.fragments : [];
+  const tabs = `<div class="code-tabs">${[["export", "Export (CZNF1)"], ["json", "Export (JSON)"], ["import", "Import"]].map(([k, l]) =>
+    `<button type="button" class="sx-chip ${mode === k ? "on" : ""}" onclick="openFragIO('${k}')">${l}</button>`).join("")}</div>` + _fragTeamCopyBar();
+  if(mode === "import"){
+    _ioOpen({
+      title: `Memory Fragments — ${nm}`, extra: tabs, focus: true,
+      sub: "Paste a Fragment code (CZNF1.…), Fragment JSON, bare fragment array, or full Setup (CZNS1.… / JSON), or open a file.",
+      placeholder: "Paste CZNF1.…, fragment JSON, or full setup…",
+      btns: `<button type="button" class="primary" onclick="fragImportApply()">Apply fragments</button>`
+        + `<button type="button" onclick="ioPasteInto($('#setupText'), $('#ioMsg'))">Paste</button>`
+        + `<button type="button" onclick="ioPickFile('.json,.txt,application/json,text/plain', async t => { $('#setupText').value = t; await fragImportApply(); })">Open file…</button>`,
+    });
+    return;
+  }
+  const isJson = mode === "json";
+  _ioOpen({
+    title: `Memory Fragments — ${nm}`, extra: tabs, readOnly: true, select: isJson,
+    sub: `${frags.length} / 6 fragment slot${frags.length === 1 ? "" : "s"} for ${nm}. Share the code or download as JSON.`,
+    value: isJson ? JSON.stringify({kind: "czn-sandbox-fragments", v: 1, fragments: frags}, null, 2) : "…",
+    btns: `<button type="button" class="primary" onclick="ioCopyFrom($('#setupText'), $('#ioMsg'), 'Copied fragments.')">Copy</button>`
+      + `<button type="button" onclick="fragDownload()">Download .json</button>`,
+  });
+  if(!isJson){
+    const code = await fragEncode(frags);
+    if(seq !== _fragIoSeq) return;
+    $("#setupText").value = code; $("#setupText").select();
+  }
+}
+function fragDownload(){
+  const m = team && team[GEAR.i]; if(!m) return;
+  ioDownloadText(JSON.stringify({kind: "czn-sandbox-fragments", v: 1, fragments: Array.isArray(m.fragments) ? m.fragments : []}, null, 2),
+    `czn-fragments-${_slugOf(_charNameOf(m.char_id))}-${new Date().toISOString().slice(0, 10)}.json`);
+  _ioSetMsg($("#ioMsg"), "Downloaded .json.", "#87e0a8");
+}
+function _applyNormalizedFrags(rawList, sourceNote){
+  const m = team && team[GEAR.i]; if(!m) return;
+  const {fragments, notes} = normalizeImportedFragments(rawList);
+  m.fragments = fragments; gearChanged();
+  const noteStr = [sourceNote, ...notes.slice(0, 6), notes.length > 6 ? `+${notes.length - 6} more` : ""].filter(Boolean).join(" · ");
+  _ioSetMsg($("#ioMsg"), `Applied ${fragments.length} fragment${fragments.length === 1 ? "" : "s"}.` + (noteStr ? ` (${noteStr})` : ""), "#87e0a8");
+}
+function fragPickFromTeam(idx){
+  if(!_fragPendingTeam || !_fragPendingTeam[idx]) return;
+  const mem = _fragPendingTeam[idx]; _fragPendingTeam = null;
+  _applyNormalizedFrags(mem.fragments || [], `from ${_charNameOf(mem.char_id)}`);
+}
+async function fragImportApply(){
+  const msg = $("#ioMsg"), raw = ($("#setupText").value || "").trim();
+  _fragPendingTeam = null;
+  if(!raw){ _ioSetMsg(msg, "Paste a fragment code or JSON first.", "#ff8080"); return; }
+  try{
+    const compact = raw.replace(/\s+/g, "");
+    let obj = (await cznUnpack("CZNF", compact)) || (/^CZNS[01]\./.test(compact) ? await setupDecode(raw) : JSON.parse(raw));
+    obj = _cleanSetupVal(obj);
+    if(Array.isArray(obj)){
+      if(obj.length && obj[0] && "char_id" in obj[0] && !("slot" in obj[0])) obj = {team: obj};
+      else return _applyNormalizedFrags(obj, "");
+    }
+    if(obj && Array.isArray(obj.fragments)) return _applyNormalizedFrags(obj.fragments, "");
+    const teamArr = (obj && Array.isArray(obj.team)) ? obj.team : (obj && obj.config && Array.isArray(obj.config.team) ? obj.config.team : null);
+    if(teamArr){
+      const curCid = String((team && team[GEAR.i] && team[GEAR.i].char_id) || "");
+      const withF = teamArr.filter(x => x && Array.isArray(x.fragments) && x.fragments.length);
+      if(!withF.length) throw new Error("setup contains no Memory Fragments");
+      const pick = withF.find(x => String(x.char_id) === curCid) || (withF.length === 1 ? withF[0] : null);
+      if(pick) return _applyNormalizedFrags(pick.fragments, `from ${_charNameOf(pick.char_id)} in setup`);
+      _fragPendingTeam = withF; msg.style.color = "";
+      msg.innerHTML = `<div>Setup has fragments on ${withF.length} combatants — pick which set to load:</div><div class="code-picks">`
+        + withF.map((x, idx) => `<button type="button" onclick="fragPickFromTeam(${idx})">${esc(_charNameOf(x.char_id))} (${x.fragments.length}/6)</button>`).join("") + `</div>`;
+      return;
+    }
+    throw new Error("unrecognized fragment format (expected CZNF1.…, fragment JSON, or setup)");
+  }catch(e){ _ioSetMsg(msg, "Could not import fragments: " + (e && e.message || e), "#ff8080"); }
+}
+
+// ---- Replay JSON Import / Export (shared #ioDlg) ----
+function openReplayIO(mode = "import"){
+  const isExp = mode === "export", acts = (S && S.replay && Array.isArray(S.replay.actions)) ? S.replay.actions.length : 0;
+  const tabs = `<div class="code-tabs"><button type="button" class="sx-chip ${isExp ? "on" : ""}" onclick="openReplayIO('export')">Export / View</button><button type="button" class="sx-chip ${!isExp ? "on" : ""}" onclick="openReplayIO('import')">Import</button></div>`;
+  if(isExp){
+    const raw = (S && S.replay) ? JSON.stringify(S.replay, null, 1) : "";
+    _ioOpen({
+      title: "Replay JSON", extra: tabs, readOnly: true, value: raw, select: true,
+      sub: `${acts} recorded action${acts === 1 ? "" : "s"} · T${(S && S.turn) || 1} · ${(raw.length / 1024).toFixed(1)} KB.`,
+      btns: `<button type="button" class="primary" onclick="ioCopyFrom($('#setupText'), $('#ioMsg'), 'Copied Replay JSON.')">Copy</button>`
+        + `<button type="button" onclick="downloadReplay()">Download .json</button>`,
+    });
+  } else {
+    _ioOpen({
+      title: "Replay JSON", extra: tabs, focus: true,
+      sub: "Paste a saved Replay JSON ({config, actions}) or open a .json file to replay the exact battle state.",
+      placeholder: 'Paste Replay JSON ({"config": …, "actions": […]})',
+      btns: `<button type="button" class="primary" onclick="replayImportApply()">Load replay</button>`
+        + `<button type="button" onclick="ioPasteInto($('#setupText'), $('#ioMsg'))">Paste</button>`
+        + `<button type="button" onclick="ioPickFile('.json,.txt,application/json,text/plain', async t => { $('#setupText').value = t; await replayImportApply(); })">Open file…</button>`,
+    });
+  }
+}
+async function replayImportApply(){
+  const msg = $("#ioMsg"), raw = ($("#setupText").value || "").trim();
+  if(!raw){ _ioSetMsg(msg, "Paste Replay JSON first.", "#ff8080"); return; }
+  try{
+    const parsed = JSON.parse(raw);
+    _ioSetMsg(msg, "Loading replay…");
+    const r = await fetch("api/replay/import", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(parsed)});
+    if(!r.ok){ const e = await r.json().catch(() => ({})); _ioSetMsg(msg, "Import failed: " + (e.detail || e.error || r.status), "#ff8080"); return; }
+    const j = await r.json();
+    ioDlg.close(); lastLog = 0; render(j, false, true); await buildScene(); refreshSceneUI(S);
+  }catch(e){ _ioSetMsg(msg, "Invalid Replay JSON: " + (e && e.message || e), "#ff8080"); }
 }
 
 // ---- F08 card choice: the server paused a card on a "select N cards" effect (state.pending) ----
@@ -4961,10 +5228,10 @@ async function gearProfile(){
 async function gearPreset(){
   const m = team[GEAR.i], rarity = $("#gearPresetR").value;
   const keepSets = !!($("#gearKeepSets") && $("#gearKeepSets").checked);
-  const opts = PIECEUI.getAdvOpts ? PIECEUI.getAdvOpts() : {roll_quality: 100, manual: null};
+  const opts = PIECEUI.getAdvOpts ? PIECEUI.getAdvOpts() : {roll_quality: 100, target_cri: null, manual: null};
   const body = Object.assign({}, m, {
     char_id: String(m.char_id), team, slot: GEAR.i, rarity, keep_sets: keepSets,
-    roll_quality: opts.roll_quality, manual: opts.manual,
+    roll_quality: opts.roll_quality, target_cri: opts.target_cri, manual: opts.manual,
   });
   const r = await fetch("api/gear/recommend", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
   if(!r.ok){ $("#gearWarn").textContent = "Could not optimize fragments: " + (await r.text()); return; }
@@ -4974,7 +5241,8 @@ async function gearPreset(){
   const p = j.profile || {};
   const prefix = p.mode === "manual" ? "Optimized (manual)" : (p.mode === "support" ? "Optimized (support)" : "Optimized for deck");
   const qTag = (p.roll_quality != null && p.roll_quality < 100) ? ` · ${p.roll_quality}% rolls` : "";
-  const note = p.summary ? `${prefix}: ${p.summary}${qTag}${p.sets_kept ? " (sets kept)" : ""}` : "";
+  const cTag = p.target_cri != null ? ` · ~${p.target_cri}% CR target` : "";
+  const note = p.summary ? `${prefix}: ${p.summary}${cTag}${qTag}${p.sets_kept ? " (sets kept)" : ""}` : "";
   if(PIECEUI.setRecNote) PIECEUI.setRecNote(note, p);
   console.info("[piece] recommend", rarity, j.fragments.length, "pieces", p.mode || "auto", `q=${p.roll_quality ?? 100}%`, p.summary || "");
   m.fragments = j.fragments; gearChanged();
@@ -5057,7 +5325,7 @@ function potOpen(num, p){         // isUnlockPotentialNodeCheck: 1_0 always, els
 function potClean(){              // B54 (U91): only what has no data goes (levels above max_level); unlock rules only warn
   const m = team[POT.i], p = Object.assign({}, m.potential || {}), out = {};
   POT.t.nodes.forEach(n => { const v = Math.min(p[n.num] || 0, n.max_level); if(v > 0) out[n.num] = v; });
-  if(Object.keys(out).length) m.potential = out; else delete m.potential;
+  m.potential = out;
 }
 function potSet(num, v){
   const m = team[POT.i], n = potNode(num); if(!n) return;
@@ -5066,7 +5334,7 @@ function potSet(num, v){
   m.potential = p; potClean(); paintPot(); potStats();
 }
 function potMax(){ team[POT.i].potential = Object.assign({}, POT.t.max); potClean(); paintPot(); potStats(); }
-function potClear(){ delete team[POT.i].potential; paintPot(); potStats(); }
+function potClear(){ team[POT.i].potential = {}; paintPot(); potStats(); }
 // B36-6d: the screen is potui.js (the game's attach_character_potential window); the helpers above are its data rules
 function paintPot(){ POTUI.render(); }
 async function potStats(){
@@ -5198,10 +5466,24 @@ async function refreshCodeOut(fmt){
     : `${(m.cards || []).filter(e => !e.removed).length} cards, ${(m.gear || []).length} equipment · cznmetadecks`;
   $("#codeOutMsg").textContent = summary + (o.omitted && o.omitted.length ? ` (omits ${o.omitted.join(", ")})` : "");
 }
-async function codeCopy(){
-  const t = $("#codeOut"); t.select();
-  let ok = false; try{ await navigator.clipboard.writeText(t.value); ok = true; }catch(e){ try{ ok = document.execCommand("copy"); }catch(e2){} }
-  $("#codeOutMsg").textContent = ok ? "copied" : "select the text and press Ctrl+C";
+function codeCopy(){
+  return ioCopyFrom($("#codeOut"), $("#codeOutMsg"), "Copied.");
+}
+function codeDownload(){
+  const val = ($("#codeOut").value || "").trim();
+  if(!val) return;
+  const m = team && team[BLD.i];
+  const ch = m && ((META && META.chars || []).find(c => c.id === String(m.char_id)) || {});
+  const slug = _codeFmt === "meta_team" ? "team" : String((ch && ch.name) || (m && m.char_id) || "deck").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const prefix = _codeFmt === "ingame" ? "czn-deck" : "czn-metadecks";
+  ioDownloadText(val + "\n", `${prefix}-${slug}-${new Date().toISOString().slice(0, 10)}.txt`, "text/plain;charset=utf-8");
+  $("#codeOutMsg").textContent = "Downloaded .txt.";
+}
+function codePaste(){
+  return ioPasteInto($("#codeIn"), $("#codeInMsg"));
+}
+function codeOpenFile(){
+  ioPickFile(".txt,.json,text/plain,application/json", async txt => { $("#codeIn").value = txt; await codeLoad(); });
 }
 async function _applySlotCodeBuild(o, includeMeta){
   const m = team[BLD.i], msg = $("#codeInMsg");
@@ -5213,7 +5495,14 @@ async function _applySlotCodeBuild(o, includeMeta){
       const tmp = team[BLD.i]; team[BLD.i] = team[dupIdx]; team[dupIdx] = tmp;
       target = team[BLD.i]; swappedWith = dupIdx;
     } else {
-      m.char_id = String(o.char_id); m.partner = null; delete m.potential;
+      const prevId = String(m.char_id);
+      m.char_id = String(o.char_id);
+      m.level = 60;
+      if(!includeMeta && typeof TEAMUI !== "undefined" && TEAMUI.resolveCharLimit){
+        m.limit = TEAMUI.resolveCharLimit(prevId, o.char_id, m.limit);
+      }
+      m.partner = null;
+      m.potential = (typeof TEAMUI !== "undefined" && TEAMUI.defaultPotential) ? TEAMUI.defaultPotential(o.char_id) : {};
     }
   }
   target.cards = o.cards; delete target.deck; delete target.copies;
@@ -5473,6 +5762,7 @@ function applyMeta(meta){
   if(curNode) setNodeValue(curNode);
   stageLabel();
   renderSlots();
+  if(typeof syncCompareUI === "function" && S) syncCompareUI(S);
 }
 function ensureMeta(){
   if(META) return Promise.resolve(META);
@@ -5513,7 +5803,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.7"), import("./rigby-adapter.mjs?v=0.3.7")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.8"), import("./rigby-adapter.mjs?v=0.3.8")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

@@ -180,11 +180,12 @@ if(typeof document !== "undefined"){
 
 let _lastLabReplayRef = null;
 function syncLabReplay(s){
-  const el = $("#replay");
+  const el = $("#replayMeta");
   if(!el || !s) return;
-  if(s.replay === _lastLabReplayRef && el.value) return;
+  if(s.replay === _lastLabReplayRef && el.textContent) return;
   _lastLabReplayRef = s.replay;
-  el.value = JSON.stringify(s.replay, null, 1);
+  const acts = (s.replay && Array.isArray(s.replay.actions)) ? s.replay.actions.length : 0;
+  el.textContent = `${acts} action${acts === 1 ? "" : "s"} · T${s.turn || 1}`;
 }
 
 function renderLab(s){
@@ -265,15 +266,25 @@ async function loadCards(expectedKey){
 
 function giveCard(){ if(!$("#labCard").value) return; act({type:"fetch", card_id:$("#labCard").value, owner:$("#labOwner").value}); }
 
-async function copyReplay(btn){
-  const ta = $("#replay"); if(!ta) return;
-  const ok = await _writeClipboardText(ta.value);
+function _flashBtn(btn, label, ms = 1400){
   if(!btn) return;
   const old = btn.dataset.orig || btn.textContent;
   btn.dataset.orig = old;
-  btn.textContent = ok ? "Copied" : "Copy failed";
+  btn.textContent = label;
   clearTimeout(btn._ct);
-  btn._ct = setTimeout(() => { btn.textContent = old; }, 1200);
+  btn._ct = setTimeout(() => { btn.textContent = old; }, ms);
+}
+
+async function copyReplay(btn){
+  if(!S || !S.replay) return;
+  const raw = JSON.stringify(S.replay, null, 1);
+  _flashBtn(btn, await _writeClipboardText(raw) ? `Copied (${(raw.length / 1024).toFixed(1)} KB)` : "Copy failed");
+}
+
+function downloadReplay(btn){
+  if(!S || !S.replay) return;
+  ioDownloadText(JSON.stringify(S.replay, null, 1), `czn-replay-T${S.turn || 1}-${new Date().toISOString().slice(0, 10)}.json`);
+  _flashBtn(btn, "Saved", 1200);
 }
 
 async function _writeClipboardText(text){

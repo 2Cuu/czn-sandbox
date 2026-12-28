@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.7';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.3.7';
-import {LabApi} from './vm/api.mjs?v=0.3.7';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.7';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.7';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.7';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.7';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.8';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.3.8';
+import {LabApi} from './vm/api.mjs?v=0.3.8';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.8';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.8';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.8';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.8';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -164,6 +164,27 @@ function dmgDelta(baseVal, varVal) {
   const b = Number(baseVal || 0);
   const raw = Number(varVal || 0) - b;
   return {delta: round2(raw), delta_pct: b > 0 ? round2((raw / b) * 100) : 0};
+}
+function diffDamageMap(bo, vo) {
+  const out = {};
+  for (const k of new Set([...Object.keys(bo || {}), ...Object.keys(vo || {})])) {
+    const bv = Number(bo?.[k] || 0);
+    const vv = Number(vo?.[k] || 0);
+    out[k] = {base: bv, baseline: bv, variant: vv, ...dmgDelta(bv, vv)};
+  }
+  return out;
+}
+function buildCompareOutcome(base, variant) {
+  const {delta, delta_pct: deltaPct} = dmgDelta(base.total_damage, variant.total_damage);
+  return {
+    variant,
+    delta,
+    delta_pct: deltaPct,
+    by_member_diff: diffDamageMap(base.by_member, variant.by_member),
+    by_card_diff: diffDamageMap(base.by_card, variant.by_card),
+    divergences: variant.divergences || [],
+    baseline_divergences: base.divergences || [],
+  };
 }
 function inheritedStartPicks(baseOverride) {
   return !baseOverride && Array.isArray(vmBridge.spec?.start_picks) && vmBridge.spec.start_picks.length
@@ -347,27 +368,59 @@ async function request(url, method = 'GET', body = '') {
         delete base.hints;
         const variant = await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
         delete variant.hints;
-        const {delta, delta_pct: deltaPct} = dmgDelta(base.total_damage, variant.total_damage);
-        const diffMap = (bo, vo) => {
-          const out = {};
-          for (const k of new Set([...Object.keys(bo || {}), ...Object.keys(vo || {})])) {
-            const bv = Number(bo?.[k] || 0);
-            const vv = Number(vo?.[k] || 0);
-            out[k] = {base: bv, baseline: bv, variant: vv, ...dmgDelta(bv, vv)};
-          }
-          return out;
-        };
-        const memberDiff = diffMap(base.by_member, variant.by_member);
-        const cardDiff = diffMap(base.by_card, variant.by_card);
         return jsonResponse({
           source: 'vm', crit_mode: critMode, infinite_hp: infiniteHp, actions_count: actions.length,
-          baseline: base, variant, delta, delta_pct: deltaPct,
-          by_member_diff: memberDiff, by_card_diff: cardDiff,
-          divergences: variant.divergences || [],
-          baseline_divergences: base.divergences || [],
+          baseline: base,
+          ...buildCompareOutcome(base, variant),
         });
       } catch (e) {
         console.warn('[gamecore_bridge] /api/compare_rotation error:', e);
+        return jsonResponse({detail: String(e?.message || e)}, 500);
+      }
+    }
+
+    if (upper === 'POST' && path === '/api/compare_rotation/batch') {
+      let req;
+      try { req = parseObjBody(body); }
+      catch (e) { return jsonResponse({detail: `invalid JSON: ${e?.message || e}`, error: `invalid JSON: ${e?.message || e}`}, 400); }
+      const rawVariants = Array.isArray(req.variants) ? req.variants : null;
+      if (!rawVariants || !rawVariants.length) {
+        return jsonResponse({detail: 'variants must be a non-empty array', error: 'variants must be a non-empty array'}, 400);
+      }
+      if (rawVariants.length > 32) {
+        return jsonResponse({detail: 'at most 32 variants per batch request', error: 'at most 32 variants per batch request'}, 400);
+      }
+      try {
+        const {critMode, infiniteHp, actions, baseSpec, activeStartPicks} = prepareCompareBase(req);
+        const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
+        const baseHints = base.hints || null;
+        delete base.hints;
+        const specResCache = new Map([[JSON.stringify(baseSpec), base]]);
+        const results = [];
+        for (let i = 0; i < rawVariants.length; i++) {
+          const item = rawVariants[i] && typeof rawVariants[i] === 'object' ? rawVariants[i] : {};
+          const varOverride = item.variant_config && typeof item.variant_config === 'object' ? item.variant_config : {};
+          const varSpec = labApi.extractSpec(varOverride, null, {commit: false});
+          applyStartPicks(varSpec, activeStartPicks);
+          const specKey = JSON.stringify(varSpec);
+          let variant = specResCache.get(specKey);
+          if (!variant) {
+            variant = await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
+            delete variant.hints;
+            specResCache.set(specKey, variant);
+          }
+          results.push({
+            id: item.id != null ? String(item.id) : String(i),
+            label: item.label != null ? String(item.label) : '',
+            ...buildCompareOutcome(base, variant),
+          });
+        }
+        return jsonResponse({
+          source: 'vm', crit_mode: critMode, infinite_hp: infiniteHp, actions_count: actions.length,
+          baseline: base, results,
+        });
+      } catch (e) {
+        console.warn('[gamecore_bridge] /api/compare_rotation/batch error:', e);
         return jsonResponse({detail: String(e?.message || e)}, 500);
       }
     }

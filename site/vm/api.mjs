@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.7';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.8';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.3.7';
-import { customMeta, stagePreview } from './stages.mjs?v=0.3.7';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.7';
-import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.7';
+} from './domain_core.mjs?v=0.3.8';
+import { customMeta, stagePreview } from './stages.mjs?v=0.3.8';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.8';
+import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.8';
 import {
   applySparks, cardTalentEntries, describeCard, dishCourseNo, divineMeta, egoCommon, egoLabel, gameDataFor, godLabels,
   itemSeason, limitBreakCsChanges, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.3.7';
+} from './describe.mjs?v=0.3.8';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
   outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments, substatRankRolls,
-} from './setup_spec.mjs?v=0.3.7';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.7';
+} from './setup_spec.mjs?v=0.3.8';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.8';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;
@@ -62,6 +62,17 @@ function cleanPartLabel(src) {
   return sv;
 }
 
+function starterTeamFor(cat) {
+  return B1_TEAM.map(m => {
+    const out = structuredClone(m);
+    try {
+      const pot = potMaxLevels(cat, out.char_id, ascendFor(cat, out.char_id, out.level || 60));
+      if (pot && Object.keys(pot).length) out.potential = pot;
+    } catch (_) {}
+    return out;
+  });
+}
+
 export class LabApi {
   constructor(cat) {
     this.cat = cat;
@@ -69,7 +80,7 @@ export class LabApi {
     this.tips = new Tips(this.data);
     this.config = {
       node: B1_NODE,
-      team: structuredClone(B1_TEAM),
+      team: starterTeamFor(cat),
       seed: 1,
       dummy: false,
       crit_mode: 'random',
@@ -1202,6 +1213,7 @@ export class LabApi {
         const chars = playableCombatants(this.cat).map(c => ({
           id: c.id, name: c.name, rarity: c.rarity, ego: c.ego, cls: c.cls, color: c.color,
           ego_skill: c.ego_skill, cls_icon: c.cls_icon, cls_name: c.cls_name, ego_title: c.ego_title,
+          max_potential: potMaxLevels(this.cat, c.id, ascendFor(this.cat, c.id, 60)),
         }));
         const nodes = storyStages(this.cat);
         for (const n of nodes) n.title = n.code || n.id;
@@ -1226,7 +1238,7 @@ export class LabApi {
         const limits = levelLimits(this.cat);
         limits.substat_rolls = substatRankRolls(this.cat).length || 8;
         this._metaCache = {
-          chars, nodes, sims, b1_team: B1_TEAM, b1_node: B1_NODE,
+          chars, nodes, sims, b1_team: starterTeamFor(this.cat), b1_node: B1_NODE,
           partners: partnerInfoList(this.cat), limits,
           corruptions, gods: godLabels(this.cat),
         };
@@ -1451,7 +1463,7 @@ export class LabApi {
 
     const resolveMemberWithTeam = (rawBody, { stripFragments = false } = {}) => {
       const notes = [];
-      const { team: bodyTeam, slot: bodySlot, rarity: _r, keep_sets: _ks, roll_quality: _rq, manual: _mn, profile_only: _po, ...memberSpec } = rawBody || {};
+      const { team: bodyTeam, slot: bodySlot, rarity: _r, keep_sets: _ks, roll_quality: _rq, target_cri: _tc, manual: _mn, profile_only: _po, ...memberSpec } = rawBody || {};
       const activeSpec = stripFragments ? { ...memberSpec, fragments: [] } : { ...memberSpec };
       const hasTeam = Array.isArray(bodyTeam) && bodyTeam.length > 0;
       let mem, sts, partyHp = null;
@@ -1524,12 +1536,14 @@ export class LabApi {
           });
         }
         const rollQuality = body && body.roll_quality != null ? Number(body.roll_quality) : 100;
+        const targetCri = body && body.target_cri !== '' && body.target_cri != null ? Number(body.target_cri) : null;
         const manual = body && body.manual && typeof body.manual === 'object' ? body.manual : null;
         return ok(recommendFragments(this.cat, mem, {
           rarity: ['common', 'uncommon', 'rare', 'legend'].includes(rar) ? rar : 'legend',
           keepSets,
           currentFragments: memberSpec.fragments,
           rollQuality,
+          targetCri,
           manual,
         }));
       } catch (ex) { return err(400, `${ex?.name || 'Error'}: ${ex?.message || ex}`); }

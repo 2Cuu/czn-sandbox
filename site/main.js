@@ -16,7 +16,18 @@ function clearSlow(p,id){
   if(!slowActions.size)setHidden($('slowNotice'),true);
 }
 if($('slowWait')) $('slowWait').onclick=()=>{setHidden($('slowNotice'),true);};
-if($('slowReload')) $('slowReload').onclick=()=>{if(confirm('Reload and end the current battle? You will need to select the game folder again.'))location.reload();};
+if($('slowReload')){
+  let slowArm=0;
+  $('slowReload').onclick=()=>{
+    const b=$('slowReload');
+    if(!slowArm){
+      b.textContent='Confirm reload?';
+      slowArm=setTimeout(()=>{ slowArm=0; b.textContent='Reload'; }, 3500);
+      return;
+    }
+    clearTimeout(slowArm); slowArm=0; location.reload();
+  };
+}
 
 function bootLog(msg){
   const el=$('bootLog');
@@ -461,7 +472,9 @@ window.addEventListener('message',async e=>{
     return;
   }
   if(e.data?.kind==='czn-change-folder'){
-    if(confirm('Changing the game folder reloads the page and ends the current battle. Continue?'))location.reload();
+    const dlg=$('reloadConfirmDlg');
+    if(dlg && typeof dlg.showModal==='function'){ if(!dlg.open) dlg.showModal(); }
+    else location.reload();
     return;
   }
   if(e.data?.kind!=='czn-local-request'||!e.ports[0])return;
@@ -631,6 +644,14 @@ if($('chooseBtn') && $('folder') && !('webkitdirectory' in $('folder'))){
   showStatus('Your browser does not support folder selection (webkitdirectory). Please use a recent Chromium, Firefox, or Safari desktop browser.');
 }
 (function(){
+  const rd=$('reloadConfirmDlg');
+  if(rd){
+    const close=()=>rd.close();
+    if($('reloadCancelBtn')) $('reloadCancelBtn').onclick=close;
+    if($('reloadKeepBtn')) $('reloadKeepBtn').onclick=close;
+    if($('reloadOkBtn')) $('reloadOkBtn').onclick=()=>location.reload();
+    rd.onclick=(e)=>{ if(e.target===rd) rd.close(); };
+  }
   const dlg=$('landingFeedbackDlg'), openBtn=$('landingFeedbackBtn'), closeBtn=$('landingFeedbackClose');
   if(!dlg || !openBtn) return;
   openBtn.onclick=()=>{ if(!dlg.open) dlg.showModal(); };

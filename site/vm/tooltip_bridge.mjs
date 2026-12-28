@@ -8,9 +8,9 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.3.7";
-import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.7";
-import { fastClone } from "./vm.mjs?v=0.3.7";
+import { round2 } from "./catalog.mjs?v=0.3.8";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.8";
+import { fastClone } from "./vm.mjs?v=0.3.8";
 
 const _hasOwn = Object.prototype.hasOwnProperty;
 

@@ -1,29 +1,29 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.7';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.8';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.3.7';
+} from './domain_core.mjs?v=0.3.8';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.3.7';
-import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.7';
+} from './stages.mjs?v=0.3.8';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.8';
 import {
   activeSynergies, allSparks, applySparks, cardGrades, cardSeason, cardTalentEntries, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId, dishCourseNo,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   limitBreakCsChanges, luxUmbra, markup, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.3.7';
+} from './describe.mjs?v=0.3.8';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
-  { char_id: '1009', level: 1, friendship: 10, limit: 6 },
-  { char_id: '1062', level: 1, friendship: 11, limit: 0 },
-  { char_id: '1021', level: 40, friendship: 10, limit: 6 },
+  { char_id: '1009', level: 60, friendship: 10, limit: 6 },
+  { char_id: '1062', level: 60, friendship: 11, limit: 0 },
+  { char_id: '1021', level: 60, friendship: 10, limit: 6 },
 ];
 
 const T_COMBATANT = 'char_base@char_combatant';
@@ -2000,11 +2000,13 @@ function buildManualDeckProfile(mem, manual, fallbackCardCount = 0) {
 
 export function recommendFragments(cat, mem, {
   rarity = 'legend', keepSets = false, currentFragments = null,
-  rollQuality = 100, manual = null,
+  rollQuality = 100, manual = null, targetCri = null,
 } = {}) {
   const rar = ['common', 'uncommon', 'rare', 'legend'].includes(rarity) ? rarity : 'legend';
   const qPct = Math.max(0, Math.min(100, Number.isFinite(Number(rollQuality)) ? Math.round(Number(rollQuality)) : 100));
   const qFrac = qPct / 100;
+  const rawTC = targetCri === '' || targetCri == null ? null : Number(targetCri);
+  const wantCri = (rawTC != null && Number.isFinite(rawTC)) ? Math.max(0, Math.min(100, rawTC)) : null;
   const fc = fragmentCatalog(cat);
   const autoProf = analyzeDeckProfile(cat, mem);
   const reqMode = String(manual?.mode || 'auto').toLowerCase();
@@ -2039,6 +2041,10 @@ export function recommendFragments(cat, mem, {
 
   const L = mem.layers;
   const ex = mem.stat_extra || {};
+  const hasCrit = !prof.isSupport && prof.buckets.some(b => b.canCrit);
+  // Modest additive-dilution priors for Extra/DoT (scoring only, never added to output stats)
+  // so DoT/Extra builds balance Crit realistically instead of dumping all upgrades into one bucket.
+  const PRIOR_ADDI = 35, PRIOR_DOT = 35;
   const score = (st) => {
     const atk = optLayered(L.atk, st.atkR, st.atkA);
     const def = optLayered(L.def, st.defR, st.defA);
@@ -2050,8 +2056,8 @@ export function recommendFragments(cat, mem, {
     let tot = 0;
     const baseCri = num(mem.cri) + st.cri + setCriBase;
     const baseCd = num(mem.cri_dmg) + st.cd + setCdBase;
-    const addiM = 1 + (num(ex.S_ADDI_ATK_DMG_RATE) + st.addi) / 100;
-    const dotM = 1 + (num(ex.S_DOT_ATK_DMG_RATE) + st.dot) / 100;
+    const addiM = 1 + (num(ex.S_ADDI_ATK_DMG_RATE) + st.addi + PRIOR_ADDI) / 100;
+    const dotM = 1 + (num(ex.S_DOT_ATK_DMG_RATE) + st.dot + PRIOR_DOT) / 100;
     for (const b of prof.buckets) {
       const base = b.wDef * def + b.wAtk * atk;
       const elM = b.elemKey ? 1 + (num(ex[b.elemKey]) + (st.elem[b.elemKey] || 0)) / 100 : 1;
@@ -2063,7 +2069,12 @@ export function recommendFragments(cat, mem, {
       }
       tot += b.w * base * elM * (b.isAddi ? addiM : 1) * (b.isDot ? dotM : 1) * cM;
     }
-    return tot * (1 + tie);
+    let out = tot * (1 + tie);
+    if (wantCri != null && hasCrit) {
+      const d = Math.max(0, Math.abs((num(mem.cri) + st.cri) - wantCri) - 0.75);
+      if (d > 0) out /= (1 + 0.03 * d + 0.005 * d * d);
+    }
+    return out;
   };
 
   const poolTarget = (pool) => {
@@ -2107,9 +2118,11 @@ export function recommendFragments(cat, mem, {
   );
   if (!m6Opts.length) m6Opts.push(fc.mains[6][0].stat);
 
-  const hasCrit = !prof.isSupport && prof.buckets.some(b => b.canCrit);
   const isCritStat = k => k === 'S_CRI_INC_ADD' || k === 'S_CRI_DMG_RATE_INC_ADD';
-  const seeds = (hasCrit && upsPer > 0 && (prof.addiFrac > 0.1 || prof.dotFrac > 0.1))
+  // Cap per-substat upgrades (max 3 total rolls = 1 base + 2 upgrades on Legendary)
+  // so no piece stacks 4-5 rolls into a single stat while still allowing normal double-crit pieces.
+  const maxUpsPerSub = Math.max(2, Math.ceil(upsPer / Math.max(1, nSubs)));
+  const seeds = (wantCri == null && hasCrit && upsPer > 0 && (prof.addiFrac > 0.1 || prof.dotFrac > 0.1))
     ? [0, 0.5, 1.0]
     : [0];
 
@@ -2142,45 +2155,44 @@ export function recommendFragments(cat, mem, {
       }
     }
 
-    // Phase 2: greedy global upgrade roll allocation (with optional crit pre-seed for CRI*CD synergy)
+    // Phase 2: greedy global upgrade roll allocation (capped per stat; relaxes CR cap only on CR-main builds if an explicit high targetCri requires >3 rolls)
     const totalUps = 6 * upsPer;
     const critSteps = Math.round(totalUps * critShare);
     const left = Array(6).fill(upsPer);
-    for (let step = 0; step < totalUps; step++) {
-      const critOnly = step < critSteps;
-      let bestS = -1, bi = -1, bj = -1;
+    const canRelaxCri = () => wantCri != null && hasCrit && mains[3] === 'S_CRI_INC_ADD' && (num(mem.cri) + st.cri) < wantCri - 0.75;
+    const pickUpgrade = (critOnly, respectSubCap) => {
+      let bestS = -1, bi = -1, bj = -1, bestUps = 99;
+      const relaxCri = respectSubCap && canRelaxCri() && !slotSubs.some((a, i) => left[i] > 0 && a.some(x => x.info.stat === 'S_CRI_INC_ADD' && x.ups < maxUpsPerSub));
       for (let i = 0; i < 6; i++) {
         if (left[i] <= 0) continue;
         const arr = slotSubs[i];
         for (let j = 0; j < arr.length; j++) {
-          const o = arr[j].info;
+          const item = arr[j], o = item.info;
           if (critOnly && !isCritStat(o.stat)) continue;
+          if (respectSubCap && item.ups >= maxUpsPerSub && !(relaxCri && o.stat === 'S_CRI_INC_ADD')) continue;
           optAddStat(st, o.stat, o.up);
           const sc = score(st);
           optAddStat(st, o.stat, -o.up);
-          if (sc > bestS) { bestS = sc; bi = i; bj = j; }
-        }
-      }
-      if (bi < 0 && critOnly) {
-        for (let i = 0; i < 6; i++) {
-          if (left[i] <= 0) continue;
-          const arr = slotSubs[i];
-          for (let j = 0; j < arr.length; j++) {
-            const o = arr[j].info;
-            optAddStat(st, o.stat, o.up);
-            const sc = score(st);
-            optAddStat(st, o.stat, -o.up);
-            if (sc > bestS) { bestS = sc; bi = i; bj = j; }
+          if (sc > bestS + 1e-9 || (Math.abs(sc - bestS) <= 1e-9 && item.ups < bestUps)) {
+            bestS = sc; bi = i; bj = j; bestUps = item.ups;
           }
         }
       }
-      if (bi < 0) break;
+      return bi >= 0 ? [bi, bj] : null;
+    };
+    for (let step = 0; step < totalUps; step++) {
+      const critOnly = step < critSteps;
+      let hit = pickUpgrade(critOnly, true);
+      if (!hit && critOnly) hit = pickUpgrade(false, true);
+      if (!hit) hit = pickUpgrade(false, false);
+      if (!hit) break;
+      const [bi, bj] = hit;
       slotSubs[bi][bj].ups++;
       left[bi]--;
       optAddStat(st, slotSubs[bi][bj].info.stat, slotSubs[bi][bj].info.up);
     }
 
-    // Phase 3: polish within-slot upgrade swaps & 0-upgrade base substat replacements
+    // Phase 3: polish within-slot upgrade swaps & 0-upgrade base substat replacements (respecting per-stat cap)
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       let curS = score(st);
@@ -2188,12 +2200,13 @@ export function recommendFragments(cat, mem, {
         const arr = slotSubs[i];
         for (let a = 0; a < arr.length; a++) {
           for (let b = 0; b < arr.length; b++) {
-            if (a === b || arr[a].ups <= 0) continue;
+            if (a === b || arr[a].ups <= 0 || (arr[b].ups >= maxUpsPerSub && !(arr[b].info.stat === 'S_CRI_INC_ADD' && canRelaxCri()))) continue;
             optAddStat(st, arr[a].info.stat, -arr[a].info.up);
             optAddStat(st, arr[b].info.stat, arr[b].info.up);
             const sc = score(st);
             if (sc > curS + 1e-9) {
-              arr[a].ups--; arr[b].ups++; curS = sc; moved = true;
+              arr[a].ups--; arr[b].ups++;
+              curS = sc; moved = true;
             } else {
               optAddStat(st, arr[a].info.stat, arr[a].info.up);
               optAddStat(st, arr[b].info.stat, -arr[b].info.up);
@@ -2295,6 +2308,7 @@ export function recommendFragments(cat, mem, {
       summary: prof.summary,
       mode: prof.manualMode || 'auto',
       roll_quality: qPct,
+      target_cri: (wantCri != null && hasCrit) ? Math.round(wantCri * 10) / 10 : null,
       card_count: prof.cardCount,
       is_support: prof.isSupport,
       def_pct: Math.round(prof.defFrac * 100),

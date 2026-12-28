@@ -12,6 +12,11 @@
 const PIECEUI = (() => {
   const RAR = r => String(r || "legend").toLowerCase().replace(/^rarity_/, "");
   let host = null, sel = 0, subSel = 0, txt = {}, lastStats = null, recNote = "", gst = {open: ""}, setQ = "";
+  let clearArmed = false, clearArmTimer = 0;
+  function disarmClear(){
+    clearArmed = false;
+    if(clearArmTimer){ clearTimeout(clearArmTimer); clearArmTimer = 0; }
+  }
   let advOpen = false, advSeededChar = "", advAutoSummary = "";
   let impOpen = false, impSheet = null, impSheetSeq = 0, impResult = null;
   const imp = { sets: ["", "", ""], vals: { atk: "", def: "", hp: "", cri: "", cri_dmg: "", elem: "", addi_dmg: "", dot_dmg: "", ep: "" } };
@@ -73,10 +78,10 @@ const PIECEUI = (() => {
     }
     imp.sets = [out[0] || "", out[1] || "", out[2] || ""];
   }
-  const adv = { mode: "auto", scale: "atk", def_pct: 0, addi_pct: 0, dot_pct: 0, use_elem: true, can_crit: true, roll_quality: 100 };
+  const adv = { mode: "auto", scale: "atk", def_pct: 0, addi_pct: 0, dot_pct: 0, use_elem: true, can_crit: true, roll_quality: 100, target_cri: "" };
   function resetAdvManual(){
     adv.mode = "auto"; adv.scale = "atk"; adv.def_pct = 0; adv.addi_pct = 0; adv.dot_pct = 0;
-    adv.use_elem = true; adv.can_crit = true; advAutoSummary = ""; advSeededChar = "";
+    adv.use_elem = true; adv.can_crit = true; adv.target_cri = ""; advAutoSummary = ""; advSeededChar = "";
   }
   function seedAdvFromProfile(p){
     if(!p) return;
@@ -103,9 +108,16 @@ const PIECEUI = (() => {
       if(advOpen && host && host.querySelector(".sx-mid")) paintMid();
     }
   }
+  function parsedTargetCri(){
+    const s = String(adv.target_cri ?? "").trim();
+    if(s === "") return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+  }
   function getAdvOpts(){
     return {
       roll_quality: adv.roll_quality,
+      target_cri: parsedTargetCri(),
       manual: adv.mode === "auto" ? null : {
         mode: adv.mode,
         def_pct: adv.scale === "def" ? 100 : (adv.scale === "atk" ? 0 : adv.def_pct),
@@ -130,12 +142,13 @@ const PIECEUI = (() => {
 
   async function open(board){
     sel = 0; subSel = 0; recNote = ""; gst = {open: ""}; setQ = "";
+    disarmClear();
     resetAdvManual();
     resetImp();
     if(advOpen) ensureAdvSeeded();
     if(impOpen) refreshSheet();
     host = board; board.className = "sx bx"; board.innerHTML = `<div class="sx-nav bx-navcol"></div><div class="sx-mid"></div><div class="sx-det"></div>`;
-    BX.clearOnClose(board, () => { if(host === board) host = null; });
+    BX.clearOnClose(board, () => { disarmClear(); if(host === board) host = null; });
     if(!txt.ui_piece_category_1) try{ txt = await CSB.text(["ui_piece_category_1", "ui_piece_category_2", "ui_piece_category_3", "ui_piece_category_4",
       "ui_piece_category_5", "ui_piece_category_6", "ui_piece_reinforce_option", "ui_piece_making_set", "ui_stat"]); } catch(e){ txt = {}; }
     if(host === board) render();
@@ -206,6 +219,13 @@ const PIECEUI = (() => {
         </div>
       </div>
       ${manualBody}
+      ${(adv.mode !== "support" && (adv.mode !== "manual" || adv.can_crit)) ? `<div class="pc-advr pc-advq">
+        <span class="pc-advk">Crit target</span>
+        <span class="pc-advnum"><input type="number" id="pcAdvCri" min="0" max="100" step="1" placeholder="Auto" value="${esc(adv.target_cri)}" title="Rough battle-start Crit Chance % to aim for (leave blank for Auto)"><span>%</span></span>
+        <div class="sx-dchips">
+          ${[["", "Auto"], ["50", "50%"], ["60", "60%"], ["70", "70%"]].map(([v, lbl]) => `<button type="button" class="sx-chip ${String(adv.target_cri).trim() === v ? "on" : ""}" data-tcri="${v}">${lbl}</button>`).join("")}
+        </div>
+      </div>` : ""}
       <div class="pc-advr pc-advq">
         <span class="pc-advk">Roll quality</span>
         <input type="range" id="pcAdvQual" min="0" max="100" step="1" value="${adv.roll_quality}" title="Substat roll quality from 0% (min roll) to 100% (max roll)">
@@ -262,15 +282,33 @@ const PIECEUI = (() => {
     if(dSl) dSl.oninput = () => syncMix("dot");
     const eCk = box.querySelector("#pcAdvElem"), cCk = box.querySelector("#pcAdvCrit");
     if(eCk) eCk.onchange = () => { adv.use_elem = eCk.checked; };
-    if(cCk) cCk.onchange = () => { adv.can_crit = cCk.checked; };
+    if(cCk) cCk.onchange = () => { adv.can_crit = cCk.checked; paintMid(); };
+    const syncAdvBtn = () => {
+      const btn = el.querySelector('[data-act="adv"]');
+      if(btn){ btn.textContent = advBtnLabel(); btn.classList.toggle("on", advOpen || advIsCustom()); }
+    };
+    const syncTC = (val, fromInput) => {
+      const s = String(val ?? "").trim();
+      adv.target_cri = s === "" ? "" : String(Math.max(0, Math.min(100, Math.round(Number(s) * 10) / 10)));
+      const inp = box.querySelector("#pcAdvCri");
+      if(inp && !fromInput) inp.value = adv.target_cri;
+      for(const cb of box.querySelectorAll("[data-tcri]")) cb.classList.toggle("on", cb.dataset.tcri === String(adv.target_cri).trim());
+      syncAdvBtn();
+    };
+    const cIn = box.querySelector("#pcAdvCri");
+    if(cIn){
+      cIn.oninput = () => { adv.target_cri = cIn.value; for(const cb of box.querySelectorAll("[data-tcri]")) cb.classList.toggle("on", cb.dataset.tcri === cIn.value.trim()); syncAdvBtn(); };
+      cIn.onblur = () => { if(cIn.value.trim() !== "" && Number.isFinite(Number(cIn.value))) syncTC(cIn.value, false); };
+      cIn.onkeydown = ev => { if(ev.key === "Enter"){ ev.preventDefault(); gearPreset(); } };
+    }
+    for(const cb of box.querySelectorAll("[data-tcri]")) cb.onclick = () => syncTC(cb.dataset.tcri, false);
     const syncQ = (q) => {
       adv.roll_quality = Math.max(0, Math.min(100, Math.round(q)));
       const qSl = box.querySelector("#pcAdvQual"), qV = box.querySelector("#pcAdvQualV");
       if(qSl) qSl.value = adv.roll_quality;
       if(qV) qV.textContent = `${adv.roll_quality}%`;
       for(const qb of box.querySelectorAll("[data-q]")) qb.classList.toggle("on", +qb.dataset.q === adv.roll_quality);
-      const btn = el.querySelector('[data-act="adv"]');
-      if(btn){ btn.textContent = advBtnLabel(); btn.classList.toggle("on", advOpen || advIsCustom()); }
+      syncAdvBtn();
     };
     const qSl = box.querySelector("#pcAdvQual");
     if(qSl) qSl.oninput = () => syncQ(+qSl.value);
@@ -374,7 +412,7 @@ const PIECEUI = (() => {
       <div class="pc-impbar">
         <label class="pc-impmini"><span>Lv</span><input type="number" id="pcImpLv" min="1" max="${lim.level}" value="${m.level || 1}"></label>
         <label class="pc-impmini"><span>Ego</span><select id="pcImpEgo">${[0,1,2,3,4,5,6].map(e => `<option value="${e}" ${(m.limit | 0) === e ? "selected" : ""}>E${e}</option>`).join("")}</select></label>
-        <label class="pc-impmini" title="Friendship level (adds flat ATK / DEF / HP)"><span>Bond</span><input type="number" id="pcImpBond" min="0" max="${lim.friendship}" value="${m.friendship | 0}"></label>
+        <label class="pc-impmini" title="Friendship level (adds flat ATK / DEF / HP)"><span>Bond</span><input type="number" id="pcImpBond" min="0" max="${lim.friendship}" value="${m.friendship | 0}"><button type="button" class="pc-impmax" data-act="imp-bond-max" ${(m.friendship | 0) >= lim.friendship ? "disabled" : ""} title="Set Friendship to max (${lim.friendship})">Max</button></label>
         <span class="pc-impchip">
           <button type="button" data-act="imp-partner" title="Change partner">${pObj ? esc(pObj.name) : "+ Partner"}</button>
           ${pObj ? `<input type="number" id="pcImpPLv" min="1" max="${lim.partner_level}" value="${m.partner.level || 60}" title="Partner level"><select id="pcImpPEgo" title="Partner Ego">${[0,1,2,3,4].map(e => `<option value="${e}" ${(m.partner.limit | 0) === e ? "selected" : ""}>E${e}</option>`).join("")}</select>` : ""}
@@ -422,7 +460,9 @@ const PIECEUI = (() => {
     const egoEl = box.querySelector("#pcImpEgo");
     if(egoEl) egoEl.onchange = () => { m.limit = Math.max(0, Math.min(6, Math.round(+egoEl.value || 0))); onBuildEdit(); };
     const bondEl = box.querySelector("#pcImpBond");
-    if(bondEl) bondEl.onchange = () => { m.friendship = Math.max(0, Math.min(lim.friendship, Math.round(+bondEl.value || 0))); bondEl.value = m.friendship; onBuildEdit(); };
+    if(bondEl) bondEl.onchange = () => { m.friendship = Math.max(0, Math.min(lim.friendship, Math.round(+bondEl.value || 0))); bondEl.value = m.friendship; const mb = box.querySelector('[data-act="imp-bond-max"]'); if(mb) mb.disabled = m.friendship >= lim.friendship; onBuildEdit(); };
+    const bondMax = box.querySelector('[data-act="imp-bond-max"]');
+    if(bondMax) bondMax.onclick = () => { m.friendship = lim.friendship; if(bondEl) bondEl.value = m.friendship; bondMax.disabled = true; onBuildEdit(); };
     const pLv = box.querySelector("#pcImpPLv");
     if(pLv && m.partner) pLv.onchange = () => { m.partner.level = Math.max(1, Math.min(lim.partner_level, Math.round(+pLv.value || 1))); pLv.value = m.partner.level; onBuildEdit(); };
     const pEgo = box.querySelector("#pcImpPEgo");
@@ -485,11 +525,13 @@ const PIECEUI = (() => {
     impResult = res || null;
     if(res && res.base) impSheet = Object.assign({}, impSheet || {}, { base: res.base, warnings: res.warnings || (impSheet && impSheet.warnings) || [] });
   }
-  function advIsCustom(){ return adv.mode !== "auto" || adv.roll_quality !== 100; }
+  function advIsCustom(){ return adv.mode !== "auto" || adv.roll_quality !== 100 || parsedTargetCri() != null; }
   function advBtnLabel(){
     const tags = [];
     if(adv.mode === "manual") tags.push("Manual");
     else if(adv.mode === "support") tags.push("Support");
+    const tc = parsedTargetCri();
+    if(tc != null && adv.mode !== "support" && (adv.mode !== "manual" || adv.can_crit)) tags.push(`~${tc}% CR`);
     if(adv.roll_quality !== 100) tags.push(`${adv.roll_quality}%`);
     return tags.length ? `Advanced · ${tags.join(" ")}` : "Advanced";
   }
@@ -497,29 +539,48 @@ const PIECEUI = (() => {
     const el = part(".sx-mid"), m = member(), n = (m.fragments || []).length;
     const keep = (el.querySelector(".sx-list") || {}).scrollTop || 0;
     const advCls = (advOpen || advIsCustom()) ? " on" : "";
+    const clrLbl = clearArmed ? "Confirm clear?" : "Clear all";
+    const clrCls = clearArmed ? "bx-danger armed" : "bx-danger";
     el.innerHTML = `<div class="sx-midhead"><div class="sx-htitle">Memory Fragments <small>${n} / 6 slots</small>
         <span class="bx-hacts"><button data-act="preset" title="Optimize main stats, substats, and sets using current settings">Recommended</button>
-        <button data-act="adv" class="pc-advbtn${advCls}" title="Choose manual optimization ratios and substat roll quality (0–100%)">${esc(advBtnLabel())}</button>
+        <button data-act="adv" class="pc-advbtn${advCls}" title="Choose manual optimization ratios, target Crit Chance, and substat roll quality (0–100%)">${esc(advBtnLabel())}</button>
         <button data-act="imp" class="pc-advbtn${impOpen ? " on" : ""}" title="Enter total stats from your in-game Details screen to auto-generate matching Memory Fragments">Enter stats</button>
-        <button data-act="clear" class="bx-danger" title="Remove every fragment (equipment stays -- it is set on the Deck screen)">Clear all</button></span></div></div>
+        <button data-act="io" title="Copy, paste, download, or import Memory Fragments (or copy from a teammate)">Import / Export</button>
+        <button data-act="clear" class="${clrCls}" ${n ? "" : "disabled"} title="${clearArmed ? "Click again to remove all fragments from this combatant" : "Remove every fragment (equipment stays -- it is set on the Deck screen)"}">${clrLbl}</button></span></div></div>
       <div class="sx-list">${advPanelHtml()}${impPanelHtml()}${(recNote && !(impOpen && impResult)) ? `<div class="bx-note" id="pcRecNote" style="margin:0 0 8px">${esc(recNote)}</div>` : ""}<div class="pc-slots">${[1, 2, 3, 4, 5, 6].map(tile).join("")}</div>
         <div class="pc-cols one"><div><div class="sx-k">Set bonuses</div>${setBonuses()}</div></div></div>`;
     el.querySelector(".sx-list").scrollTop = keep;
-    for(const b of el.querySelectorAll(".pc-slot")) b.onclick = () => pick(+b.dataset.k);
-    el.querySelector('[data-act="preset"]').onclick = () => gearPreset();
+    for(const b of el.querySelectorAll(".pc-slot")) b.onclick = () => { disarmClear(); pick(+b.dataset.k); };
+    el.querySelector('[data-act="preset"]').onclick = () => { disarmClear(); gearPreset(); };
     el.querySelector('[data-act="adv"]').onclick = () => {
+      disarmClear();
       advOpen = !advOpen;
       if(advOpen) impOpen = false;
       paintMid();
       if(advOpen) ensureAdvSeeded();
     };
     el.querySelector('[data-act="imp"]').onclick = () => {
+      disarmClear();
       impOpen = !impOpen;
       if(impOpen) advOpen = false;
       paintMid();
       if(impOpen) refreshSheet();
     };
-    el.querySelector('[data-act="clear"]').onclick = () => { if(confirm("Remove every fragment from this combatant?")){ sel = 0; recNote = ""; impResult = null; delete member().fragments; gearChanged(); } };
+    el.querySelector('[data-act="io"]').onclick = () => {
+      disarmClear();
+      if(typeof openFragIO === "function") openFragIO("export");
+    };
+    el.querySelector('[data-act="clear"]').onclick = () => {
+      if(!n) return;
+      if(!clearArmed){
+        clearArmed = true;
+        clearArmTimer = setTimeout(() => { disarmClear(); if(host && host.querySelector(".sx-mid")) paintMid(); }, 3200);
+        paintMid();
+        return;
+      }
+      disarmClear();
+      sel = 0; recNote = ""; impResult = null; delete member().fragments; gearChanged();
+    };
     wireAdv(el);
     wireImp(el);
   }

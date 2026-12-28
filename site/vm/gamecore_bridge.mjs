@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.7";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.7";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.7";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.7";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.7";
-import { runReplaySummary } from "./replay.mjs?v=0.3.7";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.7";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.7";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.8";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.8";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.8";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.8";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.8";
+import { runReplaySummary } from "./replay.mjs?v=0.3.8";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.8";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.8";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -193,7 +193,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.7";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.8";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -2935,15 +2935,20 @@ export class GamecoreBridge {
           recordAction({ type: "ep", ep: requestedEp });
         }
       } else if (type === "ep_reroll") {
-        const pool = [
-          ...(Array.isArray(wt.battle.ep_skill_deck) ? wt.battle.ep_skill_deck : []),
-          ...(Array.isArray(wt.battle.used_ep_skill_deck) ? wt.battle.used_ep_skill_deck : []),
-        ].filter(Boolean);
-        if (pool.length > 1) this.db.shuffle(this.uctx, mods.SEED_TYPE.INGAME, pool);
+        const pool = (Array.isArray(wt.battle.ep_skill_deck) ? wt.battle.ep_skill_deck : []).filter(Boolean);
+        if (pool.length > 1) {
+          const epKey = (e) => `${e?.card_id ?? e?.id ?? ""}:${e?.card_res_id ?? e?.res_id ?? ""}`;
+          const prevFront = pool.slice(0, 3).map(epKey).sort().join("|");
+          const maxTries = pool.length > 3 ? 6 : 1;
+          for (let attempt = 0; attempt < maxTries; attempt++) {
+            this.db.shuffle(this.uctx, mods.SEED_TYPE.INGAME, pool);
+            if (pool.length <= 3) break;
+            if (pool.slice(0, 3).map(epKey).sort().join("|") !== prevFront) break;
+          }
+        }
         while (pool.length < 3) pool.push(null);
         wt.battle.ep_skill_deck = pool;
-        wt.battle.used_ep_skill_deck = [];
-        this._emit("lab", "[lab] Reroll Ego / Partner skill slots");
+        this._emit("lab", "[lab] Reroll unused Ego / Partner skill slots");
         recordAction({ type: "ep_reroll" });
       } else if (type === "fetch" && action.card_id) {
         const resId = String(action.card_id);

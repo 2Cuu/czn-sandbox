@@ -1,5 +1,5 @@
 'use strict';
-const BUILD_VERSION='0.3.7';
+const BUILD_VERSION='0.3.8';
 const STATIC_CACHE='czn-static-'+BUILD_VERSION;
 self.addEventListener('install', e=>e.waitUntil(self.skipWaiting()));
 // Activate clears all cached ?v= entries so updated builds never serve stale assets (rev 54).
@@ -15,7 +15,7 @@ function isImmutableStatic(u, scopePath){
   if (!u.pathname.startsWith(scopePath)) return false;
   const rel=u.pathname.slice(scopePath.length);
   if (!rel || rel==='index.html' || rel==='app.html' || rel==='main.js' || rel==='relay.js' || rel==='sw.js' || rel==='version.json' || rel.startsWith('api/')) return false;
-  if (u.searchParams.get('v')===BUILD_VERSION && /\.(?:wasm|bin|mjs|js|css|json|svg|png|woff2?)$/i.test(rel)) return true;
+  if (u.searchParams.get('v')===BUILD_VERSION && /\.(?:wasm|bin|mjs|js|css|json|svg|png|webp|woff2?)$/i.test(rel)) return true;
   return false;
 }
 const scopePath=new URL(self.registration.scope).pathname;
