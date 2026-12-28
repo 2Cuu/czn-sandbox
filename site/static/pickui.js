@@ -402,7 +402,7 @@ const PICKUI = (() => {
         <div class="sx-dtags"><em>${esc(fmtCost(sel.cost))} AP</em>${sel.course_no != null ? `<em class="t-promo">Course ${sel.course_no}</em>` : ""}<em class="t-promo">${sel.points ?? c.points} Faint Memory pt</em>${(sel.epiphany ?? c.epiphany) ? "<em>takes Epiphanies</em>" : "<em>no Epiphany</em>"}${nTotal ? `<em class="t-cur">${hasVars && nExact !== nTotal ? `${nExact} this / ${nTotal} total` : `${nTotal}`} in deck</em>` : ""}</div></div>
       <div class="bx-body"><div class="pk-bigcard">${cardHtml(v, true)}</div>
         ${varChips}
-        <div class="bx-blk"><div class="desc pk-big">${sel.desc || ""}</div>${(sel.talents || []).length ? `<div class="dk-tal">${sel.talents.map(esc).join(" · ")}</div>` : ""}</div>
+        <div class="bx-blk"><div class="desc pk-big">${sel.desc || ""}</div></div>
         ${c.note ? `<div class="bx-warn">${esc(c.note)}</div>` : ""}
         <div class="bx-acts"><button class="bx-pri pk-add">Add${hasVars ? ` ${esc(rarName(sel.rarity))}` : ""} to deck</button></div></div>`;
     det.querySelectorAll("[data-pvar]").forEach(b => b.onclick = () => {

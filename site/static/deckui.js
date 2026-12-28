@@ -92,7 +92,7 @@ const DECKUI = (() => {
         (e.engrave || []).length ? `<b class="m-sup" title="Persona engravings: ${esc((e.engrave || []).join(", "))}">◈${e.engrave.length}</b>` : "",
         e.desire && Object.keys(e.desire).length ? `<b class="m-neu" title="Desire: ${esc(Object.entries(e.desire).map(([t, n]) => n + " " + ((SEA.meta && SEA.meta.desire.find(d => d.id === t)) || {name: t}).name).join(", "))}">Lv${Object.values(e.desire).reduce((a, x) => a + (+x || 0), 0)}</b>` : "",
         v.season != null && member().season != null && v.season !== member().season ? `<b class="m-off" title="Season ${v.season} card; the deck is set to ${member().season === 0 ? "no season" : "Season " + member().season} (allowed, warns)">S${v.season}</b>` : ""].join("");
-      const tip = tipAttr([{title: v.name, div: typeof cardDivineInfo === "function" ? cardDivineInfo(cv, false) : null, desc: (typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")) + (v.talents && v.talents.length ? `<div class="tg">${v.talents.map(esc).join(" · ")}</div>` : "")}, ...(v.tips || []).filter(t => t && t.title !== v.name)], "card");
+      const tip = tipAttr([{title: v.name, div: typeof cardDivineInfo === "function" ? cardDivineInfo(cv, false) : null, desc: typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")}, ...(v.tips || []).filter(t => t && t.title !== v.name)], "card");
       // B69 (U96): Dupe / Remove right on the card
       const cacts = `<button data-cact="dup" title="Add another copy of this card (same version and Epiphanies)">Dupe</button><button data-cact="rm" class="x" title="Remove this card from the deck">Remove</button>`;
       return `<div class="dk-cell${v.own ? "" : " added"}${on}" data-i="${i}" ${tip}>${cardHtml(cv, true)}<div class="dk-marks">${marks}</div><div class="dk-cacts">${cacts}</div></div>`;
@@ -218,7 +218,7 @@ const DECKUI = (() => {
     const ruleNeu = sig, ruleDiv = !hasEpi(e);
     body.innerHTML = `<div class="dk-prev">${cardHtml(cv, true)}<div class="dk-pt"><div class="sx-dtitle">${esc(v.name)}</div>
         <div class="sx-dtags">${v.own ? "<em>own card</em>" : "<em>added</em>"}${v.course_no != null ? `<em class="t-promo">Course ${v.course_no}</em>` : ""}${sig ? `<em class="t-promo">${esc(opt.label)}</em>` : ""}${e.neutral ? "<em>◆ Neutral</em>" : ""}${e.divine ? "<em>✦ Divine</em>" : ""}${(e.support || []).length ? "<em>★ Partner</em>" : ""}</div>
-        <div class="dk-desc desc">${typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")}</div>${v.talents && v.talents.length ? `<div class="dk-tal">${v.talents.map(esc).join(" · ")}</div>` : ""}</div></div>
+        <div class="dk-desc desc">${typeof formatCardDesc === "function" ? formatCardDesc(cv) : (v.desc || "")}</div></div></div>
       ${slot && slot.options.length > 1 ? `<div class="bx-blk"><div class="sx-k">Version <small>Signature Epiphany</small></div>
         <div class="sx-dchips dk-vers">${slot.options.map(o => `<button class="sx-chip dk-ver ${o.id === e.id ? "on" : ""}" data-id="${esc(o.id)}" title="${esc(stripMarkup(o.desc || ""))}">${esc(o.label)}</button>`).join("")}</div>
         </div>` : ""}

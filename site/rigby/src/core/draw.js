@@ -10,9 +10,9 @@
 //     // light: [r, g, b, a] tint; dark: [r, g, b] dark tint or null; blend: normal / additive / multiply / screen
 //   });
 
-import { regionPlacement } from './atlas.js?v=0.3.5';
-import { Clipper } from './clipping.js?v=0.3.5';
-import { Affine } from './math.js?v=0.3.5';
+import { regionPlacement } from './atlas.js?v=0.3.6';
+import { Clipper } from './clipping.js?v=0.3.6';
+import { Affine } from './math.js?v=0.3.6';
 
 export const QUAD = [0, 1, 2, 0, 2, 3];
 const DEFAULT_TINT = Object.freeze([1, 1, 1, 1]);

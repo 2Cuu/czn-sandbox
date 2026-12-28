@@ -1,9 +1,9 @@
 // Card description, Epiphany, Persona, Desire, and tooltip formatter.
 // Renders card descriptions, Epiphanies, Persona engravings, Desire counts, and status/keyword tooltips.
 
-import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.5';
-import { gearStats } from './domain_core.mjs?v=0.3.5';
-import { gFloor, gRound, EGO_RES } from './stages.mjs?v=0.3.5';
+import { lst, num, intNum, round2, titleCase, stripGlossary } from './catalog.mjs?v=0.3.6';
+import { gearStats } from './domain_core.mjs?v=0.3.6';
+import { gFloor, gRound, EGO_RES } from './stages.mjs?v=0.3.6';
 
 export const NO_BUFF_FX_CS = new Set(['cs06_0120', 'cs06_0127']);
 export const DEF_BASED = {
@@ -24,10 +24,29 @@ const COUNTED_TALENTS = {
   TALENT_RECALL: 'recall_count',
 };
 const _NUMBERED_TAL = /^(TALENT_(?:EXHAUST|REMOVE|RECALL|CONNECT))_(\d+)$/;
+// Exact hidden-talent filter from native game/tooltip.js #240 (getTalent).
+const HIDDEN_DISPLAY_TALENTS = new Set([
+  'TALENT_NONE',
+  'TALENT_IRREMOVABLE',
+  'TALENT_MOVE_TO_DISCARD',
+  'TALENT_OPTION_SELECT',
+  'TALENT_VALLISTA',
+  'TALENT_POACHER',
+  'TALENT_DEXTERITY_BASE_DMG',
+  'TALENT_DMG_DECREASE_BASE_DMG',
+  'TALENT_RHYTHM',
+  'TALENT_DICE',
+]);
+const TEXT_FALLBACK_TALENTS = new Set(['TALENT_BULLET', 'TALENT_SHADOW', 'TALENT_REPLICATION']);
 
 function talentBase(t) {
   const m = _NUMBERED_TAL.exec(t || '');
   return m ? [m[1], Number(m[2])] : [t || '', 0];
+}
+function talentBaseKey(t) {
+  return String(t || '')
+    .replace(/^(TALENT_(?:EXHAUST|REMOVE|RECALL|BIND|UNIQUE_TIPERA|CONNECT|COURSE))_\d.*$/, '$1')
+    .replace(/^TALENT_UNIQUE_OLGA[12]?$/, 'TALENT_UNIQUE_OLGA');
 }
 export function egoCommon(x) { return EGO_COMMON[x || ''] || 'NONE'; }
 export function egoLabel(cat, ego) {
@@ -136,11 +155,12 @@ export class GameData {
       const t = r ? this.text(r.title) : '';
       return t ? t.replaceAll('#course_no#', cm[1]) : `Course ${cm[1]}`;
     }
-    const key = raw.replace(/_\d.*$/, '');
+    const key = /^TALENT_UNIQUE_OLGA[12]?$/.test(raw) ? 'TALENT_UNIQUE_OLGA' : raw.replace(/_\d.*$/, '');
     if (!key || key === 'TALENT_NONE') return '';
     const r = this.row('tooltip@tooltip', key) || this.row('tooltip', key);
     const t = r ? this.text(r.title) : '';
-    return t ? t.replace(/\s*\(#.*$/, '') : '';
+    if (t) return t.replace(/\s*\(#.*$/, '');
+    return TEXT_FALLBACK_TALENTS.has(key) ? (this.text(key) || '') : '';
   }
   constVal(key, def = 0) {
     const r = this.row('constant_metagame@constant_meta', key);
@@ -1187,6 +1207,116 @@ export function markup(text, data, calc = null) {
   return t.replaceAll('\u200b', '').trim();
 }
 
+export function cardTalentEntries(dataOrCat, card, { live = false } = {}) {
+  const data = gameDataFor(dataOrCat);
+  if (!card || typeof card !== 'object') return [];
+  const rawList = Array.isArray(card.talents)
+    ? card.talents
+    : (card.card_id ? lst(data.card(card.card_id).talent) : []);
+  if (!rawList.length) return [];
+
+  const addedSet = new Set();
+  if (live && Array.isArray(card.extra_talents)) {
+    for (const t of card.extra_talents) if (t) addedSet.add(talentBaseKey(t));
+  }
+
+  const out = [];
+  const seen = new Set();
+  for (const raw of rawList) {
+    const id = String(raw || '').trim();
+    if (!id || HIDDEN_DISPLAY_TALENTS.has(id)) continue;
+    const base = talentBaseKey(id);
+    if (HIDDEN_DISPLAY_TALENTS.has(base)) continue;
+    const dedupKey = base === 'TALENT_COURSE' ? id : base;
+    if (seen.has(dedupKey)) continue;
+
+    let label = '';
+    if (id === 'TALENT_UNPLAYABLE') {
+      label = data.talentTitle(id) || 'Unactivatable';
+    } else if (base === 'TALENT_EXHAUST' || base === 'TALENT_RECALL' || base === 'TALENT_REMOVE') {
+      const attr = COUNTED_TALENTS[base];
+      const parsedN = talentBase(id)[1];
+      const rawCnt = card[attr];
+      const n = (rawCnt !== undefined && rawCnt !== null && rawCnt !== '')
+        ? Number(rawCnt) + 1
+        : (parsedN > 0 ? parsedN : 1);
+      if (base === 'TALENT_RECALL' && n <= 0) continue;
+      if (n > 1) {
+        const rn = data.row('tooltip@tooltip', `${base}_N`) || data.row('tooltip', `${base}_N`);
+        const tn = rn ? data.text(rn.title) : '';
+        label = tn ? tn.replaceAll(`#${attr}#`, fmtNum(n)) : `${data.talentTitle(base)} ${fmtNum(n)}`;
+      } else {
+        label = data.talentTitle(base);
+      }
+    } else if (base === 'TALENT_BIND') {
+      const bm = /^TALENT_BIND_(\d+)_(\d+)$/.exec(id);
+      const max = Number(card.bind_max ?? (bm ? bm[2] : 0));
+      const cur = Number(card.bind ?? (bm ? bm[1] : (max > 0 ? 1 : 0)));
+      const bt = data.talentTitle(base) || 'Bind';
+      label = max > 0 ? `${bt} (${fmtNum(Math.min(max, Math.max(1, cur)))}/${fmtNum(max)})` : bt;
+    } else if (base === 'TALENT_UNIQUE_TIPERA') {
+      const tm = /^TALENT_UNIQUE_TIPERA_(\d+)$/.exec(id);
+      const bt = data.talentTitle(base) || 'Form Upgrade';
+      if (card.tipera && Number(card.tipera.max) > 0) {
+        label = `${bt} (${fmtNum(card.tipera.count ?? 0)}/${fmtNum(card.tipera.max)})`;
+      } else if (tm && Number(tm[1]) > 0) {
+        label = `${bt} (0/${fmtNum(Number(tm[1]))})`;
+      } else {
+        label = bt;
+      }
+    } else if (base === 'TALENT_UNIQUE_OLGA') {
+      const bt = data.talentTitle(base) || 'Rapacity';
+      if (card.olga && Number(card.olga.max) > 0) {
+        label = `${bt} (${fmtNum(card.olga.count ?? 0)}/${fmtNum(card.olga.max)})`;
+      } else {
+        label = bt;
+      }
+    } else if (DESIRE_TALENTS.includes(id)) {
+      const bt = data.talentTitle(id) || humanize(id.replace(/^TALENT_/, ''));
+      const n = card.desire?.[id] != null
+        ? Math.trunc(Number(card.desire[id]))
+        : rawList.filter(x => x === id).length;
+      label = n > 1 ? `${bt} ${fmtNum(n)}` : bt;
+    } else if (id === 'TALENT_CONNECT_INFINITE') {
+      label = data.talentTitle(id) || 'Linked ∞';
+    } else if (base === 'TALENT_CONNECT') {
+      label = data.talentTitle(base) || 'Linked';
+    } else {
+      label = data.talentTitle(id);
+    }
+
+    label = String(label || '').trim();
+    if (!label) continue;
+    seen.add(dedupKey);
+    out.push({
+      id,
+      base,
+      label,
+      added: addedSet.has(base),
+      ...(id === 'TALENT_UNPLAYABLE' ? { unplayable: true } : {}),
+    });
+  }
+  return out;
+}
+
+export function formatTalentHeaderHtml(entries) {
+  if (!Array.isArray(entries) || !entries.length) return '';
+  const normal = entries.filter(e => !e.unplayable);
+  const unp = entries.filter(e => e.unplayable);
+  const parts = [];
+  if (normal.length) {
+    const allAdd = normal.every(e => e.added);
+    const items = normal.map(e => e.added
+      ? `<span class="tal-kw tal-add">${escapeHtml(e.label)}</span>`
+      : `<span class="tal-kw">${escapeHtml(e.label)}</span>`).join(' / ');
+    parts.push(`<div class="tal-line${allAdd ? ' all-add' : ''}">[ ${items} ]</div>`);
+  }
+  for (const u of unp) {
+    parts.push(`<div class="tal-unp${u.added ? ' tal-add' : ''}">${escapeHtml(u.label)}</div>`);
+  }
+  return parts.join('');
+}
+
 export function describeCard(ctx, card, { live = false, raw = null } = {}) {
   const data = gameDataFor(ctx.data || ctx.cat || ctx);
   let rtxt = raw !== null ? raw : tiperaDesc(data, card);
@@ -1433,12 +1563,15 @@ export function describeCard(ctx, card, { live = false, raw = null } = {}) {
       out += `<br><span class="sky">\u25c8 ${titleCase((r.link_eidolon_slot_type_define_id || '').replace('ds03_', ''))}:</span> ` + body;
     }
   }
-  return out
+  const body = out
     .replace(/\x03([^\x07\x05<]*?)\x07/g, (_, x) => UP + x + END)
     .replace(/\x04([^\x07\x05<]*?)\x07/g, (_, x) => DOWN + x + END)
     .replaceAll('\x07', '')
     .replaceAll(UP, '<span class="up">').replaceAll(DOWN, '<span class="down">')
     .replaceAll(SKY, '<span class="sky">').replaceAll(END, '</span>');
+  if (raw !== null) return body;
+  const header = formatTalentHeaderHtml(cardTalentEntries(data, card, { live }));
+  return header ? (header + body) : body;
 }
 
 // ============================================================================

@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.3.5";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.5";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.5";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.5";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.3.5";
-import { runReplaySummary } from "./replay.mjs?v=0.3.5";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.5";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.3.5";
+import { SSRAArchive } from "./ssra.mjs?v=0.3.6";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.3.6";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.3.6";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.3.6";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.3.6";
+import { runReplaySummary } from "./replay.mjs?v=0.3.6";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.3.6";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.3.6";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -190,7 +190,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.3.5";
+    const tag = (preloaded && preloaded.buildTag) || "0.3.6";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -4338,12 +4338,30 @@ export class GamecoreBridge {
     return s;
   }
 
+  _talentBaseKey(t) {
+    return String(t || "")
+      .replace(/^(TALENT_(?:EXHAUST|REMOVE|RECALL|BIND|UNIQUE_TIPERA|CONNECT|COURSE))_\d.*$/, "$1")
+      .replace(/^TALENT_UNIQUE_OLGA[12]?$/, "TALENT_UNIQUE_OLGA");
+  }
+
+  _mergedRawTalents(c) {
+    if (!c) return null;
+    const base = Array.isArray(c.talents) ? c.talents : null;
+    const pass = Array.isArray(c.passive_talents) && c.passive_talents.length ? c.passive_talents : null;
+    if (!base && !pass) return null;
+    if (!pass) return base;
+    const out = base ? base.slice() : [];
+    for (const t of pass) if (!out.includes(t)) out.push(t);
+    return out;
+  }
+
   _cardTalents(c, row = null) {
     if (!c) return [];
     const r = row || this.db.get("card", c.res_id) || {};
     const rawTalents = this.db.toArray(r.talent).map((x) => this._normalizeTalent(x)).filter(Boolean);
-    const baseTalents = Array.isArray(c.talents)
-      ? c.talents.map((x) => this._normalizeTalent(x)).filter(Boolean)
+    const mergedRaw = this._mergedRawTalents(c);
+    const baseTalents = mergedRaw
+      ? mergedRaw.map((x) => this._normalizeTalent(x)).filter(Boolean)
       : rawTalents;
     const addedTalents = Array.isArray(c.add_talents)
       ? c.add_talents.map((x) => this._normalizeTalent(x)).filter(Boolean)
@@ -4352,6 +4370,46 @@ export class GamecoreBridge {
       (Array.isArray(c.remove_talents) ? c.remove_talents : []).map((x) => this._normalizeTalent(x)).filter(Boolean)
     );
     return [...new Set([...baseTalents, ...addedTalents])].filter((x) => x && !removedSet.has(x));
+  }
+
+  _extraCardTalents(c, row, liveTalents, sparks = null) {
+    const out = [];
+    const seen = new Set();
+    const push = (raw) => {
+      const t = this._normalizeTalent(raw);
+      if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+    };
+    if (Array.isArray(c?.add_talents)) {
+      for (const t of c.add_talents) push(t);
+    }
+    if (!Array.isArray(liveTalents) || !liveTalents.length) return out;
+    const r = row || this.db.get("card", c?.res_id) || {};
+    const staticBase = new Set();
+    const addStatic = (raw) => {
+      const t = this._normalizeTalent(raw);
+      if (t) staticBase.add(this._talentBaseKey(t));
+    };
+    for (const t of this.db.toArray(r.talent)) addStatic(t);
+    if (Array.isArray(sparks) && sparks.length) {
+      for (const sid of sparks) {
+        const sr = this.db.get("r_spark", sid);
+        if (sr?.add_talent) {
+          for (const t of this.db.toArray(sr.add_talent)) addStatic(t);
+        }
+      }
+    }
+    if (Array.isArray(c?.eidolon_reward_ids) && c.eidolon_reward_ids.length) {
+      for (const rid of c.eidolon_reward_ids) {
+        const er = this.db.get("eidolon_card_reward", rid);
+        if (er?.slot_add_card_talent) {
+          for (const t of this.db.toArray(er.slot_add_card_talent)) addStatic(t);
+        }
+      }
+    }
+    for (const t of liveTalents) {
+      if (!staticBase.has(this._talentBaseKey(t))) push(t);
+    }
+    return out;
   }
 
   _removedCardIds() {
@@ -4655,7 +4713,7 @@ export class GamecoreBridge {
       retained: liveTalents.includes("TALENT_RETAIN"),
       bind: bindDisp,
       bind_max: bindMax,
-      extra_talents: Array.isArray(c.add_talents) ? c.add_talents.map((x) => this._normalizeTalent(x)).filter(Boolean) : [],
+      extra_talents: this._extraCardTalents(c, row, liveTalents, sparks),
       unplayable,
       leaded: liveTalents.includes("TALENT_LEAD"),
       ignite: Number(c.ignite ?? 0),
@@ -5331,7 +5389,8 @@ export class GamecoreBridge {
     };
 
     const wpEnum = this.mods?.TALENT?.TALENT_WEAKPOINT ?? 33;
-    if (Array.isArray(vmCard?.talents) && (vmCard.talents.includes(wpEnum) || vmCard.talents.includes("TALENT_WEAKPOINT"))) {
+    const mergedTals = this._mergedRawTalents(vmCard);
+    if (Array.isArray(mergedTals) && (mergedTals.includes(wpEnum) || mergedTals.includes("TALENT_WEAKPOINT"))) {
       return true;
     }
 

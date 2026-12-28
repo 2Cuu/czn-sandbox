@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.5';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.6';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.3.5';
+} from './domain_core.mjs?v=0.3.6';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.3.5';
-import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.5';
+} from './stages.mjs?v=0.3.6';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.6';
 import {
-  activeSynergies, allSparks, applySparks, cardGrades, cardSeason, checkCard, CLASS_DEF_BASED, deckCounts,
+  activeSynergies, allSparks, applySparks, cardGrades, cardSeason, cardTalentEntries, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId, dishCourseNo,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   limitBreakCsChanges, luxUmbra, markup, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.3.5';
+} from './describe.mjs?v=0.3.6';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -1460,6 +1460,7 @@ function builderCardView(data, member, cid, sparks = [], { withTips = false, lbC
   const view = {
     id: cid, name: c.name.replaceAll('\u200b', ''), cost: c.cost, x_cost: c.cost === -1, category: c.category, desc,
     talents: c.talents.map(x => data.talentTitle(x)).filter(Boolean),
+    talent_tags: cardTalentEntries(data, c, { live: false }),
     rarity: r.rarity || '', talent_ids: [...c.talents], course_no: dishCourseNo(c.talents), desire,
     season: cardSeason(data, cid), desire_card: desireCard(data, cid),
     grades: cg ? cg.grades : null, grade_kind: cg ? cg.kind : null,
@@ -1597,12 +1598,12 @@ export function poolCards(cat, cid, other = false) {
     if (!other && Array.isArray(v.grades) && v.grades.length > 1) {
       v.variants = v.grades.map(g => {
         if (g.id === v.id) {
-          return { id: v.id, grade: g.grade, rarity: v.rarity, name: v.name, cost: v.cost, x_cost: v.x_cost, category: v.category, desc: v.desc, talents: v.talents, talent_ids: v.talent_ids, course_no: v.course_no, points: v.points, epiphany: v.epiphany };
+          return { id: v.id, grade: g.grade, rarity: v.rarity, name: v.name, cost: v.cost, x_cost: v.x_cost, category: v.category, desc: v.desc, talents: v.talents, talent_tags: v.talent_tags, talent_ids: v.talent_ids, course_no: v.course_no, points: v.points, epiphany: v.epiphany };
         }
         const vr = cat.row('card', g.id) || r;
         const vk = addCostRow(vr), vpts = vk ? pointVal(data, vk, 0) : 0;
         let vv; try { vv = builderCardView(data, m, g.id); } catch (ex) { vv = { id: g.id, name: g.id, desc: `(error: ${ex?.message || ex})` }; }
-        return { id: g.id, grade: g.grade, rarity: vv.rarity || g.rarity, name: vv.name, cost: vv.cost, x_cost: vv.x_cost, category: vv.category, desc: vv.desc, talents: vv.talents, talent_ids: vv.talent_ids, course_no: vv.course_no, points: Math.trunc((vpts || 0) * POINT_SHOW), epiphany: vr.battle_r_spark_enable_flag === 'YES' };
+        return { id: g.id, grade: g.grade, rarity: vv.rarity || g.rarity, name: vv.name, cost: vv.cost, x_cost: vv.x_cost, category: vv.category, desc: vv.desc, talents: vv.talents, talent_tags: vv.talent_tags, talent_ids: vv.talent_ids, course_no: vv.course_no, points: Math.trunc((vpts || 0) * POINT_SHOW), epiphany: vr.battle_r_spark_enable_flag === 'YES' };
       });
     }
     let arr = groups.get(groupSort); if (!arr) { arr = []; groups.set(groupSort, arr); } arr.push(v);

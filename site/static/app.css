@@ -1001,8 +1001,14 @@ header .stage-btn{max-width:330px;overflow:hidden;text-overflow:ellipsis;white-s
 #poolDlg .bslot:hover{border-color:var(--ap)} #poolDlg .bslot.picked{border-color:#6dff8e;background:#6dff8e22}
 #poolDlg .nm{font-weight:700;font-size:12px} #poolDlg .cs{float:right;color:var(--ap);font-weight:700} #poolDlg .ds{margin-top:4px;line-height:1.35} #poolDlg .tg{color:#9fd6ff}
 .desc .fc,#bld .fc{color:#7fe0a8} .desc .rc,#bld .rc{color:#ff8a8a} .desc .hl,#bld .hl{color:#ffcf7a} .desc .trig,#bld .trig{color:#9fd6ff}
-.gcard .badges{position:absolute;left:6%;top:30%;display:flex;flex-direction:column;gap:2px;z-index:3}
-.gcard .badges span{font-size:9px;font-weight:700;background:#000b;border-radius:4px;padding:1px 4px;color:#ffd36b}
+.tal-line{color:#ffc978;font-weight:700;letter-spacing:.1px;margin-bottom:3px;line-height:1.25}
+.tal-line.all-add,.tal-kw.tal-add,.tal-unp.tal-add{color:#afff25}
+.tal-unp{color:#ff8e8e;font-weight:700;margin-bottom:2px;line-height:1.2}
+.gcard .badges{position:absolute;left:6%;top:30%;max-width:88%;display:flex;flex-direction:column;align-items:flex-start;gap:2px;z-index:3}
+.gcard .badges span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;font-weight:700;background:#000b;border-radius:4px;padding:1px 4px;color:#ffd36b}
+.gcard .badges span.b-tal{color:#ffc978;border:1px solid #ffc97866;background:#1e1608ee}
+.gcard .badges span.b-add{color:#d4ff7a!important;border:1px solid #96eb34!important;background:#132c07ee!important;box-shadow:0 0 6px #96eb3466}
+:is(#held,#exhibit,.hcd.big) .gcard .badges span.b-tal{display:none}
 .gcard .badges span.b-rec{color:#b8ffc8;border:1px solid #4fd97a;background:#06300fee;font-size:11px;letter-spacing:.3px;box-shadow:0 0 6px #4fd97a88}
 .gcard .badges span.b-rm{color:#ffc9c9;border:1px solid #c05050;background:#2e0b0bee;font-size:10px}
 .gcard .badges span.b-olga{color:#ffc4c4;border:1px solid #c04848;background:#2e0a0aee;font-size:11px;letter-spacing:.3px;box-shadow:0 0 6px #c0484888}

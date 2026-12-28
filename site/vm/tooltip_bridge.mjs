@@ -8,9 +8,9 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.3.5";
-import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.5";
-import { fastClone } from "./vm.mjs?v=0.3.5";
+import { round2 } from "./catalog.mjs?v=0.3.6";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.3.6";
+import { fastClone } from "./vm.mjs?v=0.3.6";
 
 const _hasOwn = Object.prototype.hasOwnProperty;
 
@@ -473,10 +473,15 @@ export function ensureToolTip(bridge) {
 function wrapBattleCard(bridge, b, rawBc, charResByVmId) {
   const charResId = rawBc.char_res_id ?? charResByVmId.get(Number(rawBc.char_id));
   const info = Object.assign(Object.create(rawBc), { char_res_id: charResId });
+  const baseTals = Array.isArray(rawBc.talents) ? rawBc.talents : [];
+  const passTals = Array.isArray(rawBc.passive_talents) && rawBc.passive_talents.length ? rawBc.passive_talents : null;
+  const talentsResult = passTals
+    ? [...baseTals, ...passTals.filter((t) => !baseTals.includes(t))]
+    : baseTals;
   return Object.assign(Object.create(rawBc), {
     info,
     res: bridge.db.get("card", rawBc.res_id),
-    talents_result: rawBc.talents || [],
+    talents_result: talentsResult,
     is_stage_deck_card: false,
     checkRSparkCardChange: () => false,
   });
