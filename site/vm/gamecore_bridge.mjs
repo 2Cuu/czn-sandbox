@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.4.1";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.4.1";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.4.1";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.4.1";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.4.1";
-import { runReplaySummary } from "./replay.mjs?v=0.4.1";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.4.1";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.4.1";
+import { SSRAArchive } from "./ssra.mjs?v=0.4.2";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.4.2";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.4.2";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.4.2";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.4.2";
+import { runReplaySummary } from "./replay.mjs?v=0.4.2";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.4.2";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.4.2";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -193,7 +193,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.4.1";
+    const tag = (preloaded && preloaded.buildTag) || "0.4.2";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -3140,8 +3140,16 @@ export class GamecoreBridge {
           const cd = action.countdown ?? action.mon_turn;
           if (cd != null) m.mon_turn = Math.max(0, Number(cd));
           if (action.tenacity != null) {
-            m.ego_field_value = Math.max(0, Number(action.tenacity));
-            if (m.ego_field_value > 0) m.ego_breaked = false;
+            const ten = Math.max(0, Number(action.tenacity));
+            m.ego_field_value = ten;
+            if (ten > Number(m.ego_field_max_value || 0)) m.ego_field_max_value = ten;
+            if (ten > 0) {
+              m.ego_breaked = false;
+              m.ego_break_flag = false;
+              m.groggy = false;
+              m.is_break = false;
+              m.broken = false;
+            }
           }
           this._refreshCards(wt);
           recordAction({ ...action });
@@ -3463,19 +3471,20 @@ export class GamecoreBridge {
     wt.checking_light_dark = wf.checking_light_dark;
     wt.immediatePassiveCSLogScopeDepth = wf.immediatePassiveCSLogScopeDepth;
     wt.monsterHitBatchDepth = wf.monsterHitBatchDepth;
-    wt.monsterHitBatchSlots = wf.monsterHitBatchSlots ? fastClone(wf.monsterHitBatchSlots) : wf.monsterHitBatchSlots;
-    wt.cardUseOccurContext = wf.cardUseOccurContext ? fastClone(wf.cardUseOccurContext) : wf.cardUseOccurContext;
-    wt.cardUseOccurTriggerCard = wf.cardUseOccurTriggerCard ? fastClone(wf.cardUseOccurTriggerCard) : wf.cardUseOccurTriggerCard;
+    const keep = (v) => (cloneForReuse && v ? fastClone(v) : v);
+    wt.monsterHitBatchSlots = keep(wf.monsterHitBatchSlots);
+    wt.cardUseOccurContext = keep(wf.cardUseOccurContext);
+    wt.cardUseOccurTriggerCard = keep(wf.cardUseOccurTriggerCard);
     wt.cardUseOccurFinishMove = wf.cardUseOccurFinishMove;
     if (wf.waveBlocked) wt._waveTransitionBlockedSet = new Set(wf.waveBlocked);
     else if (wf.hasWaveBlocked) wt._waveTransitionBlockedSet = null;
     else wt._waveTransitionBlockedSet = undefined;
-    wt.deferredImmediatePassiveCSLogs = wf.deferredImmediatePassiveCSLogs ? fastClone(wf.deferredImmediatePassiveCSLogs) : wf.deferredImmediatePassiveCSLogs;
+    wt.deferredImmediatePassiveCSLogs = keep(wf.deferredImmediatePassiveCSLogs);
     wt.pyeonrin_reaction_group_id = wf.pyeonrin_reaction_group_id;
-    wt.perCastPyeonrinPending = wf.perCastPyeonrinPending ? fastClone(wf.perCastPyeonrinPending) : wf.perCastPyeonrinPending;
+    wt.perCastPyeonrinPending = keep(wf.perCastPyeonrinPending);
     wt.multiplayShareBlocked = wf.multiplayShareBlocked;
-    wt._multiplay_lowest_hp_compare = wf.multiplayLowestHpCompare ? fastClone(wf.multiplayLowestHpCompare) : wf.multiplayLowestHpCompare;
-    wt.deltaFields = wf.deltaFields ? fastClone(wf.deltaFields) : wf.deltaFields;
+    wt._multiplay_lowest_hp_compare = keep(wf.multiplayLowestHpCompare);
+    wt.deltaFields = keep(wf.deltaFields);
     if (typeof wt.invalidatePassiveTypeIndex === "function") {
       try { wt.invalidatePassiveTypeIndex(); } catch (_) {}
     }
@@ -3732,7 +3741,7 @@ export class GamecoreBridge {
         this._restorePreviewSnap(snap, i < misses.length - 1, { restoreWarnings: true });
       }
     } catch (err) {
-      this._restorePreviewSnap(snap, false);
+      this._restorePreviewSnap(snap, false, { restoreWarnings: true });
       throw err;
     }
     return { results };
@@ -5162,6 +5171,7 @@ export class GamecoreBridge {
       try { enrichLiveCardNumbersNative(this, hand, epState.slots, monsters); } catch (err) { this._recordWarning("live_card_numbers", err?.message || err); }
     }
 
+    const removedIds = this._removedCardIds();
     return {
       vm_engine: {
         active: true,
@@ -5200,7 +5210,7 @@ export class GamecoreBridge {
         exhaust: (b.deck_info.exhaust || []).length,
         used: (b.deck_info.used || []).length,
         cook: (b.deck_info.cook || []).length,
-        removed: this._removedCardIds().length,
+        removed: removedIds.length,
       },
       piles_detail: {
         draw: cardNames(b.deck_info.deck).sort(),
@@ -5208,7 +5218,7 @@ export class GamecoreBridge {
         exhaust: cardNames(b.deck_info.exhaust),
         used: cardNames(b.deck_info.used),
         cook: cardNames(b.deck_info.cook),
-        removed: cardNames(this._removedCardIds()),
+        removed: cardNames(removedIds),
       },
       log: fullLog.slice(k).map((e) => (e && typeof e === "object" ? { ...e } : e)),
       log_from: k,
@@ -5540,12 +5550,6 @@ export class GamecoreBridge {
     return false;
   }
 
-  /**
-   * Read-only evaluation of live hand card and Ego Skill damage/shield/heal
-   * previews (base value, X-cost AP scaling, value-add modifiers, and
-   * per-target Weakness Attack / incoming debuffs). Restores any temporary
-   * probe fields so battle state is never mutated.
-   */
   _getSep() {
     if (this._sepInst) return this._sepInst;
     const Cls = this.mods?.SkillEffectProc;
@@ -5669,8 +5673,20 @@ export class GamecoreBridge {
     };
     const findSkillOnCard = (vmCard, effNames) => {
       if (!vmCard) return { skillId: undefined, attrs: [] };
+      const sm = b.skillMap || {};
+      if (Array.isArray(vmCard.skill_eff_ids)) {
+        for (const sid of vmCard.skill_eff_ids) {
+          const sk = sm[sid];
+          if (!sk || sk.removed) continue;
+          const er = this.db.get("skill_eff", sk.res_id);
+          if (er && effNames.has(String(er.eff || ""))) {
+            return { skillId: sk.skill_id, attrs: parseArr(er.eff_attr) };
+          }
+        }
+        return { skillId: undefined, attrs: [] };
+      }
       const cid = Number(vmCard.id);
-      for (const sk of Object.values(b.skillMap || {})) {
+      for (const sk of Object.values(sm)) {
         if (!sk || sk.removed || sk.parent?.type !== "CARD" || Number(sk.parent.id) !== cid) continue;
         const er = this.db.get("skill_eff", sk.res_id);
         if (er && effNames.has(String(er.eff || ""))) {
@@ -5707,11 +5723,7 @@ export class GamecoreBridge {
           }
         }
       }
-      if (fallback) {
-        const hit = effNames ? findSkillOnCard(fallback.vm, effNames) : { skillId: undefined, attrs: [] };
-        return { ...fallback, ...hit };
-      }
-      return null;
+      return fallback ? { ...fallback, skillId: undefined, attrs: [] } : null;
     };
 
     const DMG_EFFS = new Set(["SKILL_EFF_DMG", "SKILL_EFF_DMG_IGNORE_COND", "SKILL_EFF_FIX_COUNT_DMG"]);
@@ -5975,6 +5987,7 @@ export class GamecoreBridge {
 
     const members = (snap.members || []).map((mv) => {
       const vmId = this.charUiToVm.get(mv.uid);
+      const sp = vmId != null ? (this.memberSpecByVm.get(Number(vmId)) || {}) : {};
       const r = (k) => (vmId != null ? liveNum(vmId, k, 0) : 0);
       return {
         uid: mv.uid,
@@ -5990,9 +6003,9 @@ export class GamecoreBridge {
         def_shield_base: Number(mv.def_shield_base ?? mv.def_shield ?? mv.def_base ?? mv.def ?? 0),
         hp: Number(mv.hp ?? 0),
         cri: Number(mv.cri ?? 0),
-        cri_base: Number(mv.cri ?? 0),
+        cri_base: Number(sp.cri ?? mv.cri ?? 0),
         cri_dmg: Number(mv.cri_dmg ?? 150),
-        cri_dmg_base: Number(mv.cri_dmg ?? 150),
+        cri_dmg_base: Number(sp.cri_dmg ?? mv.cri_dmg ?? 150),
         ep_charge: Number(mv.ep_charge ?? 0),
         rates: {
           red: r(STAT_TYPE.S_RED_DMG_RATE),

@@ -1,7 +1,7 @@
 // Game rounding math, monster HP scaling, and stage metadata resolver
 // (1,541+ story, simulation, challenge, and custom stages).
 
-import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.4.1';
+import { num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.4.2';
 import {
   applyKeyword,
   encounterFights,
@@ -9,7 +9,7 @@ import {
   MonsterGroupPicker,
   T_KW,
   fmtG, rawList,
-} from './domain_core.mjs?v=0.4.1';
+} from './domain_core.mjs?v=0.4.2';
 
 const EPS = 1e-8;
 export function gFloor(x) { return Math.floor(x + EPS); }
@@ -1136,6 +1136,17 @@ export function customLayout(cat, ids) {
   return { battle: bid, slots, anchor: ids[ai] };
 }
 
+export function monsterDmgDecreaseForDef(cat, def) {
+  const sf = 'constant_meta(stat_formula)@constant_meta';
+  const r0 = cat.row(sf, 'dmg_decrease_rate_0_value') || cat.row('constant_meta', 'dmg_decrease_rate_0_value');
+  const rc = cat.row(sf, 'dmg_decrease_rate_curv_value') || cat.row('constant_meta', 'dmg_decrease_rate_curv_value');
+  const c0 = num(r0?.value, -160);
+  const curv = num(rc?.value, 300);
+  const d = Math.max(0, Number(def) || 0);
+  const raw = 0.1 + (curv + c0) / (d + curv);
+  return Math.round(Math.max(0.0001, Math.min(1, raw)) * 10000) / 10000;
+}
+
 function customStage(cat, key) {
   const spec = parseCustom(key);
   const lv = Math.max(1, Math.min(spec.lv, customMaxLevel(cat)));
@@ -1157,7 +1168,10 @@ function customStage(cat, key) {
       const ms = monsterStats(cat, mid, lay.slots[i], { ps: dps, stat, psOffset: null, keyword: md.kw || null });
       if ('hp' in md) ms.hp = md.hp;
       if ('atk' in md) ms.atk = md.atk;
-      if ('def' in md) ms.defense = md.def;
+      if ('def' in md) {
+        ms.defense = md.def;
+        ms.dmg_decrease_rate = monsterDmgDecreaseForDef(cat, md.def);
+      }
       const nonKw = {};
       for (const [k, v] of Object.entries(md)) if (k !== 'kw') nonKw[k] = v;
       if (Object.keys(nonKw).length) {
@@ -1238,6 +1252,7 @@ export function stagePreview(cat, key) {
     waves.push(w.monsters.map(m => ({
       ...unit(m.monster_id, m.hp, round2(m.atk), m.slot, null, mm[`m${wi}_${m.slot}`] || null),
       def: round2(m.defense),
+      dmg_decrease_rate: Math.round(num(m.dmg_decrease_rate, 1) * 10000) / 10000,
       keywords: (m.keywords || []).map(k => cat.text((cat.row(T_KW, k) || {}).name || '') || k),
     })));
   }
@@ -1251,7 +1266,11 @@ export function stagePreview(cat, key) {
       const ms = monsterStats(cat, tgt, old ? old.slot : 0, {
         ps: w0.ps, stat: st.stat, psOffset: old ? old.ps_offset : null, revise: w0.revise,
       });
-      waves[0].push({ ...unit(tgt, ms.hp, round2(ms.atk), ms.slot, i + 1), def: round2(ms.defense) });
+      waves[0].push({
+        ...unit(tgt, ms.hp, round2(ms.atk), ms.slot, i + 1),
+        def: round2(ms.defense),
+        dmg_decrease_rate: Math.round(num(ms.dmg_decrease_rate, 1) * 10000) / 10000,
+      });
     }
   }
   const uniq = [];

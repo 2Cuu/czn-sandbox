@@ -195,10 +195,9 @@ const HAND = (() => {
       }
       apply(o, g);
     }
-    if(H.picker) moving = paintRowFx() || moving;
     H.dirty = moving;
     if(!moving) H.last = 0;
-    if(sel && !sel.ego && sel.needs_target && typeof drawAim === "function") drawAim(0);
+    if(!H.ext && sel && !sel.ego && sel.needs_target && typeof drawAim === "function") drawAim(0);
     return updated || moving;
   }
   function frame(t){
@@ -552,7 +551,6 @@ const HAND = (() => {
     P.chosen.forEach((u, i) => { const o = H.cards.get(u); if(!o) return;
       o.tgt = {x: 640 + (i - (m - 1) / 2) * step, y: 375, s: 0.5, r: 0, z: 200 + i}; o.speed = 20; o.boost = 1.6; });
   }
-  function paintRowFx(){ return false; }
   function pickerTap(u){
     const P = H.picker; if(!P) return;
     const o = H.cards.get(u); if(!o || u === P.using) return;

@@ -1063,11 +1063,10 @@ export class AudioEngine {
   }
 
   async _eventMix(b, g) {
-    const mb = b.name !== 'master' ? await this.bank('master') : b;
-    const bp = new Map(mb ? mb.busParent : []);
-    for (const [k, v] of b.busParent) bp.set(k, v);
-    const bdb = new Map(mb ? mb.busDb : []);
-    for (const [k, v] of b.busDb) bdb.set(k, v);
+    const mb = b.name !== 'master' ? await this.bank('master') : null;
+    const getParent = k => (b.busParent.has(k) ? b.busParent.get(k) : mb?.busParent.get(k));
+    const hasBus = k => b.busDb.has(k) || b.busParent.has(k) || Boolean(mb && (mb.busDb.has(k) || mb.busParent.has(k)));
+    const getDb = k => (b.busDb.has(k) ? b.busDb.get(k) : mb?.busDb.get(k)) || 0;
     const eb = b.evbody.get(g);
     const maxInst = b.evMaxInst.get(g) || 0;
 
@@ -1077,8 +1076,8 @@ export class AudioEngine {
       const seen = new Set();
       while (cur && !seen.has(cur) && cur !== stop) {
         seen.add(cur);
-        tot += bdb.get(cur) || 0;
-        cur = bp.get(cur);
+        tot += getDb(cur);
+        cur = getParent(cur);
       }
       return tot;
     };
@@ -1092,7 +1091,7 @@ export class AudioEngine {
       for (let k = 80; k < eb.length - 18; k++) {
         if (eb[k] === 0x10 && eb[k + 1] === 0x00) {
           const cand = uuidLE(eb, k + 2);
-          if (bdb.has(cand) || bp.has(cand)) {
+          if (hasBus(cand)) {
             const td = chainDb(cand, mbs);
             if (td > maxTrack) maxTrack = td;
           }

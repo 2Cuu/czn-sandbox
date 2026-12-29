@@ -2,7 +2,7 @@
 // Shares the already-open SSRAArchive and derived masterKey with BrowserGameResDB
 // so manifest.ssra and db/*.db are read once in-memory.
 
-import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.4.1';
+import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseAlias, parseKV, parseTable, parseTableIfColMatch } from './plpck.mjs?v=0.4.2';
 
 const td = new TextDecoder('utf-8');
 const TEXT_TABLES = {
@@ -142,20 +142,21 @@ export class Catalog {
       this._jsonCache.set(path, hit);
       return hit;
     }
-    const bytes = this.raw(path);
-    if (!bytes) { this._jsonCache.set(path, null); return null; }
-    try {
-      let s = td.decode(bytes);
-      if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
-      const val = JSON.parse(s);
+    const putJson = (val) => {
       if (this._jsonCache.size >= 2048) {
         this._jsonCache.delete(this._jsonCache.keys().next().value);
       }
       this._jsonCache.set(path, val);
       return val;
+    };
+    const bytes = this.raw(path);
+    if (!bytes) return putJson(null);
+    try {
+      let s = td.decode(bytes);
+      if (s.charCodeAt(0) === 0xFEFF) s = s.slice(1);
+      return putJson(JSON.parse(s));
     } catch (_) {
-      this._jsonCache.set(path, null);
-      return null;
+      return putJson(null);
     }
   }
 

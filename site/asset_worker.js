@@ -11,9 +11,9 @@
 //   - /api/art/font               (.ttf/.otf/.fnt)
 // Handles 100% of binary/asset endpoints in parallel across the worker pool.
 
-import {SSRAArchive} from './vm/ssra.mjs?v=0.4.1';
-import {parsePlist} from './vm/plist.mjs?v=0.4.1';
-import {parseCsb} from './vm/csb.mjs?v=0.4.1';
+import {SSRAArchive} from './vm/ssra.mjs?v=0.4.2';
+import {parsePlist} from './vm/plist.mjs?v=0.4.2';
+import {parseCsb} from './vm/csb.mjs?v=0.4.2';
 
 const SCT2_SIG = 844383059; // "SCT2" LE
 const CTEX_MAGIC = 0x58455443; // "CTEX" LE
@@ -96,8 +96,7 @@ function stripBom(u8) {
 }
 
 function hasEntry(path) {
-  const e = archive && archive.entries.get(path);
-  return Boolean(e && archive.streams.has(e.group));
+  return Boolean(archive && archive.hasStream(path));
 }
 
 function okResp(bodyU8, contentType, cacheControl = 'public, max-age=31536000, immutable') {
@@ -205,7 +204,8 @@ async function handleImg(params) {
       try {
         return okResp(wasmCall('decode_sct_bc7', raw), 'application/x-czn-tex');
       } catch (_) {}
-    } else if (allowS3tc && typeof wasmEx.decode_sct_bc3 === 'function') {
+    }
+    if (allowS3tc && typeof wasmEx.decode_sct_bc3 === 'function') {
       try {
         return okResp(wasmCall('decode_sct_bc3', raw), 'application/x-czn-tex');
       } catch (_) {}

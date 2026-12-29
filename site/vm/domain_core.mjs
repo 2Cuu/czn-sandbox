@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.4.1';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.4.2';
 
 const _td = new TextDecoder('utf-8');
 
@@ -1102,42 +1102,37 @@ export function fragStartSubs(cat, rarity) {
   return c[rarity];
 }
 
-function mainOptions(cat, slot) {
-  const out = [];
+function fragOptions(cat) {
+  if (cat.extras._fragOptions) return cat.extras._fragOptions;
+  const mains = {}, mainsMap = {}, subs = [], subsMap = new Map();
+  for (const s of SLOTS) { mains[s] = []; mainsMap[s] = new Map(); }
   for (const r of cat.rows(T_OPT)) {
-    if (r.group !== `main_piece_${slot}`) continue;
-    const base = {}, per_level = {};
-    for (const k of RARITIES) {
-      const bv = numsOf(r[`${k}_value`]);
-      const pv = numsOf(r[`${k}_reinforce_value`]);
-      base[k] = bv.length ? bv[0] : 0;
-      per_level[k] = pv.length ? pv[0] : 0;
+    const grp = r.group || '';
+    if (grp === 'random_option') {
+      const rolls = {}, ups = {};
+      for (const k of RARITIES) {
+        rolls[k] = numsOf(r[`${k}_value`]);
+        ups[k] = numsOf(r[`${k}_reinforce_value`]);
+      }
+      const o = { stat: r.link_stat_list_id, label: STAT_LABEL[r.link_stat_list_id] || r.link_stat_list_id, rolls, ups, weight: num(r.ratio) };
+      subs.push(o);
+      subsMap.set(o.stat, o);
+    } else if (grp.startsWith('main_piece_')) {
+      const slot = grp.slice(11);
+      if (!Object.hasOwn(mains, slot)) continue;
+      const base = {}, per_level = {};
+      for (const k of RARITIES) {
+        const bv = numsOf(r[`${k}_value`]);
+        const pv = numsOf(r[`${k}_reinforce_value`]);
+        base[k] = bv.length ? bv[0] : 0;
+        per_level[k] = pv.length ? pv[0] : 0;
+      }
+      const o = { stat: r.link_stat_list_id, label: STAT_LABEL[r.link_stat_list_id] || r.link_stat_list_id, base, per_level };
+      mains[slot].push(o);
+      mainsMap[slot].set(o.stat, o);
     }
-    out.push({
-      stat: r.link_stat_list_id,
-      label: STAT_LABEL[r.link_stat_list_id] || r.link_stat_list_id,
-      base, per_level,
-    });
   }
-  return out;
-}
-
-function subOptions(cat) {
-  const out = [];
-  for (const r of cat.rows(T_OPT)) {
-    if (r.group !== 'random_option') continue;
-    const rolls = {}, ups = {};
-    for (const k of RARITIES) {
-      rolls[k] = numsOf(r[`${k}_value`]);
-      ups[k] = numsOf(r[`${k}_reinforce_value`]);
-    }
-    out.push({
-      stat: r.link_stat_list_id,
-      label: STAT_LABEL[r.link_stat_list_id] || r.link_stat_list_id,
-      rolls, ups, weight: num(r.ratio),
-    });
-  }
-  return out;
+  return (cat.extras._fragOptions = { mains, mainsMap, subs, subsMap });
 }
 
 function snap(v, allowed) {
@@ -1189,11 +1184,10 @@ export function fragCharSetting(cat, charId) {
 }
 
 export function fragmentCatalog(cat, charId = null) {
-  const mains = {};
-  for (const s of SLOTS) mains[s] = mainOptions(cat, s);
+  const { mains, subs } = fragOptions(cat);
   return {
     rarities: RARITIES.map(k => ({ id: k, max_level: fragMaxLevel(cat, k), start_subs: fragStartSubs(cat, k) })),
-    mains, subs: subOptions(cat), sets: fragSetList(cat),
+    mains, subs, sets: fragSetList(cat),
     labels: STAT_LABEL, pct: pctKeysFor(cat),
     setting: charId ? fragCharSetting(cat, charId) : null,
   };
@@ -1243,14 +1237,7 @@ export function fragmentStats(cat, frags) {
   };
   if (!frags || !frags.length) return res;
   const seen = new Set();
-  const mains = {};
-  for (const s of SLOTS) {
-    const m = new Map();
-    for (const o of mainOptions(cat, s)) m.set(o.stat, o);
-    mains[s] = m;
-  }
-  const subs = new Map();
-  for (const o of subOptions(cat)) subs.set(o.stat, o);
+  const { mainsMap: mains, subsMap: subs } = fragOptions(cat);
 
   const put = (stat, v, why) => {
     if (stat in LAYER_KEYS) {
@@ -1403,12 +1390,16 @@ function potRows(cat, cid) {
 }
 
 function potByNum(cat, cid) {
-  const out = new Map();
+  const c = (cat.extras._potByNum ||= new Map());
+  let out = c.get(cid);
+  if (out) return out;
+  out = new Map();
   for (const r of potRows(cat, cid)) {
     let m = out.get(r.node_num);
     if (!m) { m = new Map(); out.set(r.node_num, m); }
     m.set(intNum(r.node_level, 0), r);
   }
+  c.set(cid, out);
   return out;
 }
 

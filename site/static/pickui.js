@@ -119,7 +119,15 @@ const PICKUI = (() => {
     nav.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { if(b.dataset.k !== E.k) epi(E.i, b.dataset.k); });
     nav.querySelectorAll(".pk-f").forEach(b => b.onclick = () => { E.filt = b.dataset.f; paintEpi(); });
     nav.querySelectorAll(".pk-g").forEach(b => b.onclick = () => { E.god = b.dataset.g; paintEpi(); });
-    const qi = nav.querySelector(".pk-q"); qi.oninput = () => { E.q = qi.value; paintEpiMid(); };
+    const qi = nav.querySelector(".pk-q");
+    qi.oninput = () => { E.q = qi.value; paintEpiMid(); };
+    qi.onkeydown = ev => {
+      if(ev.key === "Escape" && E.q){ ev.preventDefault(); ev.stopPropagation(); E.q = qi.value = ""; paintEpiMid(); }
+      else if(ev.key === "Enter"){
+        const sh = lists().shown;
+        if(sh.length === 1){ ev.preventDefault(); choose(sh[0].id); }
+      }
+    };
     const none = nav.querySelector(".pk-none"); if(none) none.onclick = () => choose("");
     paintEpiMid();
   }
@@ -178,7 +186,18 @@ const PICKUI = (() => {
       <div id="poolBoard" class="sx bx pk"><div class="sx-nav bx-navcol"><div class="sx-groups pk-nav"><div class="sx-search"><input id="poolQ" class="pk-q" placeholder="search name / text"></div>
         <div class="sx-sec">Card pool</div><div id="pkGroups"></div><div id="pkFilters"></div><div class="pk-deck"></div></div></div>
         <div class="sx-mid"><div class="sx-midhead"></div><div id="poolOpts" class="sx-list pgrid"></div></div><div class="sx-det"></div></div>`;
-    d.querySelector("#poolQ").oninput = () => { P.poolPage = 0; paintPool(); };
+    const pq = d.querySelector("#poolQ");
+    pq.oninput = () => { P.poolPage = 0; paintPool(); };
+    pq.onkeydown = ev => {
+      if(ev.key === "Escape" && pq.value){ ev.preventDefault(); ev.stopPropagation(); pq.value = ""; P.poolPage = 0; paintPool(); }
+      else if(ev.key === "Enter"){
+        const {cards} = poolData();
+        if(cards.length === 1){
+          const tile = $("#poolOpts [data-add]");
+          if(tile){ ev.preventDefault(); tile.click(); }
+        }
+      }
+    };
     if(!d._pkCleanBound){
       d._pkCleanBound = true;
       d.addEventListener("close", () => {
@@ -385,7 +404,12 @@ const PICKUI = (() => {
   }
   function paintPoolDet(){
     const B = $("#poolBoard"), det = B.querySelector(".sx-det"), {Pl} = poolData();
-    const c = P.hov && Pl.groups.flatMap(g => g.cards).find(x => x.id === P.hov);
+    let c = null;
+    if(P.hov){
+      outer: for(const g of Pl.groups){
+        for(const x of g.cards){ if(x.id === P.hov){ c = x; break outer; } }
+      }
+    }
     if(!c){ det.innerHTML = `<div class="bx-empty">Point at a card to see it here.<br><small>Click a card to add a copy to the deck.</small></div>`; return; }
     const sel = activeVariant(c);
     const v = Object.assign({}, sel, {uid: "pkbig", playable: true, base_cost: sel.cost, art: sel.art || c.art || {}});

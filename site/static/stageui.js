@@ -177,13 +177,159 @@ const STAGEUI = (() => {
     if(CU.msg) add(bar, "span", "cu-msg", esc(CU.msg));
   }
   // B85 (U107) advanced editor: one row per enemy; empty fields keep the level's numbers (shown as the placeholder)
+  const KW_TYPE_LABELS = {
+    COMMON: "Common", UNIQUE: "Unique", SPECIAL: "Special",
+    DISASTER_COMMON: "Disaster", DISASTER_UNIQUE: "Disaster Unique", NONE: "Other", "": "Other",
+  };
+  const kwTypeLabel = t => KW_TYPE_LABELS[t || ""] || String(t).replace(/_/g, " ").toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  const kwCleanDesc = s => stripMarkup(String(s || "").replace(/<br\s*\/?>/gi, " · ")).replace(/\s+/g, " ").trim();
+  const kwStatChips = k => {
+    if(!k || !Array.isArray(k.pct)) return [];
+    const labels = ["HP", "ATK", "DEF"], out = [];
+    for(let i = 0; i < 3; i++){
+      const v = Math.round(Number(k.pct[i]));
+      if(Number.isFinite(v) && v > 0 && v !== 100) out.push(`${labels[i]} ${v}%`);
+    }
+    return out;
+  };
+  const kwTip = k => {
+    const desc = kwCleanDesc(k.desc);
+    const stats = kwStatChips(k).join(" · ");
+    return `${k.name} (${kwTypeLabel(k.type)})${stats ? ` · ${stats}` : ""}${desc ? `\n${desc}` : ""}`;
+  };
+  const kwDescHtml = s => kwCleanDesc(s).split(/(\b\d+(?:\.\d+)?%?)/g)
+    .map((part, i) => (i & 1 ? `<b>${esc(part)}</b>` : esc(part))).join("");
+  const KW_DLG = {q: "", type: "all"};
+  function ensureKwDlg(){
+    let d = document.getElementById("kwDlg");
+    if(d) return d;
+    d = document.createElement("dialog");
+    d.id = "kwDlg";
+    d.addEventListener("click", ev => { if(ev.target === d) d.close(); });
+    d.addEventListener("close", () => {
+      const tip = document.getElementById("tip");
+      if(tip && d.contains(tip)) document.body.appendChild(tip);
+      d.innerHTML = "";
+    });
+    document.body.appendChild(d);
+    return d;
+  }
+  function openKwPicker(wi, idx){
+    const m = CU.meta; if(!m || !CU.waves[wi] || !CU.waves[wi][idx]) return;
+    const d = ensureKwDlg();
+    KW_DLG.q = ""; KW_DLG.type = "all";
+    const items = (m.keywords || []).map(k => {
+      const type = k.type || "NONE", typeLbl = kwTypeLabel(type), clean = kwCleanDesc(k.desc);
+      return {
+        k, type, typeLbl,
+        stats: kwStatChips(k),
+        descHtml: clean ? kwDescHtml(clean) : "<i>Stat boost only</i>",
+        hay: `${k.name} ${clean} ${typeLbl} ${k.id}`.toLowerCase(),
+      };
+    });
+    const typeCounts = new Map();
+    for(const it of items) typeCounts.set(it.type, (typeCounts.get(it.type) || 0) + 1);
+    const typeOrder = ["COMMON", "UNIQUE", "SPECIAL", "DISASTER_COMMON", "DISASTER_UNIQUE", "NONE"].filter(t => typeCounts.has(t));
+    for(const t of typeCounts.keys()) if(!typeOrder.includes(t)) typeOrder.push(t);
+
+    const readCur = () => {
+      const tok = CU.waves[wi] && CU.waves[wi][idx];
+      const o = tok ? tokMods(tok) : {};
+      return {tok, o, kl: o.kw ? o.kw.split(".").filter(Boolean) : []};
+    };
+    const writeKl = next => {
+      const tok = CU.waves[wi] && CU.waves[wi][idx]; if(!tok) return;
+      const o = tokMods(tok);
+      if(next.length) o.kw = next.join("."); else delete o.kw;
+      CU.waves[wi][idx] = tokMake(tokId(tok), o);
+      cuChanged();
+    };
+    const mo = cuMon(CU.waves[wi][idx]);
+    const tip = document.getElementById("tip");
+    if(tip && d.contains(tip)) document.body.appendChild(tip);
+    d.innerHTML = `<div class="kwd-hd">
+        <span class="cu-face" style="background-image:url('${img(mo.face)}')"></span>
+        <div class="kwd-title"><b>Keywords · ${esc(mo.name)}</b><small class="kwd-cnt"></small></div>
+        <button type="button" class="kwd-clr">Clear all</button>
+        <button type="button" class="primary kwd-done">Done</button>
+      </div>
+      <div class="kwd-bar">
+        <input type="search" class="kwd-q" placeholder="Search ${items.length} keywords by name or effect…" spellcheck="false">
+        <div class="kwd-types"></div>
+      </div>
+      <div class="kwd-grid"></div>`;
+    const qInp = d.querySelector(".kwd-q"), typesEl = d.querySelector(".kwd-types"), grid = d.querySelector(".kwd-grid");
+    const cntEl = d.querySelector(".kwd-cnt"), clrBtn = d.querySelector(".kwd-clr");
+
+    const paint = (keepScroll = false) => {
+      const {kl} = readCur(), selSet = new Set(kl);
+      cntEl.textContent = kl.length ? `${kl.length} selected · click to toggle` : "Click any keyword to add (multi-select)";
+      clrBtn.disabled = !kl.length;
+      if(KW_DLG.type === "__sel__" && !kl.length) KW_DLG.type = "all";
+      const tabs = [["all", `All (${items.length})`]];
+      if(kl.length) tabs.push(["__sel__", `Selected (${kl.length})`]);
+      for(const t of typeOrder) tabs.push([t, `${kwTypeLabel(t)} (${typeCounts.get(t)})`]);
+      typesEl.innerHTML = tabs.map(([v, lbl]) => `<button type="button" class="sx-chip${KW_DLG.type === v ? " on" : ""}" data-kt="${esc(v)}">${esc(lbl)}</button>`).join("");
+      for(const b of typesEl.querySelectorAll("[data-kt]")) b.onclick = () => { KW_DLG.type = b.dataset.kt; paint(false); };
+
+      const words = KW_DLG.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = items.filter(it => {
+        if(KW_DLG.type === "__sel__" && !selSet.has(it.k.id)) return false;
+        else if(KW_DLG.type !== "all" && KW_DLG.type !== "__sel__" && it.type !== KW_DLG.type) return false;
+        return !words.length || words.every(w => it.hay.includes(w));
+      }).sort((a, b) => (selSet.has(b.k.id) ? 1 : 0) - (selSet.has(a.k.id) ? 1 : 0));
+
+      const scrollTop = keepScroll ? grid.scrollTop : 0;
+      if(!hits.length){
+        grid.innerHTML = `<div class="sx-empty">No keywords match “${esc(KW_DLG.q)}”.</div>`;
+        return;
+      }
+      grid.innerHTML = hits.map(it => {
+        const on = selSet.has(it.k.id);
+        return `<button type="button" class="kwd-card${on ? " on" : ""}" data-kid="${esc(it.k.id)}">
+          <div class="kwd-chd">
+            <span class="kwd-cn">${on ? "✓ " : "✦ "}${esc(it.k.name)}</span>
+            <span class="kwd-tag">${esc(it.typeLbl)}</span>
+            ${it.stats.map(s => `<span class="kwd-st">${esc(s)}</span>`).join("")}
+          </div>
+          <div class="kwd-cdesc">${it.descHtml}</div>
+        </button>`;
+      }).join("");
+      grid.scrollTop = scrollTop;
+      for(const card of grid.querySelectorAll(".kwd-card")){
+        card.onclick = () => {
+          const kid = card.dataset.kid, curKl = readCur().kl;
+          const next = curKl.includes(kid) ? curKl.filter(x => x !== kid) : [...curKl, kid];
+          writeKl(next);
+          paint(true);
+        };
+      }
+    };
+    qInp.oninput = () => { KW_DLG.q = qInp.value; paint(false); };
+    qInp.onkeydown = ev => {
+      if(ev.key === "Escape" && qInp.value){ ev.preventDefault(); ev.stopPropagation(); qInp.value = ""; KW_DLG.q = ""; paint(false); }
+      else if(ev.key === "Enter"){
+        const cards = grid.querySelectorAll(".kwd-card");
+        if(cards.length === 1){ ev.preventDefault(); cards[0].click(); }
+      }
+    };
+    clrBtn.onclick = () => { writeKl([]); paint(false); };
+    d.querySelector(".kwd-done").onclick = () => d.close();
+    if(!d.open) d.showModal();
+    paint(false);
+    qInp.focus({preventScroll: true});
+  }
   function cuEditor(box, w, wi){
     const m = CU.meta, base = cuKey({waves: CU.waves.map(x => x.map(tokId)), lv: CU.lv, bg: CU.bg});
     const tb = add(box, "div", "cu-edit");
     tb.onclick = ev => ev.stopPropagation();
-    const fields = [["hp", "HP", "Override max HP"], ["atk", "ATK", "Override ATK"], ["def", "DEF", "Override DEF"], ["ten", "Tenacity", "Tenacity (break gauge)"]];
+    const fields = [
+      ["hp", "HP", "Override max HP"],
+      ["atk", "ATK", "Override ATK"],
+      ["def", "DEF", "Override DEF (scales incoming damage reduction using the game's DEF curve)"],
+      ["ten", "Tenacity", "Tenacity (break gauge)"],
+    ];
     const kwm = {}; for(const k of m.keywords || []) kwm[k.id] = k;
-    const kwTip = k => `${k.name}${k.type && k.type !== "NONE" ? ` (${k.type.replace(/_/g, " ").toLowerCase()})` : ""}: ${stripMarkup(String(k.desc || "").replace(/<br\s*\/?>/gi, " · "))}` + (k.pct ? ` · HP ${k.pct[0]}% ATK ${k.pct[1]}% DEF ${k.pct[2]}%` : "");
     w.forEach((tok, i) => {
       const mo = cuMon(tok), o = tokMods(tok), card = add(tb, "div", "cu-ecard");
       const top = add(card, "div", "cu-etop");
@@ -214,19 +360,24 @@ const STAGEUI = (() => {
           const nx = on ? list.filter(x => x !== e.id.toLowerCase()) : [...list, e.id.toLowerCase()];
           set("weak", nx.length ? nx.join(".") : "none"); }, `img/icon_monster_${e.res}.sct`);
       }
-      // B140 (U137): keywords picked by hand -- chips (click = remove) + a dropdown grouped by keyword type
+      // Searchable keyword picker + visible inline effect summary for selected keywords
       const krow = add(card, "div", "cu-emeta"), kl = o.kw ? o.kw.split(".").filter(Boolean) : [];
-      add(krow, "span", "sx-k cu-mlbl", "Keywords").title = "Enemy keywords: a stat boost + an effect, as in the game";
+      add(krow, "span", "sx-k cu-mlbl", "Keywords").title = "Enemy keywords: stat boost + passive/trigger effect";
       const kwr = add(krow, "span", "cu-kw");
       for(const id of kl){ const k = kwm[id] || {id, name: id, type: "", desc: ""};
-        const b = add(kwr, "button", "cu-wc on", "✦ " + esc(k.name)); b.title = kwTip(k) + " — click to remove";
+        const b = add(kwr, "button", "cu-wc on", `✦ ${esc(k.name)} <i>×</i>`); b.title = kwTip(k) + "\nClick to remove";
         b.onclick = ev => { ev.stopPropagation(); const nx = kl.filter(x => x !== id); set("kw", nx.length ? nx.join(".") : undefined); }; }
-      const ks = add(kwr, "select", "cu-kwsel"); ks.title = "Add a keyword";
-      const groups = {}; for(const k of m.keywords || []) if(!kl.includes(k.id)) (groups[k.type] = groups[k.type] || []).push(k);
-      ks.innerHTML = `<option value="">+ keyword</option>` + Object.keys(groups).map(g => `<optgroup label="${esc(g.replace(/_/g, " ").toLowerCase())}">` +
-        groups[g].map(k => `<option value="${esc(k.id)}" title="${esc(kwTip(k))}">${esc(k.name)}</option>`).join("") + `</optgroup>`).join("");
-      ks.onclick = ev => ev.stopPropagation();
-      ks.onchange = () => { if(ks.value) set("kw", [...kl, ks.value].join(".")); };
+      const kbtn = add(kwr, "button", "cu-kwbtn", kl.length ? `+ Edit (${kl.length})` : "+ Keywords");
+      kbtn.title = "Search and toggle enemy keywords with full effect descriptions";
+      kbtn.onclick = ev => { ev.stopPropagation(); openKwPicker(wi, i); };
+      if(kl.length){
+        const det = add(card, "div", "cu-kwlist");
+        for(const id of kl){
+          const k = kwm[id] || {id, name: id, type: "", desc: ""};
+          const st = kwStatChips(k).join(" · "), desc = kwCleanDesc(k.desc);
+          add(det, "div", "cu-kwrow", `<span class="cu-kwn">✦ ${esc(k.name)}</span>${st ? `<span class="cu-kwst">${esc(st)}</span>` : ""}<span class="cu-kwd">${desc ? kwDescHtml(k.desc) : "Stat boost only"}</span>`);
+        }
+      }
       // the level's numbers as placeholders (preview of the same fight without edits)
       preview(base).then(p => { const pw = CU.waves.slice(0, wi).filter(x => x.length).length, u = p && p.waves && p.waves[pw] && p.waves[pw][i]; if(!u) return;
         inputs.hp.placeholder = u.hp; inputs.atk.placeholder = Math.round(u.atk); inputs.def.placeholder = Math.round(u.def ?? 0); inputs.ten.placeholder = u.ten ?? "";
@@ -274,8 +425,10 @@ const STAGEUI = (() => {
       watchCuFaces(box);
     };
     q.oninput = () => { CU.q = q.value.trim(); draw(); };
-    q.onkeydown = ev => { if(ev.key === "Enter"){ ev.preventDefault(); const f = box.querySelector(".cu-pick"); if(f) f.click(); }
-      else if(ev.key === "Escape" && q.value){ ev.preventDefault(); ev.stopPropagation(); q.value = ""; CU.q = ""; draw(); } };
+    q.onkeydown = ev => {
+      if(ev.key === "Enter"){ const picks = box.querySelectorAll(".cu-pick"); if(picks.length === 1){ ev.preventDefault(); picks[0].click(); } }
+      else if(ev.key === "Escape" && q.value){ ev.preventDefault(); ev.stopPropagation(); q.value = ""; CU.q = ""; draw(); }
+    };
     draw();
   }
 
@@ -357,7 +510,12 @@ const STAGEUI = (() => {
     E.search.onkeydown = ev => {
       if(ev.key === "Escape" && E.search.value){ ev.preventDefault(); ev.stopPropagation(); E.search.value = ""; query = ""; renderList(); }
       else if(ev.key === "ArrowDown"){ ev.preventDefault(); move(1); E.search.blur(); }
-      else if(ev.key === "Enter"){ ev.preventDefault(); if(flat.length && !flat.some(f => f.key === sel.key)) pick(flat[0]); else enter(); }
+      else if(ev.key === "Enter"){
+        ev.preventDefault();
+        if(query){ if(flat.length === 1){ pick(flat[0]); enter(); } }
+        else if(flat.length && !flat.some(f => f.key === sel.key)) pick(flat[0]);
+        else enter();
+      }
     };
     E.groups = add(nav, "div", "sx-groups");
     E.mid = add(board, "section", "sx-mid");
@@ -371,6 +529,7 @@ const STAGEUI = (() => {
   function onKey(ev){
     const dlg = board && board.closest("dialog");
     if(!E || !board.isConnected || (dlg && !dlg.open)) return;
+    if(document.getElementById("kwDlg")?.open) return;
     if(ev.ctrlKey && ev.key.toLowerCase() === "z") return;
     const inSearch = document.activeElement === E.search;
     const ae = document.activeElement;
@@ -389,6 +548,9 @@ const STAGEUI = (() => {
     if(dlg && !dlg._sxCleanBound){
       dlg._sxCleanBound = true;
       dlg.addEventListener("close", () => {
+        if(typeof hideTip === "function") hideTip();
+        const tip = document.getElementById("tip");
+        if(tip && dlg.contains(tip)) document.body.appendChild(tip);
         stopCuFaces();
         if(board) board.innerHTML = "";
         E = null;
@@ -849,10 +1011,14 @@ const STAGEUI = (() => {
     b[2].textContent = p.gr ? `${p.gr.phase === 1 ? "Vanguard" : "Rearguard"} · ${grTurns(p.gr)}T` : p.fso ? (p.boss?.type === "LIMITLESS" ? "Boss · ∞ HP" : (p.boss && p.boss.max > 1 ? `Boss · ${p.boss.max} phases` : "Boss · Killable")) : p.boss ? `Boss · ${p.boss.max} phases` : String(p.waves.length);
     b[3].innerHTML = p.weak.length ? p.weak.map(w => `<span class="sx-ego" title="${esc(w.res)}" style="background-image:url('${img(`img/icon_monster_${w.res}.sct`)}')"></span>`).join("") : "—";
     body.innerHTML = p.waves.map((wv, i) => `<div class="sx-wave"><div class="sx-wh">${p.boss ? "Boss" : "Wave " + (i + 1)}<small>${wv.length} enem${wv.length === 1 ? "y" : "ies"}</small></div>` +
-        wv.map(u => `<div class="sx-mob" title="${esc(u.id || "")}"><span class="sx-face" style="background-image:url('${img(u.face)}')">` +
-          (u.faction ? `<i style="background-image:url('${img(u.faction)}')"></i>` : "") + `</span>` +
-          `<span class="sx-mn">${esc(u.name)}${u.phase ? ` <em>phase ${u.phase}</em>` : ""}${(u.keywords || []).map(k => ` <em class="sx-kw">✦ ${esc(k)}</em>`).join("")}</span>` +
-          `<span class="sx-num"><small>HP</small>${u.limitless ? "∞" : u.hp ?? "?"}</span><span class="sx-num"><small>ATK</small>${u.atk ?? "?"}</span><span class="sx-num"><small>DEF</small>${u.def ?? "?"}</span></div>`).join("") + `</div>`).join("");
+        wv.map(u => {
+          const dr = u.dmg_decrease_rate != null ? Math.round((1 - Number(u.dmg_decrease_rate)) * 1000) / 10 : null;
+          const defTip = dr != null ? `DEF ${u.def ?? "?"} · ${dr}% DMG reduction` : `DEF ${u.def ?? "?"}`;
+          return `<div class="sx-mob" title="${esc(u.id || "")}"><span class="sx-face" style="background-image:url('${img(u.face)}')">` +
+            (u.faction ? `<i style="background-image:url('${img(u.faction)}')"></i>` : "") + `</span>` +
+            `<span class="sx-mn">${esc(u.name)}${u.phase ? ` <em>phase ${u.phase}</em>` : ""}${(u.keywords || []).map(k => ` <em class="sx-kw">✦ ${esc(k)}</em>`).join("")}</span>` +
+            `<span class="sx-num"><small>HP</small>${u.limitless ? "∞" : u.hp ?? "?"}</span><span class="sx-num"><small>ATK</small>${u.atk ?? "?"}</span><span class="sx-num" title="${esc(defTip)}"><small>DEF</small>${u.def ?? "?"}</span></div>`;
+        }).join("") + `</div>`).join("");
 
     // Rules, scoring formulas, and flavor text neatly tucked below waves & modifiers
     const n0 = x => Math.round(x || 0).toLocaleString("en-US");

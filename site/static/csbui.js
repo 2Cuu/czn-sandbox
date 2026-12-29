@@ -40,7 +40,11 @@ const CSB = (() => {
   }
   // LoadingBar: show `pct` % of the image from the left (direction 0) or from the right (1)
   function setPercent(el, pct){
-    if(!el) return; const p = Math.max(0, Math.min(100, +pct || 0)), cut = (100 - p).toFixed(2) + "%";
+    if(!el) return;
+    const p = Math.max(0, Math.min(100, +pct || 0)), cut = (100 - p).toFixed(2) + "%";
+    const key = (+el.dataset.dir === 1 ? "R:" : "L:") + cut;
+    if(el._pctKey === key) return;
+    el._pctKey = key;
     el.style.clipPath = +el.dataset.dir === 1 ? `inset(0 0 0 ${cut})` : `inset(0 ${cut} 0 0)`;
   }
   const rgb = (c, a) => c ? `rgba(${c[0]},${c[1]},${c[2]},${a ?? 1})` : "";
@@ -72,7 +76,15 @@ const CSB = (() => {
   const SIZE = new Map();
   function texSize(url){
     let p = SIZE.get(url);
-    if(!p){ p = new Promise(res => { const im = new Image(); im.onload = () => res([im.naturalWidth, im.naturalHeight]); im.onerror = () => res(null); im.src = url; }); SIZE.set(url, p); }
+    if(!p){
+      p = new Promise(res => {
+        const im = new Image();
+        im.onload = () => res([im.naturalWidth, im.naturalHeight]);
+        im.onerror = () => { if(SIZE.get(url) === p) SIZE.delete(url); res(null); };
+        im.src = url;
+      });
+      SIZE.set(url, p);
+    }
     return p;
   }
   function paint9(el, path, color, caps){
@@ -92,7 +104,13 @@ const CSB = (() => {
     });
   }
   function paint(el, path, color, caps){
-    if(caps === undefined && el.dataset.caps) caps = JSON.parse(el.dataset.caps);
+    if(caps === undefined && el.dataset.caps){
+      if(el._caps === undefined) el._caps = JSON.parse(el.dataset.caps);
+      caps = el._caps;
+    }
+    const cKey = (path || "") + "|" + (color ? `${color[0]},${color[1]},${color[2]}` : "") + "|" + (caps ? caps.join(",") : "");
+    if(el._paintKey === cKey) return;
+    el._paintKey = cKey;
     if(path) el.dataset.img = path;                                    // the csb image, for re-tinting later (POTUI)
     // a repaint starts clean: an earlier tint (mask + colour, or grey brightness) must not stay on the new image
     const st = el.style; st.filter = ""; st.webkitMaskImage = st.maskImage = ""; st.webkitMaskBoxImage = ""; st.backgroundColor = "";

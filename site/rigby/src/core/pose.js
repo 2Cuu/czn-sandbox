@@ -2,19 +2,19 @@
 // Evaluated skeleton state: local and world transforms of every bone, slot state, mesh
 // deformation, draw order and constraints (IK, transform and path).
 
-import { keyIndexAt, sample, sampleComponent } from './animation.js?v=0.4.1';
-import { ease } from './curve.js?v=0.4.1';
+import { keyIndexAt, sampleInto, samplePair } from './animation.js?v=0.4.2';
+import { ease } from './curve.js?v=0.4.2';
 import {
   applyConstraintTimelines,
+  applyPathConstraint,
+  applyTransformConstraint,
   compileConstraints,
   constraintActive,
   constraintSetupState,
   resetConstraintState,
-  solvePath,
-  solveTransform,
-} from './constraints.js?v=0.4.1';
-import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.4.1';
-import { vertexCount } from './model.js?v=0.4.1';
+} from './constraints.js?v=0.4.2';
+import { Affine, cloneTransform, copyTransform, lerp, toAffine, wrapDegrees } from './math.js?v=0.4.2';
+import { vertexCount } from './model.js?v=0.4.2';
 
 // U180 experimental compatibility patch: interpolate shortest rotation path.
 function sampleAngle(keys, time) {
@@ -47,7 +47,15 @@ export class Pose {
     this.placement = null;
     this._tmpColor = [0, 0, 0, 0];
     this._tmpDark = [0, 0, 0];
-    this._tmpAtt = new Affine();
+    this._tmpRgba2 = [0, 0, 0, 0, 0, 0, 0];
+    this._tmpPair = [0, 0];
+    this._deformBufs = new Map();
+    this._deformScratch = null;
+    this._cSk = null;
+    this._cExtraT = undefined;
+    this._cExtraP = undefined;
+    this._cBLen = -1;
+    this._cSLen = -1;
     this.setToSetup(sk);
   }
 
@@ -82,11 +90,11 @@ export class Pose {
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i];
         this.attachment[i] = s.attachment;
-        const color = this.color[i];
-        for (let k = 0; k < 4; k++) color[k] = s.color[k];
+        const color = this.color[i], sc = s.color;
+        color[0] = sc[0]; color[1] = sc[1]; color[2] = sc[2]; color[3] = sc[3];
         if (s.dark) {
-          const dark = this.dark[i] ?? (this.dark[i] = [0, 0, 0]);
-          for (let k = 0; k < 3; k++) dark[k] = s.dark[k];
+          const dark = this.dark[i] ?? (this.dark[i] = [0, 0, 0]), sd = s.dark;
+          dark[0] = sd[0]; dark[1] = sd[1]; dark[2] = sd[2];
         } else {
           this.dark[i] = null;
         }
@@ -94,7 +102,7 @@ export class Pose {
       }
     }
     /** Deform deltas keyed by `${slot}/${attachment name}`. */
-    if (this.deform) this.deform.clear();
+    if (this.deform) { if (this.deform.size > 0) this.deform.clear(); }
     else this.deform = new Map();
     if (!this.ik || this.ik.length !== sk.ik.length) this.ik = sk.ik.map(() => ({}));
     for (let i = 0; i < sk.ik.length; i++) {
@@ -107,16 +115,29 @@ export class Pose {
       s.stretch = c.stretch;
     }
     const list = this.ensureConstraints(sk);
-    resetConstraintState(list, this.constraintState);
+    if (list.length > 0) resetConstraintState(list, this.constraintState);
   }
 
   /** Transform and path constraints of `sk`, with their animated state reset when they change. */
   ensureConstraints(sk) {
+    const extra = sk.extra;
+    const et = extra ? extra.transform : undefined;
+    const ep = extra ? extra.path : undefined;
+    const bl = sk.bones.length;
+    const sl = sk.slots.length;
+    if (this._cSk === sk && this._cExtraT === et && this._cExtraP === ep && this._cBLen === bl && this._cSLen === sl) {
+      return this.constraintList;
+    }
     const list = compileConstraints(sk);
     if (list !== this.constraintList) {
       this.constraintList = list;
       this.constraintState = constraintSetupState(list);
     }
+    this._cSk = sk;
+    this._cExtraT = et;
+    this._cExtraP = ep;
+    this._cBLen = bl;
+    this._cSLen = sl;
     return list;
   }
 
@@ -124,36 +145,57 @@ export class Pose {
   apply(sk, anim, time, alpha) {
     const hold = alpha >= 0.5;
     const bones = anim.bones;
-    for (let bi = 0; bi < bones.length; bi++) {
-      const t = bones[bi];
-      const bone = sk.bones[t.bone];
-      if (!bone) continue;
-      const setup = bone.setup;
-      const L = this.local[t.bone];
-      let x = L.x, y = L.y, rotation = L.rotation, sx = L.scale_x, sy = L.scale_y, hx = L.shear_x, hy = L.shear_y;
-      let keys;
-      if ((keys = t.rotate) !== undefined && keys.length > 0 && time >= keys[0].time) rotation = setup.rotation + sampleAngle(keys, time);
-      if ((keys = t.translate) !== undefined && keys.length > 0 && time >= keys[0].time) {
-        x = setup.x + sampleComponent(keys, time, 0);
-        y = setup.y + sampleComponent(keys, time, 1);
+    const pair = this._tmpPair;
+    if (alpha >= 1) {
+      for (let bi = 0; bi < bones.length; bi++) {
+        const t = bones[bi];
+        const bone = sk.bones[t.bone];
+        if (!bone) continue;
+        const setup = bone.setup;
+        const L = this.local[t.bone];
+        let keys;
+        if ((keys = t.rotate) !== undefined && keys.length > 0 && time >= keys[0].time) L.rotation = setup.rotation + sampleAngle(keys, time);
+        if ((keys = t.translate) !== undefined && keys.length > 0 && time >= keys[0].time) {
+          samplePair(keys, time, pair);
+          L.x = setup.x + pair[0];
+          L.y = setup.y + pair[1];
+        }
+        if ((keys = t.scale) !== undefined && keys.length > 0 && time >= keys[0].time) {
+          samplePair(keys, time, pair);
+          L.scale_x = setup.scale_x * pair[0];
+          L.scale_y = setup.scale_y * pair[1];
+        }
+        if ((keys = t.shear) !== undefined && keys.length > 0 && time >= keys[0].time) {
+          samplePair(keys, time, pair);
+          L.shear_x = (setup.shear_x ?? 0) + pair[0];
+          L.shear_y = (setup.shear_y ?? 0) + pair[1];
+        }
       }
-      if ((keys = t.scale) !== undefined && keys.length > 0 && time >= keys[0].time) {
-        sx = setup.scale_x * sampleComponent(keys, time, 0);
-        sy = setup.scale_y * sampleComponent(keys, time, 1);
-      }
-      if ((keys = t.shear) !== undefined && keys.length > 0 && time >= keys[0].time) {
-        hx = (setup.shear_x ?? 0) + sampleComponent(keys, time, 0);
-        hy = (setup.shear_y ?? 0) + sampleComponent(keys, time, 1);
-      }
-      if (alpha >= 1) {
-        L.x = x;
-        L.y = y;
-        L.rotation = rotation;
-        L.scale_x = sx;
-        L.scale_y = sy;
-        L.shear_x = hx;
-        L.shear_y = hy;
-      } else {
+    } else {
+      for (let bi = 0; bi < bones.length; bi++) {
+        const t = bones[bi];
+        const bone = sk.bones[t.bone];
+        if (!bone) continue;
+        const setup = bone.setup;
+        const L = this.local[t.bone];
+        let x = L.x, y = L.y, rotation = L.rotation, sx = L.scale_x, sy = L.scale_y, hx = L.shear_x, hy = L.shear_y;
+        let keys;
+        if ((keys = t.rotate) !== undefined && keys.length > 0 && time >= keys[0].time) rotation = setup.rotation + sampleAngle(keys, time);
+        if ((keys = t.translate) !== undefined && keys.length > 0 && time >= keys[0].time) {
+          samplePair(keys, time, pair);
+          x = setup.x + pair[0];
+          y = setup.y + pair[1];
+        }
+        if ((keys = t.scale) !== undefined && keys.length > 0 && time >= keys[0].time) {
+          samplePair(keys, time, pair);
+          sx = setup.scale_x * pair[0];
+          sy = setup.scale_y * pair[1];
+        }
+        if ((keys = t.shear) !== undefined && keys.length > 0 && time >= keys[0].time) {
+          samplePair(keys, time, pair);
+          hx = (setup.shear_x ?? 0) + pair[0];
+          hy = (setup.shear_y ?? 0) + pair[1];
+        }
         L.x = lerp(L.x, x, alpha);
         L.y = lerp(L.y, y, alpha);
         L.rotation = lerp(L.rotation, rotation, alpha);
@@ -166,13 +208,15 @@ export class Pose {
     const slots = anim.slots;
     const tmpC = this._tmpColor;
     const tmpD = this._tmpDark;
+    const tmpR2 = this._tmpRgba2;
     for (let si = 0; si < slots.length; si++) {
       const t = slots[si];
       const i = t.slot;
       if (i >= this.attachment.length) continue;
-      let keys, s;
+      let keys;
       if (hold && (keys = t.attachment)?.length && time >= Math.fround(keys[0].time)) {
-        s = sample(keys, time);
+        const ai = keyIndexAt(keys, time);
+        const s = keys[ai >= 0 ? ai : 0].value;
         if (s !== undefined) this.attachment[i] = s;
       }
       // Attachment-only timelines leave color targets unchanged.
@@ -184,12 +228,13 @@ export class Pose {
       const curD = this.dark[i];
       let hasDark = curD !== null;
       if (hasDark) { tmpD[0] = curD[0]; tmpD[1] = curD[1]; tmpD[2] = curD[2]; }
-      if ((keys = t.color)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
-        tmpC[0] = s[0]; tmpC[1] = s[1]; tmpC[2] = s[2]; tmpC[3] = s[3];
+      if ((keys = t.color)?.length && time >= Math.fround(keys[0].time)) {
+        sampleInto(keys, time, tmpC, 4);
       }
-      if ((keys = t.rgba2)?.length && time >= Math.fround(keys[0].time) && (s = sample(keys, time)) !== undefined) {
-        tmpC[0] = s[0]; tmpC[1] = s[1]; tmpC[2] = s[2]; tmpC[3] = s[3];
-        tmpD[0] = s[4]; tmpD[1] = s[5]; tmpD[2] = s[6]; hasDark = true;
+      if ((keys = t.rgba2)?.length && time >= Math.fround(keys[0].time)) {
+        sampleInto(keys, time, tmpR2, 7);
+        tmpC[0] = tmpR2[0]; tmpC[1] = tmpR2[1]; tmpC[2] = tmpR2[2]; tmpC[3] = tmpR2[3];
+        tmpD[0] = tmpR2[4]; tmpD[1] = tmpR2[5]; tmpD[2] = tmpR2[6]; hasDark = true;
       }
       if (alpha >= 1) {
         curC[0] = tmpC[0]; curC[1] = tmpC[1]; curC[2] = tmpC[2]; curC[3] = tmpC[3];
@@ -210,20 +255,45 @@ export class Pose {
         }
       }
     }
-    for (const t of anim.deform) {
+    for (let di = 0; di < anim.deform.length; di++) {
+      const t = anim.deform[di];
       if (!t.keys.length || time < Math.fround(t.keys[0].time)) continue;
-      const slot = sk.slots[t.slot];
-      const att = slot && sk.attachment(t.slot, t.attachment, t.skin ?? sk.skin);
-      if (!att) continue;
-      const source = sk.meshSource(t.slot, att) ?? att;
-      const deltas = sampleDeform(t.keys, time, deformLength(source));
-      const key = `${t.slot}/${t.attachment}`;
+      const skin = t.skin ?? sk.skin;
+      let n;
+      if (t._lenSk === sk && t._lenSkin === skin) {
+        n = t._len;
+      } else {
+        const slot = sk.slots[t.slot];
+        const att = slot && sk.attachment(t.slot, t.attachment, skin);
+        n = att ? deformLength(sk.meshSource(t.slot, att) ?? att) : -1;
+        t._lenSk = sk;
+        t._lenSkin = skin;
+        t._len = n;
+      }
+      if (n < 0) continue;
+      const key = t._key ?? (t._key = `${t.slot}/${t.attachment}`);
       const prev = this.deform.get(key);
-      this.deform.set(key, prev && alpha < 1 ? prev.map((p, j) => lerp(p, deltas[j], alpha)) : deltas);
+      if (prev && alpha < 1) {
+        let scratch = this._deformScratch;
+        if (!scratch || scratch.length < n) this._deformScratch = scratch = new Float64Array(n);
+        const deltas = sampleDeform(t.keys, time, n, scratch);
+        for (let j = 0; j < prev.length; j++) prev[j] = lerp(prev[j], deltas[j], alpha);
+      } else {
+        let buf = this._deformBufs.get(key);
+        if (!buf || buf.length !== n) this._deformBufs.set(key, (buf = new Float64Array(n)));
+        this.deform.set(key, sampleDeform(t.keys, time, n, buf));
+      }
     }
     if (hold && anim.drawOrder.length) {
       const i = keyIndexAt(anim.drawOrder, time);
-      if (i >= 0) this.drawOrder = applyDrawOrder(sk.slots.length, anim.drawOrder[i].value);
+      if (i >= 0) {
+        const k = anim.drawOrder[i];
+        const sc = sk.slots.length;
+        let ord = k._ord;
+        if (!ord || ord.length !== sc) ord = k._ord = applyDrawOrder(sc, k.value);
+        const dst = this.drawOrder;
+        for (let j = 0; j < sc; j++) dst[j] = ord[j];
+      }
     }
     applyConstraintTimelines(this.ensureConstraints(sk), this.constraintState, anim, time, alpha);
     for (const t of anim.ik) {
@@ -251,18 +321,77 @@ export class Pose {
 
   /** Recomputes world transforms from local transforms, then applies constraints in order. */
   updateWorld(sk) {
-    const n = this.local.length;
-    for (let i = 0; i < n; i++) this.applied[i] = this.applied[i] ? copyTransform(this.local[i], this.applied[i]) : cloneTransform(this.local[i]);
-    this.applied.length = n;
-    this.computeWorld(sk);
+    const bones = sk.bones;
+    const n = bones.length;
+    const applied = this.applied;
+    const local = this.local;
+    const world = this.world;
+    const inherit = this.inherit;
+    const placement = this.placement;
+    if (!this.affineCache || this.affineCache.length !== n) {
+      this.affineCache = new Array(n);
+      this.affineKeys = new Float64Array(n * 7).fill(NaN);
+    }
+    const cache = this.affineCache;
+    const keys = this.affineKeys;
+    applied.length = n;
+    world.length = n;
+    for (let i = 0; i < n; i++) {
+      const src = local[i];
+      let t = applied[i];
+      const lx = src.x, ly = src.y, lr = src.rotation, lsx = src.scale_x, lsy = src.scale_y;
+      const hx = src.shear_x ?? 0, hy = src.shear_y ?? 0;
+      if (t) {
+        t.x = lx; t.y = ly; t.rotation = lr; t.scale_x = lsx; t.scale_y = lsy; t.shear_x = hx; t.shear_y = hy;
+      } else {
+        t = applied[i] = { x: lx, y: ly, rotation: lr, scale_x: lsx, scale_y: lsy, shear_x: hx, shear_y: hy };
+      }
+      let w = world[i];
+      if (!w) w = world[i] = new Affine();
+      let m = cache[i];
+      if (!m) m = cache[i] = new Affine();
+      const k = i * 7;
+      if (keys[k] !== lx || keys[k + 1] !== ly || keys[k + 2] !== lr || keys[k + 3] !== lsx || keys[k + 4] !== lsy || keys[k + 5] !== hx || keys[k + 6] !== hy) {
+        keys[k] = lx; keys[k + 1] = ly; keys[k + 2] = lr; keys[k + 3] = lsx; keys[k + 4] = lsy; keys[k + 5] = hx; keys[k + 6] = hy;
+        toAffine(t, m);
+      }
+      const p = bones[i].parent;
+      if (p === null) {
+        if (placement) {
+          w.a = placement.a * m.a + placement.c * m.b;
+          w.b = placement.b * m.a + placement.d * m.b;
+          w.c = placement.a * m.c + placement.c * m.d;
+          w.d = placement.b * m.c + placement.d * m.d;
+          w.tx = placement.a * m.tx + placement.c * m.ty + placement.tx;
+          w.ty = placement.b * m.tx + placement.d * m.ty + placement.ty;
+        } else {
+          w.a = m.a; w.b = m.b; w.c = m.c; w.d = m.d; w.tx = m.tx; w.ty = m.ty;
+        }
+      } else {
+        const inh = inherit[i];
+        if (inh === 'normal' || !inh) {
+          const pw = world[p];
+          w.a = pw.a * m.a + pw.c * m.b;
+          w.b = pw.b * m.a + pw.d * m.b;
+          w.c = pw.a * m.c + pw.c * m.d;
+          w.d = pw.b * m.c + pw.d * m.d;
+          w.tx = pw.a * m.tx + pw.c * m.ty + pw.tx;
+          w.ty = pw.b * m.tx + pw.d * m.ty + pw.ty;
+        } else {
+          inheritWorld(world[p], m, inh, w);
+        }
+      }
+    }
     const list = this.ensureConstraints(sk);
+    const totalC = sk.ik.length + list.length;
+    if (totalC === 0) return;
     let steps = this._sortedSteps;
-    if (!steps || this._sortedStepsSk !== sk || this._sortedStepsLen !== (sk.ik.length + list.length)) {
+    if (!steps || this._sortedStepsSk !== sk || this._sortedStepsLen !== totalC) {
       steps = [...sk.ik.map((c, i) => ({ order: c.order, ik: i })), ...list.map((c, i) => ({ order: c.order, other: i }))];
       steps.sort((x, y) => x.order - y.order);
       this._sortedSteps = steps;
       this._sortedStepsSk = sk;
-      this._sortedStepsLen = sk.ik.length + list.length;
+      this._sortedStepsLen = totalC;
     }
     for (const step of steps) {
       if (step.ik !== undefined) {
@@ -274,27 +403,24 @@ export class Pose {
       const c = list[step.other];
       if (!constraintActive(sk, c)) continue;
       const state = this.constraintState[step.other];
-      const result = c.type === 'transform' ? solveTransform(this, c, state) : solvePath(sk, this, c, state);
-      if (result?.world) this.setWorlds(sk, result.world);
-      else if (result?.local) for (const b of result.local) this.updateBranch(sk, b);
+      if (c.type === 'transform') applyTransformConstraint(sk, this, c, state);
+      else applyPathConstraint(sk, this, c, state);
     }
   }
 
   /**
-   * Sets the world transforms of some bones (a map of bone -> Affine), updating their applied
-   * local transforms to match and moving their descendants along.
+   * Commits bones marked `dirty[i] === 2` (world already updated in place), syncing their applied
+   * local transforms and updating descendants in bone order.
    */
-  setWorlds(sk, desired) {
-    const dirty = this.dirtyFlags(sk);
+  commitWorlds(sk, first) {
+    const dirty = this.dirty;
     const bones = sk.bones;
-    let first = bones.length;
-    for (const b of desired.keys()) first = Math.min(first, b);
     for (let i = first; i < bones.length; i++) {
       const p = bones[i].parent;
-      const want = desired.get(i);
-      if (want) {
-        this.applied[i] = p === null && this.placement ? localFromWorld(this.placement, want, 'normal') : localFromWorld(p === null ? null : this.world[p], want, this.inherit[i]);
-        this.world[i] = want;
+      if (dirty[i] === 2) {
+        const parentW = p === null ? this.placement : this.world[p];
+        const mode = p === null && this.placement ? 'normal' : this.inherit[i];
+        localFromWorldInto(parentW, this.world[i], mode, this.applied[i]);
         dirty[i] = 1;
       } else if (p !== null && dirty[p]) {
         this.updateBone(sk, i);
@@ -329,11 +455,12 @@ export class Pose {
 
   /** Recomputes one bone's world transform from its applied local transform, in place. */
   updateBone(sk, i) {
-    const p = sk.bones[i].parent;
+    const bones = sk.bones;
+    const p = bones[i].parent;
     const w = this.world[i] ?? (this.world[i] = new Affine());
-    if (!this.affineCache || this.affineCache.length !== sk.bones.length) {
-      this.affineCache = new Array(sk.bones.length);
-      this.affineKeys = new Float64Array(sk.bones.length * 7).fill(NaN);
+    if (!this.affineCache || this.affineCache.length !== bones.length) {
+      this.affineCache = new Array(bones.length);
+      this.affineKeys = new Float64Array(bones.length * 7).fill(NaN);
     }
     const t = this.applied[i], k = i * 7, keys = this.affineKeys;
     let m = this.affineCache[i];
@@ -346,18 +473,16 @@ export class Pose {
     if (p === null) {
       if (this.placement) Affine.multiply(this.placement, m, w);
       else w.set(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    } else {
+      const inh = this.inherit[i];
+      if (inh === 'normal' || !inh) Affine.multiply(this.world[p], m, w);
+      else inheritWorld(this.world[p], m, inh, w);
     }
-    else inheritWorld(this.world[p], m, this.inherit[i], w);
   }
 
   skinActive(sk, has) {
     const skin = sk.skin ? sk.findSkin(sk.skin) : null;
     return !!skin && has(skin);
-  }
-
-  computeWorld(sk) {
-    this.world.length = sk.bones.length;
-    for (let i = 0; i < sk.bones.length; i++) this.updateBone(sk, i);
   }
 
   /** Rotates (and optionally stretches) the constrained bones so the chain reaches the target. */
@@ -499,7 +624,7 @@ export class Pose {
 
   /** World transform of a region or point attachment. */
   attachmentWorld(sk, slot, att, out = null) {
-    const off = toAffine(att.offset, this._tmpAtt);
+    const off = att._offAff ?? (att._offAff = toAffine(att.offset, new Affine()));
     const parent = this.world[sk.slots[slot].bone];
     return out ? Affine.multiply(parent, off, out) : parent.mul(off);
   }
@@ -510,113 +635,205 @@ export class Pose {
   }
 
   /** World positions of a mesh-like attachment's vertices as a flat [x, y, ...] array. */
-  worldVertices(sk, slot, att) {
-    const source = sk.meshSource(slot, att);
-    if (!source) return [];
-    const deformKey = att.type === 'linkedmesh' && att.deform ? `${slot}/${att.parent}` : `${slot}/${att.name}`;
-    const deform = this.deform.size > 0 ? this.deform.get(deformKey) : undefined;
-    if (source.weights) {
-      const weights = source.weights;
-      const wn = weights.length;
-      const out = new Array(wn * 2);
-      const world = this.world;
-      let k = 0;
-      if (deform) {
+  worldVertices(sk, slot, att, out = null, source = null) {
+    const src = source || sk.meshSource(slot, att);
+    if (!src) return [];
+    const deform = this.deform.size > 0
+      ? this.deform.get(att.type === 'linkedmesh' && att.deform ? `${slot}/${att.parent}` : `${slot}/${att.name}`)
+      : undefined;
+    if (src.weights) {
+      let fw = src._flatW;
+      if (!fw) {
+        const weights = src.weights;
+        const wn = weights.length;
+        let total = 0;
+        for (let vi = 0; vi < wn; vi++) total += weights[vi].length;
+        const offs = new Int32Array(wn + 1);
+        const bones = new Int32Array(total);
+        const xyw = new Float64Array(total * 3);
+        let idx = 0;
         for (let vi = 0; vi < wn; vi++) {
+          offs[vi] = idx;
           const v = weights[vi];
-          let x = 0, y = 0;
           for (let j = 0; j < v.length; j++) {
             const w = v[j];
-            const bx = w.x + deform[k];
-            const by = w.y + deform[k + 1];
-            k += 2;
-            const m = world[w.bone];
-            x += (m.a * bx + m.c * by + m.tx) * w.weight;
-            y += (m.b * bx + m.d * by + m.ty) * w.weight;
+            bones[idx] = w.bone;
+            const p = idx * 3;
+            xyw[p] = w.x;
+            xyw[p + 1] = w.y;
+            xyw[p + 2] = w.weight;
+            idx++;
+          }
+        }
+        offs[wn] = idx;
+        fw = src._flatW = { offs, bones, xyw, wn };
+      }
+      const { offs, bones, xyw, wn } = fw;
+      const len = wn * 2;
+      const dst = (out && out.length === len) ? out : new Float64Array(len);
+      const world = this.world;
+      if (deform) {
+        for (let vi = 0; vi < wn; vi++) {
+          let x = 0, y = 0;
+          const end = offs[vi + 1];
+          for (let idx = offs[vi]; idx < end; idx++) {
+            const p = idx * 3;
+            const dk = idx * 2;
+            const bx = xyw[p] + deform[dk];
+            const by = xyw[p + 1] + deform[dk + 1];
+            const wt = xyw[p + 2];
+            const m = world[bones[idx]];
+            x += (m.a * bx + m.c * by + m.tx) * wt;
+            y += (m.b * bx + m.d * by + m.ty) * wt;
           }
           const o = vi * 2;
-          out[o] = x;
-          out[o + 1] = y;
+          dst[o] = x;
+          dst[o + 1] = y;
         }
       } else {
         for (let vi = 0; vi < wn; vi++) {
-          const v = weights[vi];
           let x = 0, y = 0;
-          for (let j = 0; j < v.length; j++) {
-            const w = v[j];
-            const m = world[w.bone];
-            x += (m.a * w.x + m.c * w.y + m.tx) * w.weight;
-            y += (m.b * w.x + m.d * w.y + m.ty) * w.weight;
+          const end = offs[vi + 1];
+          for (let idx = offs[vi]; idx < end; idx++) {
+            const p = idx * 3;
+            const bx = xyw[p];
+            const by = xyw[p + 1];
+            const wt = xyw[p + 2];
+            const m = world[bones[idx]];
+            x += (m.a * bx + m.c * by + m.tx) * wt;
+            y += (m.b * bx + m.d * by + m.ty) * wt;
           }
           const o = vi * 2;
-          out[o] = x;
-          out[o + 1] = y;
+          dst[o] = x;
+          dst[o + 1] = y;
         }
       }
-      return out;
+      return dst;
     }
     const m = this.world[sk.slots[slot].bone];
-    const verts = source.vertices ?? [];
+    const verts = src.vertices ?? [];
     const vn = verts.length;
-    const out = new Array(vn);
+    const dst = (out && out.length === vn) ? out : new Float64Array(vn);
     const ma = m.a, mb = m.b, mc = m.c, md = m.d, mtx = m.tx, mty = m.ty;
     if (deform) {
       for (let i = 0; i + 1 < vn; i += 2) {
         const vx = verts[i] + deform[i];
         const vy = verts[i + 1] + deform[i + 1];
-        out[i] = ma * vx + mc * vy + mtx;
-        out[i + 1] = mb * vx + md * vy + mty;
+        dst[i] = ma * vx + mc * vy + mtx;
+        dst[i + 1] = mb * vx + md * vy + mty;
       }
     } else {
       for (let i = 0; i + 1 < vn; i += 2) {
         const vx = verts[i];
         const vy = verts[i + 1];
-        out[i] = ma * vx + mc * vy + mtx;
-        out[i + 1] = mb * vx + md * vy + mty;
+        dst[i] = ma * vx + mc * vy + mtx;
+        dst[i + 1] = mb * vx + md * vy + mty;
       }
     }
-    return out;
+    return dst;
   }
 }
 
 /** Deform deltas at `time`: each key's sparse values expanded, interpolated along its curve. */
-function sampleDeform(keys, time, n) {
-  const expand = (k) => {
-    const d = new Float64Array(n);
-    const { offset = 0, vertices = [] } = k.value ?? {};
-    for (let j = 0; j < vertices.length && offset + j < n; j++) d[offset + j] = vertices[j];
-    return d;
-  };
+function sampleDeform(keys, time, n, out = null) {
   const i = Math.max(0, keyIndexAt(keys, time));
   const a = keys[i];
   const b = keys[i + 1];
-  const from = expand(a);
+  const from = out ? (out.fill(0, 0, n), out) : new Float64Array(n);
+  const aVal = a.value;
+  if (aVal) {
+    const aOff = aVal.offset ?? 0;
+    const aVerts = aVal.vertices;
+    if (aVerts) {
+      for (let j = 0; j < aVerts.length && aOff + j < n; j++) from[aOff + j] = aVerts[j];
+    }
+  }
   if (!b || time <= a.time || a.curve === 'stepped') return from;
-  const to = expand(b);
-  const e = ease(a.curve, (time - a.time) / (b.time - a.time), 0);
-  for (let j = 0; j < n; j++) from[j] += (to[j] - from[j]) * e;
+  const e = ease(a.curve, (time - a.time) / (b.time - a.time));
+  const bVal = b.value;
+  const bOff = bVal?.offset ?? 0;
+  const bVerts = bVal?.vertices;
+  const bLen = bVerts ? Math.min(bVerts.length, Math.max(0, n - bOff)) : 0;
+  const bEnd = bOff + bLen;
+  const preEnd = bOff < n ? bOff : n;
+  for (let j = 0; j < preEnd; j++) if (from[j] !== 0) from[j] += -from[j] * e;
+  for (let k = 0; k < bLen; k++) { const j = bOff + k; from[j] += (bVerts[k] - from[j]) * e; }
+  for (let j = bEnd; j < n; j++) if (from[j] !== 0) from[j] += -from[j] * e;
   return from;
 }
 
 /** Number of floats a deform key covers for `att` (one x/y pair per vertex or per bone weight). */
 function deformLength(att) {
-  if (att.weights) return att.weights.reduce((n, v) => n + v.length * 2, 0);
-  return (att.vertices?.length ?? vertexCount(att) * 2) | 0;
+  let n = att._deformLen;
+  if (n !== undefined) return n;
+  if (att.weights) {
+    n = 0;
+    for (let i = 0; i < att.weights.length; i++) n += att.weights[i].length * 2;
+  } else {
+    n = (att.vertices?.length ?? vertexCount(att) * 2) | 0;
+  }
+  att._deformLen = n;
+  return n;
 }
 
-/** The local transform that gives world transform `world` under `parent` and inherit `mode`. */
-function localFromWorld(parent, world, mode) {
-  if (!parent) return world.decompose();
-  // Translation always goes through the full parent transform; the linear part through the part
-  // of the parent the inherit mode keeps.
-  const [x, y] = parent.inverse().apply([world.tx, world.ty]);
-  const keep = inheritWorld(parent, new Affine(), mode);
-  keep.tx = 0;
-  keep.ty = 0;
-  const linear = keep.inverse().mul(new Affine(world.a, world.b, world.c, world.d, 0, 0));
-  linear.tx = x;
-  linear.ty = y;
-  return linear.decompose();
+const _idAff = new Affine();
+const _keepAff = new Affine();
+
+/** Writes the local transform giving `world` under `parent` and `mode` directly into `dst`. */
+function localFromWorldInto(parent, world, mode, dst) {
+  let la, lb, lc, ld, lx, ly;
+  if (!parent) {
+    la = world.a; lb = world.b; lc = world.c; ld = world.d; lx = world.tx; ly = world.ty;
+  } else {
+    const pdet = parent.a * parent.d - parent.b * parent.c;
+    if (Math.abs(pdet) < 1e-12) {
+      lx = world.tx; ly = world.ty;
+    } else {
+      const inv = 1 / pdet;
+      const ia = parent.d * inv, ib = -parent.b * inv, ic = -parent.c * inv, id = parent.a * inv;
+      const dx = world.tx - parent.tx, dy = world.ty - parent.ty;
+      lx = ia * dx + ic * dy;
+      ly = ib * dx + id * dy;
+    }
+    let ka, kb, kc, kd;
+    if (mode === 'normal' || !mode) {
+      ka = parent.a; kb = parent.b; kc = parent.c; kd = parent.d;
+    } else {
+      inheritWorld(parent, _idAff, mode, _keepAff);
+      ka = _keepAff.a; kb = _keepAff.b; kc = _keepAff.c; kd = _keepAff.d;
+    }
+    const kdet = ka * kd - kb * kc;
+    if (Math.abs(kdet) < 1e-12) {
+      la = world.a; lb = world.b; lc = world.c; ld = world.d;
+    } else {
+      const kinv = 1 / kdet;
+      const ia = kd * kinv, ib = -kb * kinv, ic = -kc * kinv, id = ka * kinv;
+      la = ia * world.a + ic * world.b;
+      lb = ib * world.a + id * world.b;
+      lc = ia * world.c + ic * world.d;
+      ld = ib * world.c + id * world.d;
+    }
+  }
+  const scale_x = Math.hypot(la, lb);
+  dst.x = lx;
+  dst.y = ly;
+  dst.shear_x = 0;
+  if (scale_x < 1e-12) {
+    dst.rotation = 0;
+    dst.scale_x = 0;
+    dst.scale_y = 0;
+    dst.shear_y = 0;
+    return;
+  }
+  const rotation = Math.atan2(lb, la) / DEG;
+  const det = la * ld - lb * lc;
+  const scale_y = Math.hypot(lc, ld) * (det < 0 ? -1 : 1);
+  const yAngle = scale_y === 0 ? rotation + 90 : Math.atan2(ld / scale_y, lc / scale_y) / DEG;
+  const shear_y = wrapDegrees(yAngle - rotation - 90);
+  dst.rotation = rotation;
+  dst.scale_x = scale_x;
+  dst.scale_y = scale_y;
+  dst.shear_y = Math.abs(shear_y) < 1e-9 ? 0 : shear_y;
 }
 
 /**

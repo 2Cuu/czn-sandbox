@@ -10,9 +10,9 @@
 //     // light: [r, g, b, a] tint; dark: [r, g, b] dark tint or null; blend: normal / additive / multiply / screen
 //   });
 
-import { regionPlacement } from './atlas.js?v=0.4.1';
-import { Clipper } from './clipping.js?v=0.4.1';
-import { Affine } from './math.js?v=0.4.1';
+import { regionPlacement } from './atlas.js?v=0.4.2';
+import { Clipper } from './clipping.js?v=0.4.2';
+import { Affine } from './math.js?v=0.4.2';
 
 export const QUAD = [0, 1, 2, 0, 2, 3];
 const DEFAULT_TINT = Object.freeze([1, 1, 1, 1]);
@@ -75,14 +75,32 @@ export function drawSkeletonGeometry(sk, pose, lookup, emit, { tint = DEFAULT_TI
   let clipper = null;
   let clipEnd = null;
   const order = pose.drawOrder;
+  const attNames = pose.attachment;
+  const slots = sk.slots;
   for (let oi = 0; oi < order.length; oi++) {
     const i = order[oi];
-    const slot = sk.slots[i];
+    const slot = slots[i];
     if (between) between(i);
-    const att = slot ? pose.slotAttachment(sk, i) : null;
+    const att = (slot && attNames[i] != null) ? pose.slotAttachment(sk, i) : null;
     const type = att ? (att.type ?? 'region') : null;
     if (att && type === 'clipping' && (!skip || !skip(i, att))) {
-      clipper = new Clipper(pose.worldVertices(sk, i, att));
+      const cCache = pose._clipCache || (pose._clipCache = []);
+      const cHit = cCache[i];
+      const ep = pose.regionFrameEpoch;
+      if (cHit && ep !== undefined && cHit.epoch === ep && cHit.att === att) {
+        clipper = cHit.clipper;
+      } else {
+        const poly = pose.worldVertices(sk, i, att);
+        if (cHit) {
+          cHit.clipper.reset(poly);
+          cHit.epoch = ep;
+          cHit.att = att;
+          clipper = cHit.clipper;
+        } else {
+          clipper = new Clipper(poly);
+          cCache[i] = { epoch: ep, att, clipper };
+        }
+      }
       clipEnd = att.end === i ? null : (att.end ?? null); // ending at its own slot means: to the end
     } else if (att && (type === 'region' || type === 'mesh' || type === 'linkedmesh') && (!skip || !skip(i, att))) {
       attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, _tmpUv, emit);
@@ -112,7 +130,8 @@ function attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, e
   if (type === 'region') {
     const cache = pose.regionFrameCache;
     const hit = cache && cache[i];
-    if (hit && hit.epoch === pose.regionFrameEpoch && hit.att === att && hit.entry === entry) {
+    const sameMeta = hit && hit.att === att && hit.entry === entry;
+    if (sameMeta && hit.epoch === pose.regionFrameEpoch) {
       positions = hit.positions; uvs = hit.uvs;
     } else {
       // The packed (trimmed) part of the image, as corners of the attachment quad.
@@ -124,16 +143,20 @@ function attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, e
       const lx0 = -hw + u0 * w, lx1 = -hw + u1 * w;
       const ly0 = hh - v0 * h, ly1 = hh - v1 * h;
       const ma = m.a, mb = m.b, mc = m.c, md = m.d, mtx = m.tx, mty = m.ty;
-      positions = (hit && hit.positions) ? hit.positions : new Array(8);
-      uvs = (hit && hit.uvs) ? hit.uvs : new Array(8);
+      positions = (hit && hit.positions) ? hit.positions : new Float64Array(8);
       positions[0] = ma * lx0 + mc * ly0 + mtx; positions[1] = mb * lx0 + md * ly0 + mty;
       positions[2] = ma * lx1 + mc * ly0 + mtx; positions[3] = mb * lx1 + md * ly0 + mty;
       positions[4] = ma * lx1 + mc * ly1 + mtx; positions[5] = mb * lx1 + md * ly1 + mty;
       positions[6] = ma * lx0 + mc * ly1 + mtx; positions[7] = mb * lx0 + md * ly1 + mty;
-      entry.map(u0, v0, uv); uvs[0] = uv[0]; uvs[1] = uv[1];
-      entry.map(u1, v0, uv); uvs[2] = uv[0]; uvs[3] = uv[1];
-      entry.map(u1, v1, uv); uvs[4] = uv[0]; uvs[5] = uv[1];
-      entry.map(u0, v1, uv); uvs[6] = uv[0]; uvs[7] = uv[1];
+      if (sameMeta && hit.uvs) {
+        uvs = hit.uvs;
+      } else {
+        uvs = (hit && hit.uvs) ? hit.uvs : new Float64Array(8);
+        entry.map(u0, v0, uv); uvs[0] = uv[0]; uvs[1] = uv[1];
+        entry.map(u1, v0, uv); uvs[2] = uv[0]; uvs[3] = uv[1];
+        entry.map(u1, v1, uv); uvs[4] = uv[0]; uvs[5] = uv[1];
+        entry.map(u0, v1, uv); uvs[6] = uv[0]; uvs[7] = uv[1];
+      }
       if (cache) {
         if (hit) { hit.epoch = pose.regionFrameEpoch; hit.att = att; hit.entry = entry; }
         else cache[i] = { epoch: pose.regionFrameEpoch, att, entry, positions, uvs };
@@ -141,20 +164,28 @@ function attachmentGeometry(sk, pose, i, att, type, lookup, tint, clipper, uv, e
     }
     triangles = QUAD;
   } else {
-    positions = pose.worldVertices(sk, i, att);
+    positions = pose.worldVertices(sk, i, att, null, source);
     const n = positions.length / 2;
-    // App opt-in: atlas, topology and attachment UVs are immutable during a battle.
-    let uvCache = pose.cacheMeshUvs;
-    let bySource = uvCache && uvCache.get(entry);
-    uvs = bySource && bySource.get(source);
-    if (!uvs || uvs.length !== n * 2) {
-      uvs = new Array(n * 2);
-      for (let k = 0; k < n; k++) {
-        entry.map(source.uvs[2 * k], source.uvs[2 * k + 1], uv);
-        uvs[2 * k] = uv[0];
-        uvs[2 * k + 1] = uv[1];
+    const slotUvCache = pose.meshUvCache;
+    const slotHit = slotUvCache && slotUvCache[i];
+    if (slotHit && slotHit.entry === entry && slotHit.source === source && slotHit.uvs.length === n * 2) {
+      uvs = slotHit.uvs;
+    } else {
+      // App opt-in: atlas, topology and attachment UVs are immutable during a battle.
+      const uvCache = pose.cacheMeshUvs;
+      let bySource = uvCache && uvCache.get(entry);
+      uvs = bySource && bySource.get(source);
+      if (!uvs || uvs.length !== n * 2) {
+        uvs = new Float64Array(n * 2);
+        const sUvs = source.uvs;
+        for (let k = 0; k < n; k++) {
+          entry.map(sUvs[2 * k], sUvs[2 * k + 1], uv);
+          uvs[2 * k] = uv[0];
+          uvs[2 * k + 1] = uv[1];
+        }
+        if (uvCache) { if (!bySource) uvCache.set(entry, (bySource = new WeakMap())); bySource.set(source, uvs); }
       }
-      if (uvCache) { if (!bySource) uvCache.set(entry, (bySource = new WeakMap())); bySource.set(source, uvs); }
+      if (slotUvCache) slotUvCache[i] = { entry, source, uvs };
     }
     triangles = source.triangles;
   }

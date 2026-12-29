@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.4.1";
+import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.4.2";
 
 const dec = new TextDecoder();
 
@@ -69,11 +69,11 @@ function _deriveCardDefaults(card) {
 const NUM_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 function _coerceCell(v) {
-  if (typeof v === "string" && v.length > 0) {
-    const c0 = v.charCodeAt(0);
-    if (((c0 >= 48 && c0 <= 57) || c0 === 45) && NUM_RE.test(v)) return Number(v);
-  }
-  return v;
+  if (typeof v !== "string" || v.length === 0) return v;
+  const c0 = v.charCodeAt(0);
+  if (c0 < 45 || c0 > 57 || c0 === 46 || c0 === 47) return v;
+  if (v.length === 1) return c0 >= 48 ? c0 - 48 : v;
+  return NUM_RE.test(v) ? Number(v) : v;
 }
 
 function _getRowFactory(cols) {

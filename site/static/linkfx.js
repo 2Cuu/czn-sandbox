@@ -24,19 +24,27 @@ const LINKFX = (() => {
   const SEG = 48;                     // strip columns along the curve
   const CARD_W = 436, CARD_H = 436 * 1.52;   // hand card in native px (hand.js: 436 x layout scale; frame 1 : 1.52)
   const TEX = "ui_trail/line_connect_1.sct", PROG = "sprite_card_connect_curve", CFX_NAME = "card_connected";
-  const L = {view: null, actor: null, gl: null, p: null, u: {}, buf: null, tex: null, failed: false, loading: null,
+  const L = {view: null, actor: null, canvas: null, gl: null, p: null, u: {}, buf: null, tex: null, failed: false, loading: null,
              sig: "off", uids: [], active: false, op: MAX_OP, target: MAX_OP, elapsed: 0, clear: false, c2d: false, fx: new Map()};
   const log = (...a) => { if(typeof fxlog === "function") fxlog("LINK", ...a); };
-  const hostCanvas = () => document.getElementById("cardglow");
+  const hostCanvas = () => (L.canvas && L.canvas.isConnected) ? L.canvas : (L.canvas = document.getElementById("cardglow"));
 
   // ---------------- which cards (refreshCardConnectEffect) ----------------
-  function wanted(s){
-    const H = HAND.state, ST = HAND.ST;
-    if(!s || !s.hand || s.result || H.pick != null || H.sel != null) return [];
-    return s.hand.filter(c => c.linked && ((H.cards.get(c.uid) || {}).st === ST.IDLE)).map(c => c.uid);
-  }
   function sync(s){
-    const uids = wanted(s), sig = uids.length >= 2 ? uids.join(",") : "off";
+    const H = HAND.state, ST = HAND.ST, hand = s && s.hand;
+    let uids = null;
+    if(hand && !s.result && H.pick == null && H.sel == null){
+      for(let i = 0; i < hand.length; i++){
+        const c = hand[i];
+        if(!c.linked) continue;
+        const o = H.cards.get(c.uid);
+        if(o && o.st === ST.IDLE){
+          if(!uids) uids = [c.uid];
+          else uids.push(c.uid);
+        }
+      }
+    }
+    const sig = uids && uids.length >= 2 ? uids.join(",") : "off";
     if(sig === L.sig){
       if(L.active){
         for(const fx of L.fx.values()){ if(!fx.alive){ syncFx(); break; } }
@@ -47,7 +55,7 @@ const LINKFX = (() => {
     if(sig === "off"){ deactivate(); return; }
     L.uids = uids; L.active = true; L.target = MAX_OP;
     syncFx();
-    log("on", uids.join(","));
+    log("on", sig);
   }
   function deactivate(){
     if(!L.active && !L.fx.size) return;
@@ -121,7 +129,7 @@ const LINKFX = (() => {
         const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("texture " + TEX));
                                                      i.src = "api/art/img?path=" + encodeURIComponent(TEX) + bq; });
         const gl = view.gl;
-        if(!gl || view.gpuLost || gl.isContextLost()) throw new Error("context lost");
+        if(!gl || view.gpuLost || gl.isContextLost()) return;
         const p = linkGlProgram(gl, vs, fs, "linkfx", [[0, "a_texCoord"], [1, "a_position"], [2, "a_color"]]);
         for(const n of ["u_MVPMatrix", "u_curve_height", "u_curve_power", "u_curve_side", "u_use_bezier", "u_origin", "u_control1",
                         "u_control2", "u_end_point", "u_half_thickness", "u_texture", "u_time", "u_flow_speed", "u_flow_force",

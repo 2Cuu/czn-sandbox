@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.4.1">
+<meta name="czn-build" content="0.4.2">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.4.1"></script><script src="relay.js?v=0.4.1"></script>
+<script src="browser-setup.js?v=0.4.2"></script><script src="relay.js?v=0.4.2"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.4.1"></script>
-<script src="static/fx.js?v=0.4.1"></script>
-<script src="static/audio.js?v=0.4.1"></script>
-<script src="static/csbui.js?v=0.4.1"></script>
-<script src="static/hand.js?v=0.4.1"></script>
-<script src="static/linkfx.js?v=0.4.1"></script>
-<script src="static/ghud.js?v=0.4.1"></script>
-<script src="static/bxui.js?v=0.4.1"></script>
-<script src="static/teamui.js?v=0.4.1"></script>
-<script src="static/pieceui.js?v=0.4.1"></script>
-<script src="static/potui.js?v=0.4.1"></script>
-<script src="static/deckui.js?v=0.4.1"></script>
-<script src="static/pickui.js?v=0.4.1"></script>
-<script src="static/mobhud.js?v=0.4.1"></script>
-<script src="static/stageui.js?v=0.4.1"></script>
-<script src="static/compare.js?v=0.4.1"></script>
-<script src="static/labui.js?v=0.4.1"></script>
-<script src="static/stage_gl.js?v=0.4.1"></script>
-<script src="static/stage_scene.js?v=0.4.1"></script>
+<script src="static/postfx.js?v=0.4.2"></script>
+<script src="static/fx.js?v=0.4.2"></script>
+<script src="static/audio.js?v=0.4.2"></script>
+<script src="static/csbui.js?v=0.4.2"></script>
+<script src="static/hand.js?v=0.4.2"></script>
+<script src="static/linkfx.js?v=0.4.2"></script>
+<script src="static/ghud.js?v=0.4.2"></script>
+<script src="static/bxui.js?v=0.4.2"></script>
+<script src="static/teamui.js?v=0.4.2"></script>
+<script src="static/pieceui.js?v=0.4.2"></script>
+<script src="static/potui.js?v=0.4.2"></script>
+<script src="static/deckui.js?v=0.4.2"></script>
+<script src="static/pickui.js?v=0.4.2"></script>
+<script src="static/mobhud.js?v=0.4.2"></script>
+<script src="static/stageui.js?v=0.4.2"></script>
+<script src="static/compare.js?v=0.4.2"></script>
+<script src="static/labui.js?v=0.4.2"></script>
+<script src="static/stage_gl.js?v=0.4.2"></script>
+<script src="static/stage_scene.js?v=0.4.2"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.4.1">
+<link rel="stylesheet" href="static/app.css?v=0.4.2">
 </head>
 <body>
 <div id="app">
@@ -190,7 +190,6 @@
           <select id="crit" style="flex:1"><option value="random">Random (normal)</option><option value="expected">Expected crit (weighted)</option><option value="never">Never crit</option><option value="always">Always crit</option></select>
         </div>
         <div class="lab-grid" style="margin-top:5px">
-          <label class="lab-chk" title="Full-screen cut-ins for Unique 4 cards and ego skills (the game's cut-in option)"><input id="cutinOpt" type="checkbox" checked onchange="lsSet('czn_cutin', this.checked ? '1' : '0')"><span>Cut-ins</span></label>
           <label class="lab-chk" title="Unit ground shadows on the battlefield (off saves GPU memory and fill rate)"><input id="shadowOpt" type="checkbox" checked onchange="setShadowsOpt(this.checked)"><span>Shadows</span></label>
           <label class="lab-chk" title="Hit Stress and Mental Breakdowns, as in every game battle (off = the game's stress-off stages)"><input id="stress" type="checkbox" checked><span>Stress</span></label>
           <label class="lab-chk" title="Monster rage: from the stage's rage turn (normal 5 / elite 7 / boss 10) enemy damage x1.1, then x1.25 more every turn"><input id="rage" type="checkbox"><span>Enemy rage</span></label>
@@ -207,7 +206,7 @@
         <div class="lab-card-col">
           <div class="lab-card-row">
             <select id="labOwner" onchange="loadCards()" style="max-width:130px"></select>
-            <input id="labCardFilter" type="text" placeholder="Filter cards…" oninput="filterLabCards()" style="flex:1;min-width:0">
+            <input id="labCardFilter" type="text" placeholder="Filter cards…" oninput="filterLabCards()" onkeydown="if(event.key==='Escape'&&this.value){event.preventDefault();this.value='';filterLabCards();}else if(event.key==='Enter'){const s=document.getElementById('labCard');if(s&&s.options.length===1&&s.value){event.preventDefault();giveCard();}}" style="flex:1;min-width:0">
           </div>
           <div class="lab-card-row">
             <select id="labCard"></select>
@@ -350,7 +349,7 @@
 <dialog id="epiDlg"></dialog>
 <dialog id="poolDlg"></dialog>
 <dialog id="pileDlg"><div class="bar"><div id="pileTabs" class="ptabs"></div><div class="row" style="gap:6px;align-items:center">
-  <input id="pileFilter" type="search" placeholder="Filter cards…" oninput="paintPile()"><select id="pileWho" onchange="paintPile()" title="Show one character's cards"></select><button onclick="pileDlg.close()">Close</button></div></div>
+  <input id="pileFilter" type="search" placeholder="Filter cards…" oninput="paintPile()" onkeydown="if(event.key==='Escape'&&this.value){event.preventDefault();event.stopPropagation();this.value='';paintPile();}"><select id="pileWho" onchange="paintPile()" title="Show one character's cards"></select><button onclick="pileDlg.close()">Close</button></div></div>
   <div id="pileNote" class="mut" style="font-size:11px;margin:4px 2px"></div><div id="pileCards" class="pcards"></div></dialog>
 <dialog id="dlg"><div id="dlgBody"></div><div style="text-align:right;margin-top:10px"><button onclick="dlg.close()">Close</button></div></dialog>
 <dialog id="feedbackDlg" onclick="if(event.target===this)this.close()">
@@ -1160,14 +1159,14 @@ function updateAimPointer(clientX, clientY, isDrag = false){
   }
   return null;
 }
-function aimStartPoint(br){
+function aimStartPoint(bw, bh){
   const ownerUid = sel && sel.owner;
   const a = ownerUid && STAGE.units[ownerUid];
   if(ART.ok && a && a !== "loading" && a.skel && a.visible !== false && !a.dead){
     const b = a.skel.findBone("target_line") || a.skel.findBone("target");
     if(b){
       const [sx, sy] = toScreen(b.worldX, b.worldY);
-      if(isFinite(sx) && isFinite(sy) && sx > -80 && sx < br.width + 80 && sy > -80 && sy < br.height + 80) return {x: sx, y: sy};
+      if(isFinite(sx) && isFinite(sy) && sx > -80 && sx < bw + 80 && sy > -80 && sy < bh + 80) return {x: sx, y: sy};
     }
   }
   if(!ART.ok && ownerUid){
@@ -1176,10 +1175,12 @@ function aimStartPoint(br){
   }
   const hc = sel && !sel.ego ? HAND.el(sel.uid) : document.querySelector("#held .gcard");
   if(hc){
+    const board = STAGE._boardEl || (STAGE._boardEl = $("#board"));
+    const br = board && board.getBoundingClientRect();
     const r = hc.getBoundingClientRect();
-    return {x: r.left - br.left + r.width * 0.5, y: r.top - br.top + 8};
+    if(br) return {x: r.left - br.left + r.width * 0.5, y: r.top - br.top + 8};
   }
-  return {x: br.width * 0.25, y: br.height * 0.58};
+  return {x: bw * 0.25, y: bh * 0.58};
 }
 function aimHasStartedPrim(fx){
   return !!(fx && fx.alive && fx.prims && fx.prims.some(p => p.started && !p.done));
@@ -1195,7 +1196,8 @@ function syncAimSpineFx(ego, lockedUid, bw, bh, k){
     AIM.markKey = mk;
     const fx = new FX.Effect(cfxName, () => {
       if(!AIM.active || !AIM.disp) return null;
-      const B = $("#board"), H = B ? B.clientHeight : bh, sc = H / 720;
+      const [, H] = typeof stageCssSize === "function" ? stageCssSize() : [bw, bh];
+      const sc = H / 720;
       return {x: AIM.disp.x, y: H - AIM.disp.y, sx: sc, sy: sc, rot: 0};
     }, {view: cv, z: 500, loop: true, noSfx: true});
     AIM.markFx = fx;
@@ -1275,15 +1277,16 @@ function drawAimRibbon(ctx, im, xs, ys, seg, halfW, dpr, comp, alpha){
   ctx.restore();
 }
 function drawAim(dt = 0){
-  const cv = document.getElementById("aimfx"); if(!cv) return;
-  const board = $("#board"); if(!board) return;
+  const cv = AIM._cv || (AIM._cv = document.getElementById("aimfx")); if(!cv) return;
   const active = !!(sel && sel.needs_target && S && !S.result);
   if(!active){
     if(AIM.active || AIM.drawn || AIM.markFx || AIM.mobFx || AIM.charFx) clearAimFx();
     return;
   }
-  const br = board.getBoundingClientRect();
-  const bw = br.width, bh = br.height;
+  const [bw, bh] = typeof stageCssSize === "function" ? stageCssSize() : (() => {
+    const board = STAGE._boardEl || (STAGE._boardEl = $("#board"));
+    return board ? [board.clientWidth, board.clientHeight] : [0, 0];
+  })();
   if(bw <= 0 || bh <= 0) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cw = Math.max(1, Math.round(bw * dpr)), ch = Math.max(1, Math.round(bh * dpr));
@@ -1300,7 +1303,7 @@ function drawAim(dt = 0){
   }
   AIM.active = true;
 
-  const start = aimStartPoint(br);
+  const start = aimStartPoint(bw, bh);
   let gx, gy;
   if(m){
     const b = unitBox(m.uid);
@@ -1345,7 +1348,7 @@ function drawAim(dt = 0){
 
   syncAimSpineFx(ego, m ? m.uid : null, bw, bh, k);
 
-  const ctx = cv.getContext("2d"); if(!ctx) return;
+  const ctx = AIM._ctx || (AIM._ctx = cv.getContext("2d")); if(!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, cw, ch);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2355,8 +2358,7 @@ function cutinUi(a){
   if(a && !isMonster(a) && !INSTANT()){ $("#board").classList.add("slideout"); fxlog("CUTIN: battle UI hidden until the action ends"); }
   // StandbyController: ON_CUTIN_START -> hideStriker (the battle-ready model leaves when the cut-in starts)
   if(a && !isMonster(a) && STAGE.ready && !STAGE.ready.standbyHold){ STAGE.ready.firing = false; STAGE.ready.fading = true; fxlog("CUTIN: striker hidden"); }
-  // getShowCutinFlag (the "Cut-ins" checkbox) skips the whole cut-in, camera included
-  return !(!a || isMonster(a) || lsGet("czn_cutin") === "0" || INSTANT());
+  return !(!a || isMonster(a) || INSTANT());
 }
 // ---- WEBP node (B87, EV-233): AninodeComponentUnited.playWebp -- resetAllTimescale, playCutin(path) on the cut-in layer
 // (file_name with "collapse" -> cutin/collapse_fhd/, else cutin/fhd/), every battle entity's render_pivot hidden, sleep
@@ -2406,7 +2408,7 @@ function cutinAbort(){
   STAGE.webpHide = 0;
 }
 async function playWebp(a, n){
-  if(lsGet("czn_cutin") === "0" || INSTANT()) return;
+  if(INSTANT()) return;
   const myGen = DIRECT_GEN;
   const f = String(n.file_name || ""); if(!f) return;
   const releaseUnboost = acquireUnboost();
@@ -3908,7 +3910,7 @@ function tipAttr(list, mode){
 }
 const TIP = {el: null};
 function showTip(el){
-  const list = TIPS.get(+el.dataset.tip), box = $("#tip"); if(!list || DR.active) return;
+  const list = TIPS.get(+el.dataset.tip), box = $("#tip"); if(!box || !list || DR.active) return;
   const host = el.closest("dialog[open]") || document.body;
   if(box.parentElement !== host) host.appendChild(box);
   TIP.pin = false;
@@ -3929,7 +3931,7 @@ function showTip(el){
   else { x = r.left + r.width / 2 - bw / 2; y = r.bottom + 8; if(y + bh > H - 4) y = r.top - bh - 8; }
   box.style.left = Math.max(4, Math.min(W - bw - 4, x)) + "px"; box.style.top = Math.max(4, Math.min(H - bh - 4, y)) + "px";
 }
-function hideTip(){ TIP.el = null; $("#tip").classList.remove("on"); }
+function hideTip(){ TIP.el = null; const box = $("#tip"); if(box) box.classList.remove("on"); }
 document.addEventListener("mouseover", ev => { const el = ev.target.closest && ev.target.closest("[data-tip]"); if(el && el !== TIP.el && !TIP.pin) showTip(el); else if(!el && TIP.el && !TIP.pin) hideTip(); });
 document.addEventListener("scroll", hideTip, true);
 // ---------------- hand input ----------------
@@ -4308,26 +4310,26 @@ document.addEventListener("pointermove", ev => {
 });
 window.addEventListener("resize", () => { if((typeof GHUD !== "undefined")) GHUD.fit(); if(S){ layoutHand(); placeHeld(); } });
 document.addEventListener("keydown", ev => {
-  if(ev.key === "Escape"){
+  const openDlg = !!document.querySelector("dialog[open]");
+  if(ev.key === "Escape" && !openDlg){
     if(HAND.picker){
       const actType = S && S.pending && S.pending.action && S.pending.action.type;
       if(actType === "start_pick" || actType === "end") HAND.togglePeek();
       else HAND.closePicker(true);
     } else { HAND.cancel(); if(sel){ sel = null; clearAimFx(); onSelectChange(true); } }
   }
-  const openDlg = !!document.querySelector("dialog[open]");
-  const inInput = !!(ev.target && ev.target.closest && ev.target.closest("input,select,textarea,dialog"));
-  if((ev.key === "Enter" || ev.key === " ") && sel && !busy() && !HAND.picker && !openDlg && !inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey){
+  const inInput = !!(ev.target && ev.target.closest && ev.target.closest("input,select,textarea,dialog,[contenteditable]"));
+  const noMod = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+  if((ev.key === "Enter" || ev.key === " ") && sel && !busy() && !HAND.picker && !openDlg && !inInput && noMod){
     if(!sel.needs_target){ ev.preventDefault(); playSel(null); return; }
     const vt = validTargetsOf(sel);
     if(vt.length === 1){ ev.preventDefault(); playSel(vt[0]); return; }
   }
-  if(/^[0-9]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !openDlg && !inInput) HAND.key(ev.key === "0" ? 9 : +ev.key - 1);
-  const inField = document.querySelector("dialog[open]") || (ev.target && ev.target.closest && ev.target.closest("input,select,textarea,dialog"));
-  if((ev.ctrlKey || ev.metaKey) && !inField && (ev.key === "z" || ev.key === "Z")){ ev.preventDefault(); if(ev.shiftKey) redo(); else undo(); }
-  if((ev.ctrlKey || ev.metaKey) && !inField && (ev.key === "y" || ev.key === "Y")){ ev.preventDefault(); redo(); }
+  if(/^[0-9]$/.test(ev.key) && noMod && !openDlg && !inInput) HAND.key(ev.key === "0" ? 9 : +ev.key - 1);
+  if((ev.ctrlKey || ev.metaKey) && !ev.altKey && !openDlg && !inInput && (ev.key === "z" || ev.key === "Z")){ ev.preventDefault(); if(ev.shiftKey) redo(); else undo(); }
+  if((ev.ctrlKey || ev.metaKey) && !ev.altKey && !openDlg && !inInput && (ev.key === "y" || ev.key === "Y")){ ev.preventDefault(); redo(); }
   // B56b: no battle hotkey while a window (stage select, deck, ...) is open
-  if(ev.key === "e" && !document.querySelector("dialog[open]") && !(ev.target.closest && ev.target.closest("input,select,textarea"))) act({type:"end"});
+  if(ev.key === "e" && noMod && !openDlg && !inInput) act({type:"end"});
 });
 
 const LOGR = {gen:null, n:0};    // B108: the log panel holds rows 0..n-1 of generation gen; only new rows are added
@@ -4371,6 +4373,7 @@ function copyBattleLog(btn, ev){
     }
   } else if(el){
     for(const row of el.children){
+      if(row.dataset && row.dataset.logMore) continue;
       if(row.offsetParent === null && getComputedStyle(row).display === "none") continue;
       const tEl = row.querySelector(".t");
       const turn = tEl ? tEl.textContent.trim() : "";
@@ -4424,15 +4427,22 @@ const _LOG_TURN_K = ["k-turn", "k-battle", "k-wave", "k-phase", "k-break", "k-ki
 const _LOG_COMBAT_HIDE = ["k-status", "k-draw", "k-discard"];
 function _updateLogCount(){
   const el = $("#logList"), badge = $("#logCount"), tab = $("#t-log"); if(!el || !badge) return;
-  const tot = (S && Array.isArray(S.log)) ? S.log.length : el.children.length;
+  const showAllLog = document.body.classList.contains("showalllog");
+  const allRows = (S && Array.isArray(S.log)) ? S.log : null;
+  let tot = allRows ? allRows.length : el.children.length;
+  if(!showAllLog && allRows){
+    tot = 0;
+    for(let i = 0; i < allRows.length; i++) if(!(allRows[i] && allRows[i].data && allRows[i].data.log_hidden)) tot++;
+  }
   const tc = tab && tab.classList;
   const mode = tc ? (tc.contains("f-damage") ? 1 : tc.contains("f-cards") ? 2 : tc.contains("f-turns") ? 3 : tc.contains("f-combat") ? 4 : 0) : 0;
   let vis = 0;
   for(const r of el.children){
     if(r.dataset && r.dataset.logMore) continue;
     if(r.style.display === "none") continue;
+    const cl = r.classList;
+    if(!showAllLog && cl.contains("hidden-log")) continue;
     if(mode){
-      const cl = r.classList;
       if(mode === 1 && !_LOG_DMG_K.some(c => cl.contains(c))) continue;
       if(mode === 2 && !_LOG_CARD_K.some(c => cl.contains(c))) continue;
       if(mode === 3 && !_LOG_TURN_K.some(c => cl.contains(c))) continue;
@@ -4494,8 +4504,8 @@ function renderTotals(s){
   const hits = Number(t.hits || 0);
   const crits = Number(t.crits || 0);
   const critPct = hits > 0 ? Math.round((crits / hits) * 1000) / 10 : null;
-  const memIdx = {};
-  (s.members || []).forEach((m, i) => { memIdx[m.name] = i; });
+  const memIdx = {}, memByUid = new Map();
+  (s.members || []).forEach((m, i) => { memIdx[m.name] = i; memByUid.set(m.uid, m); });
   const cardHits = {};
   const turnByMem = {};
   for(const e of (s.log || [])){
@@ -4503,7 +4513,7 @@ function renderTotals(s){
     const d = e.data || {};
     if(d.target === "party") continue;
     const tr = String(e.turn ?? 0);
-    const m = (s.members || []).find(x => x.uid === d.attacker);
+    const m = memByUid.get(d.attacker);
     const who = m ? m.name : (d.attacker || "Other");
     (turnByMem[tr] = turnByMem[tr] || {})[who] = (turnByMem[tr][who] || 0) + (Number(d.amount) || 0);
     const _cn = d.card || d.card_name; if(_cn) cardHits[_cn] = (cardHits[_cn] || 0) + 1;
@@ -4553,7 +4563,7 @@ function renderTotals(s){
     </div>
     <p class="mut" style="font-size:10.5px;margin-top:10px">Tip: open the Log tab and click any ▸ damage line to inspect or copy its native VM hit breakdown.</p>`;
 }
-// importReplay / runCompareRotation / runSubstatRank live in static/compare.js; Lab helpers in static/labui.js
+// runCompareRotation / runSubstatRank live in static/compare.js; Lab helpers in static/labui.js
 function openSideTab(t){
   if(document.body.classList.contains("noside")) toggleSide(false);
   showTab(t);
@@ -4607,11 +4617,13 @@ function toggleSide(force){
   requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
 }
 if(lsGet("czn.side") === "hidden") toggleSide(true);
-document.addEventListener("keydown", e => { if(e.key === "\\" && !/INPUT|TEXTAREA|SELECT/.test((e.target || {}).tagName || "")) toggleSide(); });
+document.addEventListener("keydown", e => {
+  if(e.key === "\\" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target && e.target.closest && e.target.closest("input,select,textarea,[contenteditable]"))) toggleSide();
+});
 // B39 debug switches (Lab tab): body classes, remembered in localStorage czn.dbg
 (function(){ const K = "czn.dbg"; let st = {}; try{ st = JSON.parse(localStorage.getItem(K) || "{}"); }catch(e){}
   for(const el of document.querySelectorAll("[data-dbg]")){ const k = el.dataset.dbg; el.checked = !!st[k]; document.body.classList.toggle(k, !!st[k]);
-    el.onchange = () => { st[k] = el.checked; document.body.classList.toggle(k, el.checked); lsSet(K, JSON.stringify(st)); console.info("[dbg]", k, el.checked); }; } })();
+    el.onchange = () => { st[k] = el.checked; document.body.classList.toggle(k, el.checked); lsSet(K, JSON.stringify(st)); if(k === "showalllog") _updateLogCount(); console.info("[dbg]", k, el.checked); }; } })();
 function renderSlots(){
   // B36-6: the Team tab is the game's team-slot cards + the selected member's settings (static/teamui.js)
   TEAMUI.render();
@@ -4623,7 +4635,6 @@ function epiLabel(m){
     return `${lv.length} cards` + (sg ? ` · ${sg} sig` : "") + (ne ? ` · ${ne} ◆` : "") + (dv ? ` · ${dv} ✦` : ""); }
   const n = (m.deck || []).filter(d => /_(rsp\d|pot)$/.test(d)).length; const c = (m.copies || []), t = c.length ? c.reduce((a, x) => a + x, 0) : 8;
   const e = n ? `${n} epiphan${n === 1 ? "y" : "ies"}` : "base deck"; return t !== 8 || c.some(x => x !== 1) ? `${e} · ${t} cards` : e; }
-function eqLabel(m){ const g = (m.gear || []).length; return (g ? ` · ${g} equipment` : "") + (m.corruption ? " · mutation" : ""); }   // B70 (U96)
 // ---- B20 / U56 / U57: whole setup export / import, remembered in the browser (localStorage czn.setup) ----
 // A setup is everything "New battle" sends: team (levels, partners, deck + epiphanies, fragments, gear, potentials),
 // stage, seed, crit mode and the switches. The code is "CZNS1." + base64url(deflate-raw(JSON)); plain JSON and the Lab
@@ -4877,8 +4888,6 @@ function openSetupIO(){
     },
   });
 }
-function setupExport(){ return openSetupIO(); }
-function setupImportOpen(){ openSetupIO(); const ta = $("#setupText"); if(ta) ta.focus(); }
 function _metaBuildToMember(b, prevTeam){
   const match = (prevTeam || []).find(x => x && String(x.char_id) === String(b.char_id));
   const defPot = (typeof TEAMUI !== "undefined" && TEAMUI.defaultPotential) ? TEAMUI.defaultPotential(b.char_id) : {};
@@ -5194,7 +5203,14 @@ async function replayImportApply(){
     const r = await fetch("api/replay/import", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(parsed)});
     if(!r.ok){ const e = await r.json().catch(() => ({})); _ioSetMsg(msg, "Import failed: " + (e.detail || e.error || r.status), "#ff8080"); return; }
     const j = await r.json();
-    ioDlg.close(); lastLog = 0; render(j, false, true); await buildScene(); refreshSceneUI(S);
+    const rg = ++RESET_GEN;
+    sel = null; if(typeof clearAimFx === "function") clearAimFx();
+    stopDirecting();
+    if(j.replay && j.replay.config && Array.isArray(j.replay.config.team) && j.replay.config.team.length){
+      try{ setupApply(setupNormalize(j.replay)); }catch(_){}
+    }
+    ioDlg.close(); lastLog = 0; render(j, false, true); await buildScene();
+    if(rg === RESET_GEN) refreshSceneUI(S);
   }catch(e){ _ioSetMsg(msg, "Invalid Replay JSON: " + (e && e.message || e), "#ff8080"); }
 }
 
@@ -5508,7 +5524,6 @@ function setShadowsOpt(on){
   if(typeof STAGE !== "undefined" && STAGE.view && STAGE.view.setShadowsEnabled) STAGE.view.setShadowsEnabled(on);
 }
 setTimeout(() => {
-  const c = document.getElementById("cutinOpt"); if(c) c.checked = lsGet("czn_cutin") !== "0";
   const sh = document.getElementById("shadowOpt"); if(sh) sh.checked = lsGet("czn_shadow") !== "0";
 });
 const BLD = {i:0, info:null, pool:{}};   // pool: Add-card lists per character (was missing: Add card threw and showed nothing, U66)
@@ -5981,7 +5996,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.4.1"), import("./rigby-adapter.mjs?v=0.4.1")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.4.2"), import("./rigby-adapter.mjs?v=0.4.2")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

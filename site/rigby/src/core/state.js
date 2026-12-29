@@ -180,13 +180,16 @@ export class AnimationState {
     const from = entry.lastTime;
     const to = entry.time;
     if (to < from) return;
-    const fire = (t0, t1, loop) => {
-      for (const e of anim.events) {
-        if (e.time > t0 && e.time <= t1) this.notify('event', entry, eventData(sk, e, loop));
-      }
-    };
+    const evs = anim.events;
+    const hasEvs = evs.length > 0;
     if (!entry.looping || d <= 0) {
-      fire(from, Math.min(to, d), 0);
+      if (hasEvs) {
+        const hi = to < d ? to : d;
+        for (let i = 0; i < evs.length; i++) {
+          const e = evs[i];
+          if (e.time > from && e.time <= hi) this.notify('event', entry, eventData(sk, e, 0));
+        }
+      }
       if (from < d && to >= d) this.notify('complete', entry);
       return;
     }
@@ -194,9 +197,14 @@ export class AnimationState {
     const startLoop = Math.floor(Math.max(from, 0) / d);
     const endLoop = Math.floor(to / d);
     for (let loop = startLoop; loop <= endLoop; loop++) {
-      const t0 = loop === startLoop ? from - loop * d : -1;
-      const t1 = loop === endLoop ? to - loop * d : d;
-      fire(t0, t1, loop);
+      if (hasEvs) {
+        const t0 = loop === startLoop ? from - loop * d : -1;
+        const t1 = loop === endLoop ? to - loop * d : d;
+        for (let i = 0; i < evs.length; i++) {
+          const e = evs[i];
+          if (e.time > t0 && e.time <= t1) this.notify('event', entry, eventData(sk, e, loop));
+        }
+      }
       if (loop < endLoop) this.notify('complete', entry);
     }
   }

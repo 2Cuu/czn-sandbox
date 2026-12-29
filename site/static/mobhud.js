@@ -25,7 +25,14 @@ const MOBHUD = (() => {
     "progress_bar_vulnerable_multi_2", "preview_glow", "icon_shield_preview", "icon_shield_broken",
     "progress_bar_ego_field_inc", "progress_bar_ego_field_dec", "n_fx_back", "n_fx_front"];
   const cache = new Map();                          // uid -> {box, w, last}
-  const q = (root, name) => root && root.querySelector(`[data-name="${name}"]`);
+  const q = (root, name) => {
+    if(!root) return null;
+    let m = root._q;
+    if(!m) m = root._q = new Map();
+    let el = m.get(name);
+    if(el === undefined){ el = root.querySelector(`[data-name="${name}"]`) || null; m.set(name, el); }
+    return el;
+  };
   const show = (el, on) => { if(el) el.style.display = on ? "" : "none"; };
   const k = () => { const b = document.getElementById("board"); return Math.max(.8, Math.min(1.5, (b ? b.clientHeight : 720) / 720)); };
   let building = new Map();
@@ -132,7 +139,7 @@ const MOBHUD = (() => {
       // B59 (U94, B48): the placeholder keeps the box size but its empty edges (design px: top 27, left 34, right 47 --
       // the visible bars + weakness icon span x 34..189, y 27..81) are given back so the cluster is only as wide as the bar
       let e = cache.get(m.uid);
-      if(e && e.K !== kindOf(m.uid)){ e.box.remove(); cache.delete(m.uid); e = null; }   // the unit's art (grade) arrived
+      if(e && e.K !== kindOf(m.uid)){ if(e.refill){ clearTimeout(e.refill); e.refill = 0; } e.box.remove(); cache.delete(m.uid); e = null; }   // the unit's art (grade) arrived
       const K = e ? e.K : kindOf(m.uid);
       ph.style.width = (K.BW * kk) + "px"; ph.style.height = (K.BH * kk) + "px";
       ph.style.margin = `${(-K.trim[0] * kk).toFixed(1)}px ${(-K.trim[1] * kk).toFixed(1)}px 0 ${(-K.trim[2] * kk).toFixed(1)}px`;
@@ -144,6 +151,7 @@ const MOBHUD = (() => {
     }
     for(const [uid, e] of [...cache]){
       if(!live.has(uid)){
+        if(e.refill){ clearTimeout(e.refill); e.refill = 0; }
         if(e.box && e.box.parentNode) e.box.remove();
         cache.delete(uid);
       } else {

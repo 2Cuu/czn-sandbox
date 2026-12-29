@@ -796,10 +796,10 @@ const FX = (() => {
   // command's END node (2250 ms) released the standby before its last frames -- the missing end impact frames (U69)
   function preloadRig(view, path){
     const k = view.canvas.id + ":" + path;
-    preloadDeps[k] = {rigs:[path], tex:[]};
     touchKey(view, k);
-    if(!preloaded[k]) preloadState[k] = "loading";
     if(preloaded[k]) return preloaded[k];
+    preloadDeps[k] = {rigs:[path], tex:[]};
+    preloadState[k] = "loading";
     const pending = view.skeletonData(path).then(() => { if(preloaded[k] === pending){ touchKey(view, k); preloadState[k] = "ok"; } }, () => {
       if(preloaded[k] === pending){ delete preloaded[k]; delete preloadDeps[k]; preloadState[k] = "missing"; }
     });
@@ -1590,7 +1590,6 @@ const FX = (() => {
         break;
       }
       case "HIT": case "DAMAGE": {
-        const t0 = clock.t;
         if(ctx.onHit && !(n.etty === "HIT" && n._split)) ctx.onHit(n, n.etty === "DAMAGE" ? n._part : null);
         // Single-pass extra hits without a playable HIT_EX node (exclusive skills with ug_hit_count,
         // and single-play monster m_attack/s_attack skills): fire remaining volleys after the last action HIT.
@@ -1671,7 +1670,17 @@ const FX = (() => {
           const prev = {r:a.skel.color.r, g:a.skel.color.g, b:a.skel.color.b, a:a.skel.color.a};
           a.skel.color.set(0.55, 0.85, 1.0, Math.min(prev.a, 0.72));
           const dur = Math.max(0, num(n.duration, 300));
-          if(dur > 0) after(dur, () => { if(a && a.skel && a.skel.color) a.skel.color.set(prev.r, prev.g, prev.b, prev.a); });
+          if(dur > 0){
+            let restored = false;
+            const restore = () => {
+              if(restored) return;
+              restored = true;
+              activeAborts.delete(restore);
+              if(a && a.skel && a.skel.color) a.skel.color.set(prev.r, prev.g, prev.b, prev.a);
+            };
+            activeAborts.add(restore);
+            after(dur, restore);
+          }
         }
         break;
       }

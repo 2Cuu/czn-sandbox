@@ -7,9 +7,6 @@ const _cmpVmLabel = () => window.__cznLiveBuild ? `Build ${window.__cznLiveBuild
 const CMP_EDIT_SVG = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3 7.7-7.5Z"/></svg>`;
 const CMP_WARN_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.9 14.5 13.3a.8.8 0 0 1-.7 1.2H2.2a.8.8 0 0 1-.7-1.2L8 1.9Z"/><line x1="8" y1="6.1" x2="8" y2="9.6"/><circle cx="8" cy="11.9" r=".55" fill="currentColor"/></svg>`;
 
-// Replay JSON import delegates to the unified Import/Export dialog (zero browser popups).
-function importReplay(){ if(typeof openReplayIO === "function") openReplayIO("import"); }
-
 const CMP = {
   entries: [], baselines: {}, selectedId: null, refId: "__base__", lastBase: null, lastSubstat: null,
   statusMsg: null, busy: false, busyMsg: "", abortCtrl: null,
@@ -366,7 +363,7 @@ async function rerunCompareHistory(){
   if(items.length) await _runCompareBatchItems(items, `Re-running ${items.length} saved build${items.length === 1 ? "" : "s"}`);
 }
 function clearCompareHistory(){
-  CMP.entries = []; CMP.baselines = {}; CMP.selectedId = null; CMP.refId = "__base__"; CMP.lastBase = null; CMP.renamingId = null; CMP.histExpanded = false;
+  CMP.entries = []; CMP.baselines = {}; CMP.selectedId = null; CMP.refId = "__base__"; CMP.lastBase = null; CMP.renamingId = null; CMP.histExpanded = false; _lastMatrixRows = null;
   _saveCompareHist(); renderComparePanel();
 }
 const toggleCompareHistExpanded = () => { CMP.histExpanded = !CMP.histExpanded; renderComparePanel(); };
@@ -385,6 +382,7 @@ function startRenameCompare(id){
   if(inp){ inp.focus(); inp.select(); }
 }
 function commitRenameCompare(id, val){
+  if(CMP.renamingId !== id) return;
   const e = CMP.entries.find(x => x.id === id);
   if(e){ const s = String(val || "").trim(); e.customLabel = s && s !== e.label ? s : null; _saveCompareHist(); }
   CMP.renamingId = null; renderComparePanel();
@@ -665,6 +663,20 @@ function onBatchPartnerFilter(val){
   if(runBtn){ runBtn.textContent = `Run Sweep (${selCount})`; runBtn.disabled = CMP.busy || !selCount; }
 }
 
+function onBatchPartnerFilterKey(ev){
+  if(ev.key === "Escape" && CMP.partFilter){ ev.preventDefault(); ev.stopPropagation(); onBatchPartnerFilter(""); const inp = $("#cmpPartFilter"); if(inp) inp.value = ""; }
+  else if(ev.key === "Enter"){
+    const {list} = _cmpBatchPartnersForSlot();
+    if(list.length === 1){
+      ev.preventDefault();
+      const id = list[0].id;
+      toggleBatchPartner(id, !CMP.partSel.has(id));
+      const inp = $("#cmpPartFilter");
+      if(inp){ inp.focus({preventScroll: true}); const n = inp.value.length; inp.setSelectionRange(n, n); }
+    }
+  }
+}
+
 function renderCompareBatch(){
   const box = $("#cmpBatch"); if(!box || !CMP.batchOpen) return;
   const {idx, mName} = _cmpSlotCtx();
@@ -679,7 +691,7 @@ function renderCompareBatch(){
     const {list, cMeta, t} = _cmpBatchPartnersForSlot(), seedKey = `${idx}|${t.char_id || ""}`;
     if(CMP.partSeedSlotKey !== seedKey){ CMP.partSeedSlotKey = seedKey; CMP.partSel = new Set(list.slice(0, 8).map(p => p.id)); }
     const selCount = [...CMP.partSel].filter(id => list.some(p => p.id === id)).length + (CMP.partIncNone ? 1 : 0);
-    body = `<div class="cmp-bprow"><input id="cmpPartFilter" type="search" placeholder="Filter partners…" value="${esc(CMP.partFilter)}" oninput="onBatchPartnerFilter(this.value)">`
+    body = `<div class="cmp-bprow"><input id="cmpPartFilter" type="search" placeholder="Filter partners…" value="${esc(CMP.partFilter)}" oninput="onBatchPartnerFilter(this.value)" onkeydown="onBatchPartnerFilterKey(event)">`
       + `<label class="cmp-chk-inline"><input type="checkbox" ${CMP.partMatchOnly ? "checked" : ""} onchange="CMP.partMatchOnly=this.checked;renderCompareBatch()"><span>Matching class</span></label></div>`
       + `<div class="cmp-bprow2"><label class="cmp-chk-inline"><input type="checkbox" ${CMP.partIncNone ? "checked" : ""} onchange="CMP.partIncNone=this.checked;renderCompareBatch()"><span>+ No partner</span></label>`
       + `<label class="cmp-bpmini"><span>Lv</span><input type="number" min="1" max="80" placeholder="60" value="${esc(CMP.partLv)}" oninput="CMP.partLv=this.value"></label>`
@@ -752,15 +764,16 @@ function _buildMatrixData(){
   const curRotKey = _cmpRotKey(S), active = CMP.entries.filter(e => e.rotKey === curRotKey), useList = active.length ? active : CMP.entries;
   const baseData = active.length ? _cmpActiveBaseline(curRotKey) : _cmpBaseOf(useList[0]);
   const refEntry = (CMP.refId && CMP.refId !== "__base__") ? useList.find(e => e.id === CMP.refId) : null;
-  const refDmg = Number((refEntry ? refEntry.variant : baseData)?.total_damage || 0);
+  const refData = refEntry ? refEntry.variant : baseData;
+  const refDmg = Number(refData?.total_damage || 0);
   const critMode = useList[0]?.critMode || _cmpCritMode(), memberSet = new Set();
   const collect = d => { for(const k of Object.keys(d?.by_member || {})) memberSet.add(k); };
   collect(baseData); useList.forEach(e => collect(e.variant));
-  const rows = baseData ? [{rank: "BASE", label: "Baseline", isBase: true, isRef: !refEntry, data: baseData}] : [];
+  const rows = baseData ? [{rank: "BASE", label: "Baseline", isBase: true, isRef: !refEntry, data: baseData, entry: "__base__"}] : [];
   useList.slice().sort((a, b) => Number(b.variant?.total_damage || 0) - Number(a.variant?.total_damage || 0)).forEach((e, idx) =>
-    rows.push({rank: `#${idx + 1}`, label: e.customLabel || e.label, isBase: false, isRef: refEntry && refEntry.id === e.id, data: e.variant}));
+    rows.push({rank: `#${idx + 1}`, label: e.customLabel || e.label, isBase: false, isRef: refEntry && refEntry.id === e.id, data: e.variant, entry: e}));
   const showKillTurn = rows.some(r => r.data?.kill_turn != null);
-  return {rows, memNames: [...memberSet], refDmg, refName: refEntry ? (refEntry.customLabel || refEntry.label) : "Baseline", critMode, showCritRange: critMode === "expected", showKillTurn, isStaleFallback: !active.length && CMP.entries.length > 0, actionsCount: useList[0]?.actionsCount ?? 0};
+  return {rows, memNames: [...memberSet], refData, refDmg, refName: refEntry ? (refEntry.customLabel || refEntry.label) : "Baseline", critMode, showCritRange: critMode === "expected", showKillTurn, isStaleFallback: !active.length && CMP.entries.length > 0, actionsCount: useList[0]?.actionsCount ?? 0};
 }
 
 const _cmpAlignTxt = d => !d?.alignment || d.alignment.mode === "exact" ? "Exact" : `${d.alignment.mode[0].toUpperCase() + d.alignment.mode.slice(1)} (${d.orig_matched ?? d.actions_run}/${d.orig_total ?? "?"})`;
@@ -781,8 +794,9 @@ function openCompareMatrix(){
     const d = r.data || {}, tot = Number(d.total_damage || 0);
     const deltaHtml = r.isRef ? `<span class="cmp-ref-pill">REF</span>` : _cmpFmtDelta(tot - mx.refDmg, mx.refDmg > 0 ? (tot - mx.refDmg) / mx.refDmg * 100 : 0, mx.refDmg <= 1e-4 && tot > 1e-4);
     const alignTxt = _cmpAlignTxt(d);
-    const alignCell = alignTxt !== "Exact"
-      ? `<span class="cmp-mx-warn" title="Replay did not match 100% of recorded actions — comparison is approximate">${CMP_WARN_SVG} ${esc(alignTxt)}</span>`
+    const inx = r.isBase ? _cmpInexactInfo("__base__", d, "Baseline") : _cmpInexactInfo(r.entry, r.isRef ? null : mx.refData, mx.refName);
+    const alignCell = inx && !inx.exact
+      ? `<span class="cmp-mx-warn" title="${esc(inx.shortTip)}">${CMP_WARN_SVG} ${esc(inx.headTag || alignTxt)}</span>`
       : esc(alignTxt);
     return `<tr class="${r.isBase ? "is-base" : ""}${r.isRef ? " is-ref" : ""}${tot > 0 && Math.abs(tot - bestDmg) < 0.05 ? " is-best" : ""}">`
       + `<td class="mono">${esc(r.rank)}</td><td>${esc(r.label)}</td><td class="n"><b>${_cmpFmtNum(tot)}</b></td><td class="n">${deltaHtml}</td>`

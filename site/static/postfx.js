@@ -120,7 +120,7 @@ void main(){ v_texCoord = a_pos * 0.5 + 0.5; v_fragmentColor = vec4(1.0); gl_Pos
       .then(bm => {
         if(!bm){ masks.delete(path); return; }
         try{
-          if(!init()) return;
+          if(!init()){ masks.delete(path); return; }
           const t = texture();
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bm);
           gl.bindTexture(gl.TEXTURE_2D, null);

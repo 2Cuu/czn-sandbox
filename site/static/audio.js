@@ -49,6 +49,7 @@ const SND = (() => {
   // pick === true only from the music picker: (re)start the music once (B217). B218 (U157): the click / key listeners
   // pass their event here, which counted as a pick and restarted the song on every click -- so only `true` counts.
   function unlock(pick){
+    if(!cfg.on) return;
     const c = ensure(); if(!c) return;
     const go = () => { if(cfg.on && (pick === true || (!bgmHeld && scene && !bgm && bgmState !== "loading"))) music(); };
     if(c.state === "closed") return;
@@ -152,7 +153,7 @@ const SND = (() => {
     const h = {nodes:new Set(), timer:0, stopped:false, urls:pick, phases:ev.phases || 1,
       stop(){ this.stopped = true; clearTimeout(this.timer); this.nodes.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} }); this.nodes.clear();
         dropGain();
-        if(q){ const idx = q.indexOf(this); if(idx >= 0) q.splice(idx, 1); } }};
+        if(q){ const idx = q.indexOf(this); if(idx >= 0) q.splice(idx, 1); if(!q.length) activeEv.delete(path); } }};
     if(q){ q.push(h); activeEv.set(path, q); }
     const started = new Set();
     const lenOf = (c, i) => c.length || (got[i] ? got[i].duration : 0);
@@ -162,7 +163,7 @@ const SND = (() => {
       if(h.stopped) return;
       const s = ctx.createBufferSource(); s.buffer = buf; s.connect(dst);
       if(loopLen){ s.loop = true; s.loopStart = off; s.loopEnd = Math.min(off + loopLen, buf.duration); }
-      s.onended = () => { h.nodes.delete(s); liveSrc.delete(s); if(!h.nodes.size){ if(!music) dropGain(); if(q){ const idx = q.indexOf(h); if(idx >= 0) q.splice(idx, 1); } } };
+      s.onended = () => { h.nodes.delete(s); liveSrc.delete(s); if(!h.nodes.size){ if(!music) dropGain(); if(q){ const idx = q.indexOf(h); if(idx >= 0) q.splice(idx, 1); if(!q.length) activeEv.delete(path); } } };
       h.nodes.add(s);
       if(!music) liveSrc.add(s);
       if(dur == null) s.start(when, off); else s.start(when, off, dur);
@@ -186,7 +187,7 @@ const SND = (() => {
       voice(buf, when + (s0 - a), off, Math.min(e0 - s0, buf.duration - off), 0);
     });
     const t0 = ctx.currentTime + .05;
-    if(!loop){ pass(0, Math.max(end, .001), t0, false); return h; }
+    if(!loop){ pass(0, Math.max(end, .001), t0, false); if(!h.nodes.size){ h.stop(); return null; } return h; }
     pass(0, loop.end, t0, loop.tails);
     const P = loop.end - loop.start; let next = t0 + loop.end;
     const tick = () => {
@@ -453,12 +454,7 @@ const SND = (() => {
     p.querySelector("#sndOn").onchange = e => {
       cfg.on = e.target.checked; save();
       if(cfg.on) unlock();
-      else {
-        voiceGen++;
-        stopBgmNow("");
-        voices.forEach(n => { liveSrc.delete(n); try{ n.stop(); }catch(_){} }); voices.clear();
-        liveSrc.forEach(n => { try{ n.stop(); }catch(_){} }); liveSrc.clear();
-      }
+      else { stopBgmNow(""); stopBattleSfx(); }
       paint();
     };
     p.querySelectorAll("input[type=range]").forEach(el => el.oninput = () => { cfg[el.dataset.k] = +el.value; el.nextElementSibling.textContent = Math.round(el.value * 100); save(); });
@@ -502,8 +498,8 @@ const SND = (() => {
     voices.clear();
     liveSrc.forEach(n => { try{ n.stop(); }catch(_){} });
     liveSrc.clear();
-    for(const q of activeEv.values()){
-      for(const h of q) if(h && h.stop) h.stop();
+    for(const q of [...activeEv.values()]){
+      for(const h of [...q]) if(h && h.stop) h.stop();
     }
     activeEv.clear();
   }

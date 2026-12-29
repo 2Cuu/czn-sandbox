@@ -412,7 +412,10 @@ const BX = (() => {
     qInp.oninput = () => { EQ.q = qInp.value; renderGrid(); };
     qInp.onkeydown = ev => {
       if(ev.key === "Escape" && EQ.q){ ev.preventDefault(); ev.stopPropagation(); EQ.q = qInp.value = ""; renderGrid(); }
-      else if(ev.key === "Enter"){ const f = grid.querySelector(".eq-tile"); if(f){ ev.preventDefault(); equip(f.dataset.id); } }
+      else if(ev.key === "Enter"){
+        const tiles = grid.querySelectorAll(".eq-tile");
+        if(tiles.length === 1){ ev.preventDefault(); equip(tiles[0].dataset.id); }
+      }
     };
     host.querySelector(".eq-chaos input").onchange = ev => { GEAR.chaos = ev.target.checked; renderEquipPopup(false); };
     const pSel = host.querySelector(".eq-psel");
@@ -467,7 +470,13 @@ const BX = (() => {
     };
     renderList();
     qi.oninput = () => { EQ.mutQ = qi.value; renderList(); };
-    qi.onkeydown = ev => { if(ev.key === "Escape" && EQ.mutQ){ ev.preventDefault(); ev.stopPropagation(); EQ.mutQ = qi.value = ""; renderList(); } };
+    qi.onkeydown = ev => {
+      if(ev.key === "Escape" && EQ.mutQ){ ev.preventDefault(); ev.stopPropagation(); EQ.mutQ = qi.value = ""; renderList(); }
+      else if(ev.key === "Enter"){
+        const rows = grid.querySelectorAll(".cor-grp");
+        if(rows.length === 1){ ev.preventDefault(); rows[0].click(); }
+      }
+    };
     if(focusSearch) qi.focus({preventScroll: true});
   }
 
@@ -557,7 +566,7 @@ const BX = (() => {
         tabsEl.innerHTML = allTab + kTabs; tabsEl.style.display = "";
       } else { tabsEl.innerHTML = ""; tabsEl.style.display = "none"; }
       const list = sortOpts(k === "all" ? pool : pool.filter(e => e.x.kind === k), terms);
-      hi = terms.length && list.length ? 0 : -1;
+      hi = list.length === 1 ? 0 : -1;
       if(list.length){
         listEl.innerHTML = list.map((x, i) => {
           const isCur = o.cur && x.id === o.cur, cnt = used[x.id] || 0, meta = [];
@@ -594,18 +603,11 @@ const BX = (() => {
       if(ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); if(q){ q = inp.value = ""; render(); } else if(o.onClose) o.onClose(); }
       else if(ev.key === "ArrowDown" && items.length){ ev.preventDefault(); hi = (hi + 1) % items.length; syncHi(); }
       else if(ev.key === "ArrowUp" && items.length){ ev.preventDefault(); hi = hi <= 0 ? items.length - 1 : hi - 1; syncHi(); }
-      else if(ev.key === "Enter"){ const target = (hi >= 0 && items[hi]) || items[0]; if(target){ ev.preventDefault(); ev.stopPropagation(); o.onPick(target.dataset.pick); } }
+      else if(ev.key === "Enter"){ const target = (hi >= 0 && items[hi]) || (items.length === 1 ? items[0] : null); if(target){ ev.preventDefault(); ev.stopPropagation(); o.onPick(target.dataset.pick); } }
     };
     if(fitCb) fitCb.onchange = () => { fitOnly = fitCb.checked; render(); inp.focus({preventScroll: true}); };
   }
 
-  function stepper(val, min, max, set, title){
-    const d = document.createElement("span"); d.className = "bx-step"; if(title) d.title = title;
-    d.innerHTML = `<button class="mi" ${val <= min ? "disabled" : ""}>−</button><input type="number" min="${min}" max="${max}" value="${val}"><button class="pl" ${val >= max ? "disabled" : ""}>+</button>`;
-    const inp = d.querySelector("input"), ap = v => set(Math.max(min, Math.min(max, Math.round(+v || 0))));
-    inp.onchange = () => ap(inp.value); d.querySelector(".mi").onclick = () => ap(val - 1); d.querySelector(".pl").onclick = () => ap(val + 1);
-    return d;
-  }
   function clearOnClose(board, onClose){
     const dlg = board && board.closest && board.closest("dialog");
     if(!dlg || dlg._bxCleanBound) return;
@@ -617,7 +619,7 @@ const BX = (() => {
       if(onClose) onClose();
     });
   }
-  return {nav, wireNav, stepper, pips, charOf, engPick, clearOnClose, statLabel, statsBlockHtml, ensureGearMeta, equipIconsHtml, equipSplitHtml, openGearPopup};
+  return {nav, wireNav, pips, charOf, engPick, clearOnClose, statLabel, statsBlockHtml, ensureGearMeta, equipSplitHtml, openGearPopup};
 })();
 
 // Old-season extras meta (Persona engravings, Desire keywords, gear engravings, Forbidden pairs), /api/seasons/meta

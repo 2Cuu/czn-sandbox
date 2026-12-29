@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.4.1';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.4.1';
-import {LabApi} from './vm/api.mjs?v=0.4.1';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.4.1';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.4.1';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.4.1';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.4.1';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.4.2';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.4.2';
+import {LabApi} from './vm/api.mjs?v=0.4.2';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.4.2';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.4.2';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.4.2';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.4.2';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -149,6 +149,9 @@ async function withSessionRollback(fn, onError) {
   }
 }
 
+const COMPARE_BASE_CACHE_MAX = 4;
+const compareBaseCache = new Map();
+
 function prepareCompareBase(req) {
   const critMode = String(req.crit_mode || 'expected').toLowerCase();
   const infiniteHp = Boolean(req.infinite_hp);
@@ -158,6 +161,25 @@ function prepareCompareBase(req) {
   const activeStartPicks = inheritedStartPicks(baseOverride);
   applyStartPicks(baseSpec, activeStartPicks);
   return {critMode, infiniteHp, actions, baseOverride, baseSpec, activeStartPicks};
+}
+
+async function getCompareBaseline(baseSpec, actions, critMode, infiniteHp) {
+  const baseSpecKey = JSON.stringify(baseSpec);
+  const cacheKey = `${critMode}|${infiniteHp ? 1 : 0}|${baseSpecKey}|${JSON.stringify(actions)}`;
+  const hit = compareBaseCache.get(cacheKey);
+  if (hit) {
+    compareBaseCache.delete(cacheKey);
+    compareBaseCache.set(cacheKey, hit);
+    return {base: hit.base, baseHints: hit.baseHints, baseSpecKey};
+  }
+  const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
+  const baseHints = base.hints || null;
+  delete base.hints;
+  compareBaseCache.set(cacheKey, {base, baseHints});
+  if (compareBaseCache.size > COMPARE_BASE_CACHE_MAX) {
+    compareBaseCache.delete(compareBaseCache.keys().next().value);
+  }
+  return {base, baseHints, baseSpecKey};
 }
 
 function dmgDelta(baseVal, varVal) {
@@ -363,11 +385,11 @@ async function request(url, method = 'GET', body = '') {
         const varOverride = req.variant_config && typeof req.variant_config === 'object' ? req.variant_config : {};
         const varSpec = labApi.extractSpec(varOverride, null, {commit: false});
         applyStartPicks(varSpec, activeStartPicks);
-        const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
-        const baseHints = base.hints || null;
-        delete base.hints;
-        const variant = await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
-        delete variant.hints;
+        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp);
+        const variant = JSON.stringify(varSpec) === baseSpecKey
+          ? base
+          : await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
+        if (variant !== base) delete variant.hints;
         return jsonResponse({
           source: 'vm', crit_mode: critMode, infinite_hp: infiniteHp, actions_count: actions.length,
           baseline: base,
@@ -392,10 +414,8 @@ async function request(url, method = 'GET', body = '') {
       }
       try {
         const {critMode, infiniteHp, actions, baseSpec, activeStartPicks} = prepareCompareBase(req);
-        const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
-        const baseHints = base.hints || null;
-        delete base.hints;
-        const specResCache = new Map([[JSON.stringify(baseSpec), base]]);
+        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp);
+        const specResCache = new Map([[baseSpecKey, base]]);
         const results = [];
         for (let i = 0; i < rawVariants.length; i++) {
           const item = rawVariants[i] && typeof rawVariants[i] === 'object' ? rawVariants[i] : {};
@@ -436,16 +456,14 @@ async function request(url, method = 'GET', body = '') {
           return jsonResponse({detail: `invalid slot_index ${req.slot_index}`, error: `invalid slot_index ${req.slot_index}`}, 400);
         }
         const memName = baseSpec.members?.[slotIndex]?.name || `Slot ${slotIndex + 1}`;
-        const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
-        const baseHints = base.hints || null;
-        delete base.hints;
+        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp);
         const bTot = Number(base.total_damage || 0);
         const baseInexact = Boolean(base.orig_total > 0 && base.alignment && base.alignment.mode !== 'exact');
         const rarity = ['common', 'uncommon', 'rare', 'legend'].includes(req.rarity) ? req.rarity : 'legend';
         const rolls = substatRankRolls(labApi.cat, {rarity});
         const ranked = [];
         const inexactRolls = [];
-        const specResCache = new Map([[JSON.stringify(baseSpec), {dmg: bTot, inexact: baseInexact}]]);
+        const specResCache = new Map([[baseSpecKey, {dmg: bTot, inexact: baseInexact}]]);
         for (const rDef of rolls) {
           const vSpec = labApi.extractSpec(baseOverride, {slot_index: slotIndex, kind: rDef.kind, value: rDef.value}, {commit: false});
           applyStartPicks(vSpec, activeStartPicks);

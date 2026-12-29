@@ -2,8 +2,8 @@
 // Spine 3.8 transform and path constraints: compiled from `sk.extra`, animated by `anim.extra`,
 // and solved on a Pose's world transforms.
 
-import { wrapDegrees } from './math.js?v=0.4.1';
-import { ease } from './curve.js?v=0.4.1';
+import { wrapDegrees } from './math.js?v=0.4.2';
+import { ease } from './curve.js?v=0.4.2';
 
 const DEG = Math.PI / 180;
 const EPSILON = 1e-5;
@@ -97,10 +97,16 @@ export function constraintSetupState(list) {
 
 /** Resets animatable constraint state to the setup values in place. */
 export function resetConstraintState(list, states) {
-  list.forEach((c, i) => {
-    if (c.type === 'transform') Object.assign(states[i].mix, c.mix);
-    else Object.assign(states[i], c.setup);
-  });
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i], st = states[i];
+    if (c.type === 'transform') {
+      const sm = st.mix, cm = c.mix;
+      sm.rotate = cm.rotate; sm.x = cm.x; sm.y = cm.y; sm.scaleX = cm.scaleX; sm.scaleY = cm.scaleY; sm.shearY = cm.shearY;
+    } else {
+      const cs = c.setup;
+      st.position = cs.position; st.spacing = cs.spacing; st.mixRotate = cs.mixRotate; st.mixX = cs.mixX; st.mixY = cs.mixY;
+    }
+  }
 }
 
 /** Whether a skin-required constraint is active for the skeleton's current skin. */
@@ -108,63 +114,87 @@ export function constraintActive(sk, c) {
   if (!c.skinRequired) return true;
   const skin = sk.skin ? sk.findSkin(sk.skin) : null;
   if (!skin) return false;
-  const e = skin.extra ?? {};
-  return [e.transform, e.path].some((names) => Array.isArray(names) && names.includes(c.name));
+  const e = skin.extra;
+  if (!e) return false;
+  return (Array.isArray(e.transform) && e.transform.includes(c.name)) || (Array.isArray(e.path) && e.path.includes(c.name));
 }
 
 // ---- animation ---------------------------------------------------------------------------------
 
-/** Applies the constraint timelines of `anim` at `time` to `states`, blended by `alpha`. */
-export function applyConstraintTimelines(list, states, anim, time, alpha) {
-  const extra = anim.extra ?? {};
-  if (!extra.transform && !extra.path) return;
-  list.forEach((c, i) => {
-    const state = states[i];
-    if (c.type === 'transform') {
-      const keys = extra.transform?.[c.name];
-      if (!Array.isArray(keys) || !keys.length || time < Math.fround(keys[0].time ?? 0)) return;
-      const values = sampleRaw(keys, time, (k) => {
-        const t = k.translateMix ?? 1;
-        const s = k.scaleMix ?? 1;
-        return [k.rotateMix ?? 1, t, t, s, s, k.shearMix ?? 1];
-      });
-      PROPS.forEach((p, j) => (state.mix[p] += (values[j] - state.mix[p]) * alpha));
-    } else if (c.type === 'path') {
-      const t = extra.path?.[c.name];
-      if (!t) return;
-      if (t.position?.length && time >= Math.fround(t.position[0].time ?? 0)) {
-        const [v] = sampleRaw(t.position, time, (k) => [k.value ?? k.position ?? 0]);
-        state.position += (v - state.position) * alpha;
-      }
-      if (t.spacing?.length && time >= Math.fround(t.spacing[0].time ?? 0)) {
-        const [v] = sampleRaw(t.spacing, time, (k) => [k.value ?? k.spacing ?? 0]);
-        state.spacing += (v - state.spacing) * alpha;
-      }
-      if (t.mix?.length && time >= Math.fround(t.mix[0].time ?? 0)) {
-        const [r, x, y] = sampleRaw(t.mix, time, (k) => [k.rotateMix ?? 1, k.translateMix ?? 1, k.translateMix ?? 1]);
-        state.mixRotate += (r - state.mixRotate) * alpha;
-        state.mixX += (x - state.mixX) * alpha;
-        state.mixY += (y - state.mixY) * alpha;
-      }
-    }
-  });
+function rawKeySpan(keys, time) {
+  let i = 0;
+  const last = keys.length - 1;
+  while (i < last && Math.fround(keys[i + 1].time ?? 0) <= time) i++;
+  return i;
 }
 
-/** Samples raw Spine 3.8 constraint keys at `time` using native LUT/stepped/linear curves. */
-export function sampleRaw(keys, time, read) {
-  if (time < Math.fround(keys[0].time ?? 0)) return read(keys[0]);
-  let i = 0;
-  while (i + 1 < keys.length && Math.fround(keys[i + 1].time ?? 0) <= time) i++;
-  const a = keys[i];
-  const b = keys[i + 1];
-  const va = read(a);
+function sampleRawScalar(keys, time, f1, f2, def) {
+  const i = rawKeySpan(keys, time);
+  const a = keys[i], b = keys[i + 1];
+  const va = a[f1] ?? a[f2] ?? def;
   if (!b || a.curve === 'stepped') return va;
-  const vb = read(b);
-  const t0 = Math.fround(a.time ?? 0);
-  const t1 = Math.fround(b.time ?? 0);
+  const t0 = Math.fround(a.time ?? 0), t1 = Math.fround(b.time ?? 0);
+  const vb = b[f1] ?? b[f2] ?? def;
   if (t1 <= t0) return vb;
-  const u = ease(a.curve, (time - t0) / (t1 - t0));
-  return va.map((v0, j) => v0 + (vb[j] - v0) * u);
+  return va + (vb - va) * ease(a.curve, (time - t0) / (t1 - t0));
+}
+
+/** Applies the constraint timelines of `anim` at `time` to `states`, blended by `alpha`. */
+export function applyConstraintTimelines(list, states, anim, time, alpha) {
+  const extra = anim.extra;
+  if (!extra || (!extra.transform && !extra.path)) return;
+  const trMap = extra.transform;
+  const paMap = extra.path;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    const state = states[i];
+    if (c.type === 'transform') {
+      const keys = trMap?.[c.name];
+      if (!Array.isArray(keys) || !keys.length || time < Math.fround(keys[0].time ?? 0)) continue;
+      const ki = rawKeySpan(keys, time);
+      const a = keys[ki], b = keys[ki + 1];
+      let rm = a.rotateMix ?? 1, tm = a.translateMix ?? 1, sm = a.scaleMix ?? 1, hm = a.shearMix ?? 1;
+      if (b && a.curve !== 'stepped') {
+        const t0 = Math.fround(a.time ?? 0), t1 = Math.fround(b.time ?? 0);
+        const u = t1 <= t0 ? 1 : ease(a.curve, (time - t0) / (t1 - t0));
+        rm += ((b.rotateMix ?? 1) - rm) * u;
+        tm += ((b.translateMix ?? 1) - tm) * u;
+        sm += ((b.scaleMix ?? 1) - sm) * u;
+        hm += ((b.shearMix ?? 1) - hm) * u;
+      }
+      const m = state.mix;
+      m.rotate += (rm - m.rotate) * alpha;
+      m.x += (tm - m.x) * alpha;
+      m.y += (tm - m.y) * alpha;
+      m.scaleX += (sm - m.scaleX) * alpha;
+      m.scaleY += (sm - m.scaleY) * alpha;
+      m.shearY += (hm - m.shearY) * alpha;
+    } else if (c.type === 'path') {
+      const t = paMap?.[c.name];
+      if (!t) continue;
+      if (t.position?.length && time >= Math.fround(t.position[0].time ?? 0)) {
+        state.position += (sampleRawScalar(t.position, time, 'value', 'position', 0) - state.position) * alpha;
+      }
+      if (t.spacing?.length && time >= Math.fround(t.spacing[0].time ?? 0)) {
+        state.spacing += (sampleRawScalar(t.spacing, time, 'value', 'spacing', 0) - state.spacing) * alpha;
+      }
+      if (t.mix?.length && time >= Math.fround(t.mix[0].time ?? 0)) {
+        const keys = t.mix;
+        const ki = rawKeySpan(keys, time);
+        const a = keys[ki], b = keys[ki + 1];
+        let rm = a.rotateMix ?? 1, tm = a.translateMix ?? 1;
+        if (b && a.curve !== 'stepped') {
+          const t0 = Math.fround(a.time ?? 0), t1 = Math.fround(b.time ?? 0);
+          const u = t1 <= t0 ? 1 : ease(a.curve, (time - t0) / (t1 - t0));
+          rm += ((b.rotateMix ?? 1) - rm) * u;
+          tm += ((b.translateMix ?? 1) - tm) * u;
+        }
+        state.mixRotate += (rm - state.mixRotate) * alpha;
+        state.mixX += (tm - state.mixX) * alpha;
+        state.mixY += (tm - state.mixY) * alpha;
+      }
+    }
+  }
 }
 
 function cubic(p0, p1, p2, p3, s) {
@@ -188,157 +218,252 @@ function rotateLinear(m, deg) {
 
 const axisAngle = (x, y) => Math.atan2(y, x) / DEG;
 
-/** Source property values of a transform constraint (world or local). */
-function sourceValues(pose, c) {
+/** Solves and applies a transform constraint directly onto `pose` without heap allocations. */
+export function applyTransformConstraint(sk, pose, c, state) {
+  const mix = state.mix;
+  const mRot = mix.rotate, mX = mix.x, mY = mix.y, mSx = mix.scaleX, mSy = mix.scaleY, mHy = mix.shearY;
+  if (!mRot && !mX && !mY && !mSx && !mSy && !mHy) return;
+  const off = c.offsets;
+  let vRot, vX, vY, vSx, vSy, vHy;
   if (c.localSource) {
     const t = pose.applied[c.source];
-    return { rotate: t.rotation, x: t.x, y: t.y, scaleX: t.scale_x, scaleY: t.scale_y, shearY: t.shear_y ?? 0 };
+    vRot = t.rotation + off.rotate;
+    vX = t.x + off.x;
+    vY = t.y + off.y;
+    vSx = t.scale_x + off.scaleX;
+    vSy = t.scale_y + off.scaleY;
+    vHy = (t.shear_y ?? 0) + off.shearY;
+  } else {
+    const s = pose.world[c.source];
+    const reflected = s.determinant() < 0;
+    const xAngle = axisAngle(s.a, s.b);
+    vRot = xAngle + (reflected ? -off.rotate : off.rotate);
+    vX = s.a * off.x + s.c * off.y + s.tx;
+    vY = s.b * off.x + s.d * off.y + s.ty;
+    vSx = Math.hypot(s.a, s.b) + off.scaleX;
+    vSy = Math.hypot(s.c, s.d) + off.scaleY;
+    vHy = wrapDegrees(axisAngle(s.c, s.d) - xAngle - 90) + (reflected ? -off.shearY : off.shearY);
   }
-  const s = pose.world[c.source];
-  const [x, y] = s.apply([c.offsets.x, c.offsets.y]);
-  const xAngle = axisAngle(s.a, s.b);
-  return {
-    rotate: xAngle,
-    x,
-    y,
-    scaleX: Math.hypot(s.a, s.b),
-    scaleY: Math.hypot(s.c, s.d),
-    shearY: wrapDegrees(axisAngle(s.c, s.d) - xAngle - 90),
-  };
-}
-
-/** Target property values after offsets. */
-function targetValues(pose, c) {
-  const src = sourceValues(pose, c);
-  const reflected = !c.localSource && pose.world[c.source].determinant() < 0;
-  const out = {};
-  for (const p of PROPS) {
-    // World x/y offsets are already applied through the source bone.
-    const pointOffset = !c.localSource && (p === 'x' || p === 'y');
-    let off = pointOffset ? 0 : c.offsets[p];
-    if (reflected && (p === 'rotate' || p === 'shearY')) off = -off;
-    out[p] = src[p] + off;
-  }
-  return out;
-}
-
-/** Solves a transform constraint. Returns desired world matrices (world target) or null. */
-export function solveTransform(pose, c, state) {
-  const mix = state.mix;
-  if (!PROPS.some((p) => mix[p] !== 0)) return null;
-  const v = targetValues(pose, c);
+  const cBones = c.bones;
   if (c.localTarget) {
-    for (const b of c.bones) {
+    for (let bi = 0; bi < cBones.length; bi++) {
+      const b = cBones[bi];
       const t = pose.applied[b];
-      const m = (p) => (v[p] === undefined ? 0 : mix[p]);
       if (c.additive) {
-        if (m('rotate')) t.rotation += v.rotate * mix.rotate;
-        if (m('x')) t.x += v.x * mix.x;
-        if (m('y')) t.y += v.y * mix.y;
-        if (m('scaleX')) t.scale_x *= (v.scaleX - 1) * mix.scaleX + 1;
-        if (m('scaleY')) t.scale_y *= (v.scaleY - 1) * mix.scaleY + 1;
-        if (m('shearY')) t.shear_y = (t.shear_y ?? 0) + v.shearY * mix.shearY;
+        if (mRot) t.rotation += vRot * mRot;
+        if (mX) t.x += vX * mX;
+        if (mY) t.y += vY * mY;
+        if (mSx) t.scale_x *= (vSx - 1) * mSx + 1;
+        if (mSy) t.scale_y *= (vSy - 1) * mSy + 1;
+        if (mHy) t.shear_y = (t.shear_y ?? 0) + vHy * mHy;
       } else {
-        if (m('rotate')) t.rotation += wrapDegrees(v.rotate - t.rotation) * mix.rotate;
-        if (m('x')) t.x += (v.x - t.x) * mix.x;
-        if (m('y')) t.y += (v.y - t.y) * mix.y;
-        if (m('scaleX')) t.scale_x += (v.scaleX - t.scale_x) * mix.scaleX;
-        if (m('scaleY')) t.scale_y += (v.scaleY - t.scale_y) * mix.scaleY;
-        if (m('shearY')) t.shear_y = (t.shear_y ?? 0) + wrapDegrees(v.shearY - (t.shear_y ?? 0)) * mix.shearY;
+        if (mRot) t.rotation += wrapDegrees(vRot - t.rotation) * mRot;
+        if (mX) t.x += (vX - t.x) * mX;
+        if (mY) t.y += (vY - t.y) * mY;
+        if (mSx) t.scale_x += (vSx - t.scale_x) * mSx;
+        if (mSy) t.scale_y += (vSy - t.scale_y) * mSy;
+        if (mHy) t.shear_y = (t.shear_y ?? 0) + wrapDegrees(vHy - (t.shear_y ?? 0)) * mHy;
+      }
+      pose.updateBranch(sk, b);
+    }
+    return;
+  }
+  const dirty = pose.dirtyFlags(sk);
+  const srcWorld = pose.world[c.source];
+  const srcNeg = srcWorld.determinant() < 0;
+  let first = sk.bones.length;
+  for (let bi = 0; bi < cBones.length; bi++) {
+    const b = cBones[bi];
+    if (b < first) first = b;
+    dirty[b] = 2;
+    const m = pose.world[b];
+    if (mRot) {
+      const r = c.additive ? vRot : wrapDegrees(vRot - axisAngle(m.a, m.b));
+      rotateLinear(m, r * mRot);
+    }
+    if (mX) m.tx += c.additive ? vX * mX : (vX - m.tx) * mX;
+    if (mY) m.ty += c.additive ? vY * mY : (vY - m.ty) * mY;
+    if (mSx) {
+      const s = Math.hypot(m.a, m.b);
+      if (s >= EPSILON) {
+        const f = c.additive ? (vSx - 1) * mSx + 1 : (s + (vSx - s) * mSx) / s;
+        m.a *= f; m.b *= f;
       }
     }
-    return { local: c.bones };
-  }
-  const desired = new Map();
-  for (const b of c.bones) {
-    const m = pose.world[b].clone();
-    if (v.rotate !== undefined && mix.rotate) {
-      const r = c.additive ? v.rotate : wrapDegrees(v.rotate - axisAngle(m.a, m.b));
-      rotateLinear(m, r * mix.rotate);
+    if (mSy) {
+      const s = Math.hypot(m.c, m.d);
+      if (s >= EPSILON) {
+        const f = c.additive ? (vSy - 1) * mSy + 1 : (s + (vSy - s) * mSy) / s;
+        m.c *= f; m.d *= f;
+      }
     }
-    if (v.x !== undefined && mix.x) m.tx += c.additive ? v.x * mix.x : (v.x - m.tx) * mix.x;
-    if (v.y !== undefined && mix.y) m.ty += c.additive ? v.y * mix.y : (v.y - m.ty) * mix.y;
-    const scaleAxis = (value, mixValue, ax, ay) => {
-      const s = Math.hypot(m[ax], m[ay]);
-      if (s < EPSILON) return;
-      const f = c.additive ? (value - 1) * mixValue + 1 : (s + (value - s) * mixValue) / s;
-      m[ax] *= f;
-      m[ay] *= f;
-    };
-    if (v.scaleX !== undefined && mix.scaleX) scaleAxis(v.scaleX, mix.scaleX, 'a', 'b');
-    if (v.scaleY !== undefined && mix.scaleY) scaleAxis(v.scaleY, mix.scaleY, 'c', 'd');
-    if (v.shearY !== undefined && mix.shearY) {
+    if (mHy) {
       const xAngle = axisAngle(m.a, m.b);
       const gap = wrapDegrees(axisAngle(m.c, m.d) - xAngle);
-      const off = (pose.world[c.source].determinant() < 0 ? -1 : 1) * (c.offsets.shearY || 0);
-      let delta = wrapDegrees(90 + v.shearY - off - gap);
+      const sOff = (srcNeg ? -1 : 1) * (off.shearY || 0);
+      let delta = wrapDegrees(90 + vHy - sOff - gap);
       // 3.8 world shear uses raw axis-angle gaps with a single-turn adjustment;
       // modulo-normalizing each gap independently chooses the wrong side for some poses.
       if (c.legacy38 && !c.localSource && !c.additive) {
-        const src=pose.world[c.source];
-        delta=(axisAngle(src.c,src.d)-axisAngle(src.a,src.b)) - (axisAngle(m.c,m.d)-axisAngle(m.a,m.b));
-        if(delta>180)delta-=360; else if(delta< -180)delta+=360;
+        delta = (axisAngle(srcWorld.c, srcWorld.d) - axisAngle(srcWorld.a, srcWorld.b)) - (axisAngle(m.c, m.d) - axisAngle(m.a, m.b));
+        if (delta > 180) delta -= 360; else if (delta < -180) delta += 360;
       }
-      const want = c.additive ? gap + v.shearY * mix.shearY : gap + (delta + off) * mix.shearY;
+      const want = c.additive ? gap + vHy * mHy : gap + (delta + sOff) * mHy;
       const len = Math.hypot(m.c, m.d);
       m.c = Math.cos((xAngle + want) * DEG) * len;
       m.d = Math.sin((xAngle + want) * DEG) * len;
     }
-    desired.set(b, m);
   }
-  return { world: desired };
+  pose.commitWorlds(sk, first);
 }
 
-/** Solves a path constraint. Returns desired world matrices, or null when it has no effect. */
-export function solvePath(sk, pose, c, state) {
-  const { mixRotate, mixX, mixY } = state;
-  if (mixRotate === 0 && mixX === 0 && mixY === 0) return null;
-  const att = pose.slotAttachment(sk, c.slot);
-  if (!att || att.type !== 'path') return null;
-  const verts = pose.worldVertices(sk, c.slot, att);
-  const path = buildPath(verts, att);
-  if (!path) return null;
+// Reusable scratch buffers for path solving (single-threaded synchronous).
+const _pScratch = {
+  lengths: new Float64Array(32),
+  spaces: new Float64Array(33),
+  points: new Float64Array(99),
+  curves: new Float64Array(128),
+  tables: new Float64Array(272),
+  ends: new Float64Array(32),
+  verts: null,
+};
+const _growF64 = (arr, need) => (arr.length >= need ? arr : new Float64Array(Math.max(need, arr.length * 2)));
 
-  const n = c.bones.length;
+/** Solves and applies a path constraint directly onto `pose` without heap allocations. */
+export function applyPathConstraint(sk, pose, c, state) {
+  const { mixRotate, mixX, mixY } = state;
+  if (mixRotate === 0 && mixX === 0 && mixY === 0) return;
+  const att = pose.slotAttachment(sk, c.slot);
+  if (!att || att.type !== 'path') return;
+  const verts = pose.worldVertices(sk, c.slot, att, _pScratch.verts);
+  _pScratch.verts = verts;
+
+  const pointCount = Math.floor(verts.length / 6);
+  if (pointCount < 2 && !(att.closed && pointCount >= 1)) return;
+  const curveCount = att.closed ? pointCount : pointCount - 1;
+  const SEGMENTS = 16;
+  const curves = _pScratch.curves = _growF64(_pScratch.curves, curveCount * 8);
+  for (let i = 0; i < curveCount; i++) {
+    const o = 6 * i;
+    const next = att.closed && i === pointCount - 1 ? 0 : o + 6;
+    const ci = i * 8;
+    curves[ci] = verts[o + 2]; curves[ci + 1] = verts[o + 3];
+    curves[ci + 2] = verts[o + 4]; curves[ci + 3] = verts[o + 5];
+    curves[ci + 4] = verts[next]; curves[ci + 5] = verts[next + 1];
+    curves[ci + 6] = verts[next + 2]; curves[ci + 7] = verts[next + 3];
+  }
+  const constantSpeed = att.constantSpeed || !att.lengths?.length;
+  const ends = _pScratch.ends = _growF64(_pScratch.ends, curveCount);
+  const tables = constantSpeed ? (_pScratch.tables = _growF64(_pScratch.tables, curveCount * (SEGMENTS + 1))) : null;
+  if (constantSpeed) {
+    let sum = 0;
+    for (let i = 0; i < curveCount; i++) {
+      const ci = i * 8, ti = i * (SEGMENTS + 1);
+      const c0 = curves[ci], c1 = curves[ci + 1], c2 = curves[ci + 2], c3 = curves[ci + 3];
+      const c4 = curves[ci + 4], c5 = curves[ci + 5], c6 = curves[ci + 6], c7 = curves[ci + 7];
+      tables[ti] = 0;
+      let px = c0, py = c1;
+      for (let s = 1; s <= SEGMENTS; s++) {
+        const u = s / SEGMENTS;
+        const x = cubic(c0, c2, c4, c6, u);
+        const y = cubic(c1, c3, c5, c7, u);
+        tables[ti + s] = tables[ti + s - 1] + Math.hypot(x - px, y - py);
+        px = x; py = y;
+      }
+      ends[i] = (sum += tables[ti + SEGMENTS]);
+    }
+  } else {
+    for (let i = 0; i < curveCount; i++) ends[i] = att.lengths[i] ?? (i > 0 ? ends[i - 1] : 0);
+  }
+  const pathLength = ends[curveCount - 1] ?? 0;
+  if (pathLength < EPSILON) return;
+
+  const cBones = c.bones;
+  const n = cBones.length;
   const tangents = c.rotateMode === 'tangent';
   const chainScale = c.rotateMode === 'chainScale';
   const count = tangents ? n : n + 1;
-  const lengths = c.bones.map((b) => sk.bones[b].length * Math.hypot(pose.world[b].a, pose.world[b].b));
-  const spaces = new Array(count).fill(0);
+  const lengths = _pScratch.lengths = _growF64(_pScratch.lengths, n);
+  for (let i = 0; i < n; i++) {
+    const b = cBones[i], w = pose.world[b];
+    lengths[i] = sk.bones[b].length * Math.hypot(w.a, w.b);
+  }
+  const spaces = _pScratch.spaces = _growF64(_pScratch.spaces, count);
+  spaces[0] = 0;
   const percentSpacing = c.spacingMode === 'percent';
+  const spacingMode = c.spacingMode;
   for (let i = 0; i < count - 1; i++) {
     const len = lengths[i];
-    switch (c.spacingMode) {
-      case 'percent':
-      case 'fixed':
-        spaces[i + 1] = state.spacing;
-        break;
-      case 'proportional':
-        spaces[i + 1] = len;
-        break;
-      default: // length
-        spaces[i + 1] = len < EPSILON ? 0 : len + state.spacing;
+    if (spacingMode === 'percent' || spacingMode === 'fixed') spaces[i + 1] = state.spacing;
+    else if (spacingMode === 'proportional') spaces[i + 1] = len;
+    else spaces[i + 1] = len < EPSILON ? 0 : len + state.spacing;
+  }
+  if (spacingMode === 'proportional') {
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += spaces[i];
+    if (sum > EPSILON) {
+      const k = (pathLength * (1 - Math.min(1, state.spacing))) / sum;
+      for (let i = 1; i < count; i++) spaces[i] *= k;
     }
   }
-  if (c.spacingMode === 'proportional') {
-    const sum = spaces.reduce((s, v) => s + v, 0);
-    if (sum > EPSILON) for (let i = 1; i < count; i++) spaces[i] *= (path.length * (1 - Math.min(1, state.spacing))) / sum;
-  }
-  let position = state.position;
-  if (c.positionMode === 'percent') position *= path.length;
-  const points = [];
-  let p = position;
-  for (let i = 0; i < count; i++) {
-    p += percentSpacing ? spaces[i] * path.length : spaces[i];
-    points.push(path.at(p));
+  const points = _pScratch.points = _growF64(_pScratch.points, count * 3);
+  let p = c.positionMode === 'percent' ? state.position * pathLength : state.position;
+  for (let pi = 0; pi < count; pi++) {
+    p += percentSpacing ? spaces[pi] * pathLength : spaces[pi];
+    let dist = p;
+    const po = pi * 3;
+    if (att.closed) {
+      dist %= pathLength;
+      if (dist < 0) dist += pathLength;
+    } else if (dist < 0) {
+      const ang = axisAngle(curves[2] - curves[0], curves[3] - curves[1]);
+      points[po] = curves[0] + Math.cos(ang * DEG) * dist;
+      points[po + 1] = curves[1] + Math.sin(ang * DEG) * dist;
+      points[po + 2] = ang;
+      continue;
+    } else if (dist > pathLength) {
+      const lc = (curveCount - 1) * 8;
+      const ang = axisAngle(curves[lc + 6] - curves[lc + 4], curves[lc + 7] - curves[lc + 5]);
+      const over = dist - pathLength;
+      points[po] = curves[lc + 6] + Math.cos(ang * DEG) * over;
+      points[po + 1] = curves[lc + 7] + Math.sin(ang * DEG) * over;
+      points[po + 2] = ang;
+      continue;
+    }
+    let ci = 0;
+    while (ci < curveCount - 1 && dist > ends[ci]) ci++;
+    const start = ci > 0 ? ends[ci - 1] : 0;
+    const span = ends[ci] - start;
+    let u = span > EPSILON ? (dist - start) / span : 0;
+    if (constantSpeed) {
+      const ti = ci * (SEGMENTS + 1);
+      const target = u * tables[ti + SEGMENTS];
+      let s = 1;
+      while (s < SEGMENTS && tables[ti + s] < target) s++;
+      const segLen = tables[ti + s] - tables[ti + s - 1];
+      u = (s - 1 + (segLen > EPSILON ? (target - tables[ti + s - 1]) / segLen : 0)) / SEGMENTS;
+    }
+    const co = ci * 8;
+    const c0 = curves[co], c1 = curves[co + 1], c2 = curves[co + 2], c3 = curves[co + 3];
+    const c4 = curves[co + 4], c5 = curves[co + 5], c6 = curves[co + 6], c7 = curves[co + 7];
+    points[po] = cubic(c0, c2, c4, c6, u);
+    points[po + 1] = cubic(c1, c3, c5, c7, u);
+    const om = 1 - u;
+    let dx = 3 * om * om * (c2 - c0) + 6 * om * u * (c4 - c2) + 3 * u * u * (c6 - c4);
+    let dy = 3 * om * om * (c3 - c1) + 6 * om * u * (c5 - c3) + 3 * u * u * (c7 - c5);
+    if (Math.hypot(dx, dy) < EPSILON) { dx = c6 - c0; dy = c7 - c1; }
+    points[po + 2] = axisAngle(dx, dy);
   }
 
-  const desired = new Map();
-  const reflect = (m) => (m.determinant() < 0 ? -1 : 1);
+  const dirty = pose.dirtyFlags(sk);
+  let first = sk.bones.length;
   for (let i = 0; i < n; i++) {
-    const b = c.bones[i];
-    const m = pose.world[b].clone();
-    const [x, y, angle] = points[i];
+    const b = cBones[i];
+    if (b < first) first = b;
+    dirty[b] = 2;
+    const m = pose.world[b];
+    const po = i * 3;
+    const x = points[po], y = points[po + 1], angle = points[po + 2];
     m.tx += (x - m.tx) * mixX;
     m.ty += (y - m.ty) * mixY;
     if (mixRotate > 0) {
@@ -346,108 +471,22 @@ export function solvePath(sk, pose, c, state) {
       if (tangents) {
         r = angle;
       } else {
-        const [nx, ny] = points[i + 1];
-        const dx = nx - m.tx;
-        const dy = ny - m.ty;
+        const nx = points[po + 3], ny = points[po + 4];
+        const dx = nx - m.tx, dy = ny - m.ty;
+        const hd = Math.hypot(dx, dy);
         if (chainScale && lengths[i] >= EPSILON) {
-          const s = (Math.hypot(dx, dy) / lengths[i] - 1) * mixRotate + 1;
-          m.a *= s;
-          m.b *= s;
+          const s = (hd / lengths[i] - 1) * mixRotate + 1;
+          m.a *= s; m.b *= s;
         }
-        r = Math.hypot(dx, dy) > EPSILON ? axisAngle(dx, dy) : angle;
+        r = hd > EPSILON ? axisAngle(dx, dy) : angle;
       }
-      r = wrapDegrees(r - axisAngle(m.a, m.b) + c.offsetRotation * reflect(m));
+      r = wrapDegrees(r - axisAngle(m.a, m.b) + c.offsetRotation * (m.determinant() < 0 ? -1 : 1));
       rotateLinear(m, r * mixRotate);
       if (!tangents && !chainScale && c.offsetRotation === 0 && mixRotate === 1 && mixX === 1 && mixY === 1) {
-        // Keep consecutive constrained bone tips joined when the path folds back on itself.
-        points[i + 1][0] = m.tx + m.a * sk.bones[b].length;
-        points[i + 1][1] = m.ty + m.b * sk.bones[b].length;
+        points[po + 3] = m.tx + m.a * sk.bones[b].length;
+        points[po + 4] = m.ty + m.b * sk.bones[b].length;
       }
     }
-    desired.set(b, m);
   }
-  return { world: desired };
-}
-
-/**
- * A path from world vertices laid out as [in-handle, point, out-handle] per path point. Returns
- * { length, at(distance) -> [x, y, tangent degrees] }.
- */
-function buildPath(v, att) {
-  const pointCount = Math.floor(v.length / 6);
-  if (pointCount < 2 && !(att.closed && pointCount >= 1)) return null;
-  const curves = [];
-  const curveCount = att.closed ? pointCount : pointCount - 1;
-  for (let i = 0; i < curveCount; i++) {
-    const o = 6 * i;
-    const next = att.closed && i === pointCount - 1 ? 0 : o + 6;
-    curves.push([v[o + 2], v[o + 3], v[o + 4], v[o + 5], v[next], v[next + 1], v[next + 2], v[next + 3]]);
-  }
-  const SEGMENTS = 16;
-  // Cumulative arc length table per curve (constant speed) or the stored lengths.
-  const constantSpeed = att.constantSpeed || !att.lengths?.length;
-  const tables = constantSpeed ? curves.map((cv) => {
-    const t = [0];
-    let [px, py] = [cv[0], cv[1]];
-    for (let s = 1; s <= SEGMENTS; s++) {
-      const u = s / SEGMENTS;
-      const x = cubic(cv[0], cv[2], cv[4], cv[6], u);
-      const y = cubic(cv[1], cv[3], cv[5], cv[7], u);
-      t.push(t[s - 1] + Math.hypot(x - px, y - py));
-      [px, py] = [x, y];
-    }
-    return t;
-  }) : null;
-  const ends = [];
-  if (constantSpeed) {
-    let sum = 0;
-    for (const t of tables) ends.push((sum += t[SEGMENTS]));
-  } else {
-    for (let i = 0; i < curveCount; i++) ends.push(att.lengths[i] ?? ends[i - 1] ?? 0);
-  }
-  const length = ends[ends.length - 1] ?? 0;
-  if (length < EPSILON) return null;
-
-  const evaluate = (i, u) => {
-    const cv = curves[i];
-    const x = cubic(cv[0], cv[2], cv[4], cv[6], u);
-    const y = cubic(cv[1], cv[3], cv[5], cv[7], u);
-    // Derivative for the tangent.
-    const d = (p0, p1, p2, p3) => 3 * (1 - u) * (1 - u) * (p1 - p0) + 6 * (1 - u) * u * (p2 - p1) + 3 * u * u * (p3 - p2);
-    let dx = d(cv[0], cv[2], cv[4], cv[6]);
-    let dy = d(cv[1], cv[3], cv[5], cv[7]);
-    if (Math.hypot(dx, dy) < EPSILON) [dx, dy] = [cv[6] - cv[0], cv[7] - cv[1]];
-    return [x, y, axisAngle(dx, dy)];
-  };
-
-  const at = (dist) => {
-    if (att.closed) {
-      dist %= length;
-      if (dist < 0) dist += length;
-    } else if (dist < 0) {
-      const cv = curves[0];
-      const ang = axisAngle(cv[2] - cv[0], cv[3] - cv[1]);
-      return [cv[0] + Math.cos(ang * DEG) * dist, cv[1] + Math.sin(ang * DEG) * dist, ang];
-    } else if (dist > length) {
-      const cv = curves[curves.length - 1];
-      const ang = axisAngle(cv[6] - cv[4], cv[7] - cv[5]);
-      const over = dist - length;
-      return [cv[6] + Math.cos(ang * DEG) * over, cv[7] + Math.sin(ang * DEG) * over, ang];
-    }
-    let i = 0;
-    while (i < ends.length - 1 && dist > ends[i]) i++;
-    const start = i > 0 ? ends[i - 1] : 0;
-    const span = ends[i] - start;
-    const f = span > EPSILON ? (dist - start) / span : 0;
-    if (!constantSpeed) return evaluate(i, f);
-    // Constant speed: invert the arc length table.
-    const t = tables[i];
-    const target = f * t[SEGMENTS];
-    let s = 1;
-    while (s < SEGMENTS && t[s] < target) s++;
-    const segLen = t[s] - t[s - 1];
-    const u = (s - 1 + (segLen > EPSILON ? (target - t[s - 1]) / segLen : 0)) / SEGMENTS;
-    return evaluate(i, u);
-  };
-  return { length, at };
+  pose.commitWorlds(sk, first);
 }

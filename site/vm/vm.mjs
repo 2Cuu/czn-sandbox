@@ -95,6 +95,41 @@ const _ASYNC_INTRINSICS = new Set([
   "CopyDataPropertiesWithExcludedPropertiesOnStack",
 ]);
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const UNSAFE_FN_NAMES = new Set([
+  "a", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function",
+  "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "package",
+  "private", "protected", "public", "return", "static", "super", "switch", "this", "throw",
+  "true", "try", "typeof", "var", "void", "while", "with", "yield", "arguments", "eval",
+]);
+const _isSafeFnName = (nm) => Boolean(
+  nm && IDENT_RE.test(nm) && nm.charCodeAt(0) !== 95 && !UNSAFE_FN_NAMES.has(nm)
+  && !SAFE_BUILTINS.has(nm) && !/^[pr]\d+$/.test(nm)
+);
+const _holeSlotsExpr = (n) => (n <= 16 ? `[${Array(n).fill("_H").join(",")}]` : `new Array(${n}).fill(_H)`);
+const _REG_NAMES = Array.from({ length: 256 }, (_, i) => `r${i}`);
+const _PARAM_NAMES = Array.from({ length: 32 }, (_, i) => `p${i}`);
+const _STAR_ASSIGN = Array.from({ length: 16 }, (_, i) => `r${i}=a;`);
+const _STAR_IDX = Object.assign(Object.create(null), {
+  Star0: 0, Star1: 1, Star2: 2, Star3: 3, Star4: 4, Star5: 5, Star6: 6, Star7: 7,
+  Star8: 8, Star9: 9, Star10: 10, Star11: 11, Star12: 12, Star13: 13, Star14: 14, Star15: 15,
+});
+function _findInsOff(insList, off, isSorted = true) {
+  const n = insList.length;
+  if (isSorted) {
+    let lo = 0, hi = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const mo = insList[mid].o;
+      if (mo === off) return mid;
+      if (mo < off) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return undefined;
+  }
+  for (let i = 0; i < n; i++) if (insList[i].o === off) return i;
+  return undefined;
+}
 const TYPEOF_KINDS = ["number", "string", "symbol", "boolean", "bigint", "undefined", "function", "object"];
 const SAFE_BUILTINS = new Set([
   "Object", "Array", "Math", "Number", "String", "Boolean", "Map", "Set", "WeakMap", "WeakSet",
@@ -143,71 +178,90 @@ function _callJitNt(jit, thisArg, outerCtx, closureFn, newTarget, arity, args) {
 }
 const _objToString = Object.prototype.toString;
 const _CLONE_BAIL = Symbol("CLONE_BAIL");
+const _plainCloneProtos = new WeakSet();
 
 function _fastClone(v, depth, seen) {
   if (v === null || typeof v !== "object") {
     if (typeof v === "function" || typeof v === "symbol") throw _CLONE_BAIL;
     return v;
   }
-  const prev = seen.get(v);
-  if (prev !== undefined) return prev;
+  if (seen !== null) {
+    const prev = seen.get(v);
+    if (prev !== undefined) return prev;
+  }
   if (depth > 48) throw _CLONE_BAIL;
   if (Array.isArray(v)) {
     const len = v.length;
     const out = new Array(len);
-    seen.set(v, out);
+    if (seen !== null) seen.set(v, out);
     for (let i = 0; i < len; i++) {
       const el = v[i];
       if (el !== undefined || i in v) {
-        out[i] = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
-          ? _fastClone(el, depth + 1, seen)
-          : el;
+        if (el !== null && typeof el === "object") {
+          if (seen === null) { seen = new Map(); seen.set(v, out); }
+          out[i] = _fastClone(el, depth + 1, seen);
+        } else if (typeof el === "function" || typeof el === "symbol") {
+          throw _CLONE_BAIL;
+        } else {
+          out[i] = el;
+        }
       }
     }
     return out;
   }
-  if (v instanceof Map && Object.getPrototypeOf(v) === Map.prototype) {
-    const out = new Map();
+  const proto = Object.getPrototypeOf(v);
+  let out;
+  if (proto === Object.prototype || _plainCloneProtos.has(proto)) {
+    out = {};
+  } else if (proto === null) {
+    out = Object.create(null);
+  } else if (proto === Map.prototype && v instanceof Map) {
+    out = new Map();
+    if (seen === null) seen = new Map();
     seen.set(v, out);
     for (const [mk, mv] of v) {
-      const ck = (mk !== null && (typeof mk === "object" || typeof mk === "function" || typeof mk === "symbol"))
+      const ck = (mk !== null && typeof mk === "object")
         ? _fastClone(mk, depth + 1, seen)
-        : mk;
-      const cv = (mv !== null && (typeof mv === "object" || typeof mv === "function" || typeof mv === "symbol"))
+        : (typeof mk === "function" || typeof mk === "symbol" ? _throwCloneBail() : mk);
+      const cv = (mv !== null && typeof mv === "object")
         ? _fastClone(mv, depth + 1, seen)
-        : mv;
+        : (typeof mv === "function" || typeof mv === "symbol" ? _throwCloneBail() : mv);
       out.set(ck, cv);
     }
     return out;
-  }
-  if (v instanceof Set && Object.getPrototypeOf(v) === Set.prototype) {
-    const out = new Set();
+  } else if (proto === Set.prototype && v instanceof Set) {
+    out = new Set();
+    if (seen === null) seen = new Map();
     seen.set(v, out);
     for (const sv of v) {
-      const cv = (sv !== null && (typeof sv === "object" || typeof sv === "function" || typeof sv === "symbol"))
+      const cv = (sv !== null && typeof sv === "object")
         ? _fastClone(sv, depth + 1, seen)
-        : sv;
+        : (typeof sv === "function" || typeof sv === "symbol" ? _throwCloneBail() : sv);
       out.add(cv);
     }
     return out;
+  } else if (_objToString.call(v) === "[object Object]") {
+    _plainCloneProtos.add(proto);
+    out = {};
+  } else {
+    const cloned = structuredClone(v);
+    if (seen !== null) seen.set(v, cloned);
+    return cloned;
   }
-  const proto = Object.getPrototypeOf(v);
-  if (proto !== Object.prototype && proto !== null) {
-    if (_objToString.call(v) !== "[object Object]") {
-      const cloned = structuredClone(v);
-      seen.set(v, cloned);
-      return cloned;
-    }
-  }
-  const out = proto === null ? Object.create(null) : {};
-  seen.set(v, out);
+  if (seen !== null) seen.set(v, out);
   const keys = Object.keys(v);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
     const el = v[k];
-    const cv = (el !== null && (typeof el === "object" || typeof el === "function" || typeof el === "symbol"))
-      ? _fastClone(el, depth + 1, seen)
-      : el;
+    let cv;
+    if (el !== null && typeof el === "object") {
+      if (seen === null) { seen = new Map(); seen.set(v, out); }
+      cv = _fastClone(el, depth + 1, seen);
+    } else if (typeof el === "function" || typeof el === "symbol") {
+      throw _CLONE_BAIL;
+    } else {
+      cv = el;
+    }
     if (k === "__proto__") {
       Object.defineProperty(out, k, { value: cv, writable: true, enumerable: true, configurable: true });
     } else {
@@ -216,6 +270,7 @@ function _fastClone(v, depth, seen) {
   }
   return out;
 }
+function _throwCloneBail() { throw _CLONE_BAIL; }
 
 /**
  * Fast deep clone matching HTML `structuredClone` (including shared DAG references and cycles)
@@ -227,7 +282,7 @@ export function fastClone(v) {
     return (typeof v === "function" || typeof v === "symbol") ? structuredClone(v) : v;
   }
   try {
-    return _fastClone(v, 0, new Map());
+    return _fastClone(v, 0, null);
   } catch (err) {
     if (err === _CLONE_BAIL) return structuredClone(v);
     throw err;
@@ -347,6 +402,10 @@ export class GamecoreVM {
     if (x === null || x === undefined) return undefined;
     if (x.t === "arr_bp") return this.materializeArrBp(x);
     if (x.t === "arr" || x.t === "fixed_arr" || x.t === "dbl_arr") return this._materializeArrayElems(x);
+    if (x.t === "obj" && x.size === 24 && x.slots && x.slots.length >= 2) {
+      const sl2 = x.slots.find((s) => s.i === 2);
+      if (sl2) return this._materializeArrayElems(sl2.v);
+    }
     return this.materializeConst(x);
   }
 
@@ -511,7 +570,7 @@ export class GamecoreVM {
       cells: new Map(),
       exportsByName: new Map(),
       starReexports: [],
-      modCtx: { parent: null, slots: new Array(128).fill(HOLE), mod: null },
+      modCtx: { parent: null, slots: new Array(128).fill(HOLE) },
       phase1Done: false,
       phase2Done: false,
       _inTopInit: false,
@@ -519,7 +578,6 @@ export class GamecoreVM {
       _nsKeySet: null,
       ns: null,
     };
-    mod.modCtx.mod = mod;
     this.modules.set(normPath, mod);
 
     for (const re of mi.regularExports) {
@@ -666,7 +724,6 @@ export class GamecoreVM {
         mod._topState = null;
         if (fn) {
           fn.ins = null;
-          fn._offMap = null;
           fn.cp = null;
           fn._cpCache = null;
           fn.handlers = null;
@@ -681,56 +738,112 @@ export class GamecoreVM {
   prepareFn(fn, layout = null) {
     if (fn._prepared) return;
     const insList = fn.ins;
-    const offMap = new Map();
+    const insLen = insList.length;
+    const cp = fn.cp;
     let isAsync = false;
-    for (let i = 0; i < insList.length; i++) {
+    let usesArgs = false;
+    let maxOwnCtxSlot = 0;
+    let childSfis = null;
+    const fp = layout ? layout.first_param : -1000000;
+    const arity = Math.max(0, (fn.params || 1) - 1);
+    const loopRanges = fn.top ? [] : null;
+    let isSorted = true;
+    let prevOff = -1;
+    let hasJumpOrSwitch = false;
+
+    for (let i = 0; i < insLen; i++) {
       const ins = insList[i];
-      offMap.set(ins.o, i);
-      const op = ins.op.indexOf(".") !== -1 ? ins.op.replace(WIDE_RE, "") : ins.op;
+      const off = ins.o;
+      if (off <= prevOff) isSorted = false;
+      prevOff = off;
+      const rawOp = ins.op;
+      const op = rawOp.indexOf(".") !== -1 ? rawOp.replace(WIDE_RE, "") : rawOp;
       ins._op = op;
+      const a = ins.a;
+      if (ins.j !== undefined || ins.sw || op === "SwitchOnSmiNoFeedback" || op === "SwitchOnGeneratorState") {
+        hasJumpOrSwitch = true;
+      }
       if (op === "InvokeIntrinsic") {
-        const raw = ins.a[0][2];
+        const raw = a[0][2];
         const intr = raw.charCodeAt(0) === 95 ? raw.slice(1) : raw;
         ins._intr = intr;
         if (intr === "AsyncFunctionEnter") isAsync = true;
+      } else if (op === "LdaCurrentContextSlot" || op === "LdaImmutableCurrentContextSlot" || op === "StaCurrentContextSlot") {
+        const sl = a[0][1];
+        if (sl > maxOwnCtxSlot) maxOwnCtxSlot = sl;
+      } else if (op === "LdaContextSlot" || op === "LdaImmutableContextSlot" || op === "StaContextSlot") {
+        const sl = a[1][1];
+        if (sl > maxOwnCtxSlot) maxOwnCtxSlot = sl;
+      } else if (op === "CreateClosure") {
+        const sfi = cp[a[0][1]];
+        if (sfi && sfi.id !== undefined) {
+          if (childSfis === null) childSfis = [];
+          childSfis.push(sfi.id);
+        }
+      }
+      if (!usesArgs) {
+        if (op === "CreateRestParameter" || op === "CreateUnmappedArguments" ||
+            op === "ConstructForwardAllArgs" || op === "FindNonDefaultConstructorOrConstruct") {
+          usesArgs = true;
+        } else if (layout && a) {
+          for (let k = 0; k < a.length; k++) {
+            const t = a[k][0];
+            if (t === "reg") {
+              const idx = a[k][1];
+              if (idx <= fp && (fp - idx) > arity) { usesArgs = true; break; }
+            } else if (t === "rlist") {
+              const first = a[k][1], cnt = a[k][2];
+              if (cnt > 0 && first <= fp && (fp - first) > arity) { usesArgs = true; break; }
+            }
+          }
+        }
       }
     }
-    for (let i = 0; i < insList.length; i++) {
-      const ins = insList[i];
-      if (ins.j !== undefined) {
-        ins._jIdx = offMap.get(ins.j);
-        if (ins._jIdx === undefined) throw _internalErr(`Bad jump target @${ins.j} in ${fn.name}`);
-      }
-      if (!ins.sw && (ins._op === "SwitchOnSmiNoFeedback" || ins._op === "SwitchOnGeneratorState")) {
-        const isGen = ins._op === "SwitchOnGeneratorState";
-        const startIdx = ins.a[isGen ? 1 : 0]?.[1];
-        const tableSize = ins.a[isGen ? 2 : 1]?.[1];
-        const caseBase = isGen ? 0 : (ins.a[2]?.[1] ?? 0);
-        const prefix = ins.op !== ins._op ? 1 : 0;
-        const sw = [];
-        for (let k = 0; k < tableSize; k++) {
-          const entry = fn.cp[startIdx + k];
-          if (entry && entry.t === "smi") sw.push([caseBase + k, ins.o + prefix + entry.v]);
+
+    if (hasJumpOrSwitch) {
+      for (let i = 0; i < insLen; i++) {
+        const ins = insList[i];
+        if (ins.j !== undefined) {
+          const jIdx = _findInsOff(insList, ins.j, isSorted);
+          if (jIdx === undefined) throw _internalErr(`Bad jump target @${ins.j} in ${fn.name}`);
+          ins._jIdx = jIdx;
+          if (loopRanges !== null && jIdx <= i) loopRanges.push([jIdx, i]);
         }
-        ins.sw = sw;
-      }
-      if (ins.sw) {
-        const swMap = new Map();
-        for (let k = 0; k < ins.sw.length; k++) {
-          const tIdx = offMap.get(ins.sw[k][1]);
-          if (tIdx === undefined) throw _internalErr(`Bad switch target @${ins.sw[k][1]} in ${fn.name}`);
-          swMap.set(ins.sw[k][0], tIdx);
+        const op = ins._op;
+        if (!ins.sw && (op === "SwitchOnSmiNoFeedback" || op === "SwitchOnGeneratorState")) {
+          const isGen = op === "SwitchOnGeneratorState";
+          const startIdx = ins.a[isGen ? 1 : 0]?.[1];
+          const tableSize = ins.a[isGen ? 2 : 1]?.[1];
+          const caseBase = isGen ? 0 : (ins.a[2]?.[1] ?? 0);
+          const prefix = ins.op !== op ? 1 : 0;
+          const sw = [];
+          for (let k = 0; k < tableSize; k++) {
+            const entry = cp[startIdx + k];
+            if (entry && entry.t === "smi") sw.push([caseBase + k, ins.o + prefix + entry.v]);
+          }
+          ins.sw = sw;
         }
-        ins._swMap = swMap;
+        if (ins.sw) {
+          const swMap = new Map();
+          for (let k = 0; k < ins.sw.length; k++) {
+            const tIdx = _findInsOff(insList, ins.sw[k][1], isSorted);
+            if (tIdx === undefined) throw _internalErr(`Bad switch target @${ins.sw[k][1]} in ${fn.name}`);
+            swMap.set(ins.sw[k][0], tIdx);
+            if (loopRanges !== null && tIdx <= i) loopRanges.push([tIdx, i]);
+          }
+          ins._swMap = swMap;
+        }
       }
     }
+
     const handlers = fn.handlers || [];
     for (let i = 0; i < handlers.length; i++) {
-      handlers[i]._handlerIp = offMap.get(handlers[i].handler);
+      handlers[i]._handlerIp = _findInsOff(insList, handlers[i].handler, isSorted);
     }
-    const cp = fn.cp;
-    const cpCache = new Array(cp.length);
-    for (let i = 0; i < cp.length; i++) {
+
+    const cpLen = cp.length;
+    const cpCache = new Array(cpLen);
+    for (let i = 0; i < cpLen; i++) {
       const c = cp[i];
       if (c === null || c === undefined) { cpCache[i] = undefined; continue; }
       switch (c.t) {
@@ -772,58 +885,10 @@ export class GamecoreVM {
           cpCache[i] = NOT_CACHED;
       }
     }
-    let usesArgs = false;
-    let maxOwnCtxSlot = 0;
-    let childSfis = null;
-    const fp = layout ? layout.first_param : -1000000;
-    const arity = Math.max(0, (fn.params || 1) - 1);
-    const loopRanges = fn.top ? [] : null;
-    for (let i = 0; i < insList.length; i++) {
-      const ins = insList[i];
-      const op = ins._op;
-      const a = ins.a;
-      if (op === "LdaCurrentContextSlot" || op === "LdaImmutableCurrentContextSlot" || op === "StaCurrentContextSlot") {
-        const sl = a[0][1];
-        if (sl > maxOwnCtxSlot) maxOwnCtxSlot = sl;
-      } else if (op === "LdaContextSlot" || op === "LdaImmutableContextSlot" || op === "StaContextSlot") {
-        const sl = a[1][1];
-        if (sl > maxOwnCtxSlot) maxOwnCtxSlot = sl;
-      } else if (op === "CreateClosure") {
-        const sfi = cp[a[0][1]];
-        if (sfi && sfi.id !== undefined) {
-          if (childSfis === null) childSfis = [];
-          childSfis.push(sfi.id);
-        }
-      }
-      if (loopRanges !== null) {
-        if (ins._jIdx !== undefined && ins._jIdx <= i) loopRanges.push([ins._jIdx, i]);
-        if (ins._swMap) {
-          for (const tIdx of ins._swMap.values()) {
-            if (tIdx <= i) loopRanges.push([tIdx, i]);
-          }
-        }
-      }
-      if (!usesArgs) {
-        if (op === "CreateRestParameter" || op === "CreateUnmappedArguments" ||
-            op === "ConstructForwardAllArgs" || op === "FindNonDefaultConstructorOrConstruct") {
-          usesArgs = true;
-        } else if (layout && a) {
-          for (let k = 0; k < a.length; k++) {
-            const t = a[k][0];
-            if (t === "reg") {
-              const idx = a[k][1];
-              if (idx <= fp && (fp - idx) > arity) { usesArgs = true; break; }
-            } else if (t === "rlist") {
-              const first = a[k][1], cnt = a[k][2];
-              if (cnt > 0 && first <= fp && (fp - first) > arity) { usesArgs = true; break; }
-            }
-          }
-        }
-      }
-    }
+
     let loopBlockIps = null;
     if (loopRanges !== null && loopRanges.length > 0) {
-      for (let i = 0; i < insList.length; i++) {
+      for (let i = 0; i < insLen; i++) {
         if (insList[i]._op !== "CreateBlockContext") continue;
         for (let r = 0; r < loopRanges.length; r++) {
           if (i >= loopRanges[r][0] && i <= loopRanges[r][1]) {
@@ -834,8 +899,8 @@ export class GamecoreVM {
         }
       }
     }
-    fn._offMap = offMap;
-    fn._zeroIp = offMap.get(0);
+    fn._insSorted = isSorted;
+    fn._zeroIp = (insLen > 0 && insList[0].o === 0) ? 0 : _findInsOff(insList, 0, isSorted);
     fn._cpCache = cpCache;
     fn._isAsync = isAsync;
     fn._usesArgs = usesArgs;
@@ -852,7 +917,7 @@ export class GamecoreVM {
     fn._modDirectUsed = false;
     fn._usesNt = false;
     fn._noJit = false;
-    fn._jitThresh = (isAsync || insList.length >= JIT_LARGE_INS) ? 1 : JIT_THRESHOLD;
+    fn._jitThresh = (isAsync || insLen >= JIT_LARGE_INS) ? 1 : JIT_THRESHOLD;
     fn._prepared = true;
   }
 
@@ -1059,7 +1124,6 @@ export class GamecoreVM {
     const cloIdx = layout.closure_index;
 
     if (!fn._prepared) this.prepareFn(fn, layout);
-    const offMap = fn._offMap;
     const cpCache = fn._cpCache;
 
     const r = genState ? genState.r : new Array(fn.regs + 4).fill(undefined);
@@ -1074,7 +1138,7 @@ export class GamecoreVM {
       }
     }
 
-    let ip = startPc === 0 ? fn._zeroIp : offMap.get(startPc);
+    let ip = startPc === 0 ? fn._zeroIp : _findInsOff(insList, startPc, fn._insSorted !== false);
     if (ip === undefined) throw _internalErr(`Bad startPc ${startPc} in ${mod.path}::${fn.name}`);
 
     const chunkSize = this.onLoopBudget ? 100000 : 500000;
@@ -1141,19 +1205,17 @@ export class GamecoreVM {
               ctx = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args);
               break;
             case "CreateFunctionContext":
-              acc = { parent: ctx, slots: new Array(a[1][1] + 8).fill(HOLE), mod: ctx?.mod || mod };
+              acc = { parent: ctx, slots: new Array(a[1][1] + 8).fill(HOLE) };
               break;
             case "CreateBlockContext":
-              acc = { parent: ctx, slots: new Array(this._blockCtxSize(mod, fn)).fill(HOLE), mod: ctx?.mod || mod };
+              acc = { parent: ctx, slots: new Array(this._blockCtxSize(mod, fn)).fill(HOLE) };
               if (fn === mod.topFn && (!fn._loopBlockIps || !fn._loopBlockIps.has(ip - 1)) && (ctx === mod.modCtx || ctx?.isTopBlock === true)) {
                 acc.isTopBlock = true;
               }
               break;
             case "CreateCatchContext": {
               const exc = _readReg(r, a[0][1], cloIdx, closureFn, ctxIdx, ctx, firstParam, thisArg, args);
-              const slots = new Array(8).fill(HOLE);
-              slots[2] = exc;
-              acc = { parent: ctx, slots, mod: ctx?.mod || mod };
+              acc = { parent: ctx, slots: [HOLE, HOLE, exc, HOLE, HOLE, HOLE, HOLE, HOLE] };
               break;
             }
             case "LdaCurrentContextSlot":
@@ -1636,7 +1698,8 @@ export class GamecoreVM {
 
   _checkLoop(mod, fn, totalSteps, chunkSize, off, loopState, acc) {
     const nextTotal = totalSteps + chunkSize;
-    const ins = (fn.ins && fn._offMap ? fn.ins[fn._offMap.get(off)] : null) || { o: off, op: "JumpLoop" };
+    const insIdx = fn.ins ? _findInsOff(fn.ins, off, fn._insSorted !== false) : undefined;
+    const ins = (insIdx !== undefined ? fn.ins[insIdx] : null) || { o: off, op: "JumpLoop" };
     if (this.onLoopBudget) {
       const grant = this.onLoopBudget(mod.path, fn.name, nextTotal, ins, loopState);
       if (grant && grant.ok) return [nextTotal, grant.state, grant.next || chunkSize];
@@ -1792,6 +1855,12 @@ export class GamecoreVM {
       }
       case "obj_bp": return this._compileBpNode(c, "obj_bp", extra, depth + 1);
       case "arr_bp": return this._compileBpNode(c, "arr_bp", extra, depth + 1);
+      case "obj":
+        if (c.size === 24 && c.slots && c.slots.length >= 2) {
+          const sl2 = c.slots.find((s) => s.i === 2);
+          if (sl2) return this._compileBpNode(sl2.v, "arr_elems", extra, depth + 1);
+        }
+        return null;
       case "arr":
       case "fixed_arr":
       case "dbl_arr": return this._compileArrList(c.v, false, extra, depth + 1);
@@ -1852,21 +1921,37 @@ export class GamecoreVM {
 
     const bail = () => { fn._noJit = true; return null; };
 
-    const leaders = new Set([zeroIp]);
+    const insLen = insList.length;
+    const isLeader = new Uint8Array(insLen);
+    isLeader[zeroIp] = 1;
     let hasBackEdge = false;
     let usesPendingMsg = false;
     let hasDefOwn = false;
-    const usedRegs = new Set();
+    let hasGetNamedProp = false;
     const regLimit = fn.regs + 4;
+    let usedRegs = new Uint8Array(regLimit);
+    let usedRegCount = 0;
+    const markReg = (idx) => {
+      if (idx >= usedRegs.length) {
+        const next = new Uint8Array(Math.max(idx + 4, usedRegs.length * 2));
+        next.set(usedRegs);
+        usedRegs = next;
+      }
+      if (!usedRegs[idx]) { usedRegs[idx] = 1; usedRegCount++; }
+    };
 
-    const cellMap = new Map();
+    let cellMap = null;
     const cellArr = [];
     const bindCell = (cellIdx) => {
-      if (cellMap.has(cellIdx)) return cellMap.get(cellIdx);
+      if (cellMap !== null) {
+        const hit = cellMap.get(cellIdx);
+        if (hit !== undefined) return hit;
+      }
       const box = mod.cells.get(cellIdx);
       if (!box) return null;
       const nm = `_m${cellArr.length}`;
       cellArr.push(box);
+      if (cellMap === null) cellMap = new Map();
       cellMap.set(cellIdx, nm);
       return nm;
     };
@@ -1874,11 +1959,12 @@ export class GamecoreVM {
     for (let h = 0; h < handlers.length; h++) {
       const hip = handlers[h]._handlerIp;
       if (hip === undefined) return bail();
-      leaders.add(hip);
-      if (handlers[h].data >= 0 && handlers[h].data < regLimit) usedRegs.add(handlers[h].data);
+      isLeader[hip] = 1;
+      const hd = handlers[h].data;
+      if (hd >= 0 && hd < regLimit) markReg(hd);
     }
 
-    for (let i = 0; i < insList.length; i++) {
+    for (let i = 0; i < insLen; i++) {
       const ins = insList[i];
       const op = ins._op;
       const a = ins.a;
@@ -1893,19 +1979,20 @@ export class GamecoreVM {
         }
       }
       if (op === "SetPendingMessage") usesPendingMsg = true;
-      if (op === "DefineNamedOwnProperty") hasDefOwn = true;
-      if (op === "LdaModuleVariable" || op === "StaModuleVariable") bindCell(a[0][1]);
+      else if (op === "DefineNamedOwnProperty") hasDefOwn = true;
+      else if (op === "GetNamedProperty") hasGetNamedProp = true;
+      else if (op === "LdaModuleVariable" || op === "StaModuleVariable") bindCell(a[0][1]);
       if (ins.j !== undefined) {
         const t = ins._jIdx;
         if (t === undefined) return bail();
-        leaders.add(t);
+        isLeader[t] = 1;
         if (t <= i) hasBackEdge = true;
       }
       if (op === "SwitchOnSmiNoFeedback" && ins.sw) {
         for (let k = 0; k < ins.sw.length; k++) {
           const t = ins._swMap.get(ins.sw[k][0]);
           if (t === undefined) return bail();
-          leaders.add(t);
+          isLeader[t] = 1;
           if (t <= i) hasBackEdge = true;
         }
       }
@@ -1913,8 +2000,8 @@ export class GamecoreVM {
 
     let handlerAt = null;
     if (handlers.length > 0) {
-      handlerAt = new Int32Array(insList.length);
-      for (let i = 0; i < insList.length; i++) {
+      handlerAt = new Int32Array(insLen);
+      for (let i = 0; i < insLen; i++) {
         const off = insList[i].o;
         let bestIdx = -1, bestSpan = Infinity;
         for (let h = 0; h < handlers.length; h++) {
@@ -1928,9 +2015,14 @@ export class GamecoreVM {
       }
     }
 
-    const blockStarts = [...leaders].sort((x, y) => x - y);
-    const ipToBlock = new Map();
-    for (let b = 0; b < blockStarts.length; b++) ipToBlock.set(blockStarts[b], b);
+    const blockStarts = [];
+    const ipToBlock = new Int32Array(insLen);
+    for (let i = 0; i < insLen; i++) {
+      if (isLeader[i]) {
+        ipToBlock[i] = blockStarts.length;
+        blockStarts.push(i);
+      }
+    }
     const straightLine = blockStarts.length === 1 && zeroIp === 0 && !hasBackEdge && handlers.length === 0;
 
     // Proven fresh, unescaped plain-object-literal DefineNamedOwnProperty sites (forward MUST-analysis).
@@ -1958,9 +2050,9 @@ export class GamecoreVM {
             accFresh = false;
             continue;
           }
-          if (op.length > 4 && op.startsWith("Star")) {
-            const ri = Number(op.slice(4));
-            if (accFresh) s.add(ri); else s.delete(ri);
+          const sri = _STAR_IDX[op];
+          if (sri !== undefined) {
+            if (accFresh) s.add(sri); else s.delete(sri);
             accFresh = false;
             continue;
           }
@@ -2004,7 +2096,7 @@ export class GamecoreVM {
         const succs = Array.from({ length: nb }, () => []);
         const preds = Array.from({ length: nb }, () => []);
         const handlerBlocks = new Set();
-        for (let h = 0; h < handlers.length; h++) handlerBlocks.add(ipToBlock.get(handlers[h]._handlerIp));
+        for (let h = 0; h < handlers.length; h++) handlerBlocks.add(ipToBlock[handlers[h]._handlerIp]);
         const addEdge = (u, v) => {
           if (v === undefined) return;
           if (!succs[u].includes(v)) { succs[u].push(v); preds[v].push(u); }
@@ -2015,9 +2107,9 @@ export class GamecoreVM {
           let term = false;
           for (let i = bStart; i < bEnd; i++) {
             const ins = insList[i], op = ins._op;
-            if (ins.j !== undefined) addEdge(b, ipToBlock.get(ins._jIdx));
+            if (ins.j !== undefined) addEdge(b, ipToBlock[ins._jIdx]);
             if (op === "SwitchOnSmiNoFeedback" && ins.sw) {
-              for (let k = 0; k < ins.sw.length; k++) addEdge(b, ipToBlock.get(ins._swMap.get(ins.sw[k][0])));
+              for (let k = 0; k < ins.sw.length; k++) addEdge(b, ipToBlock[ins._swMap.get(ins.sw[k][0])]);
             }
             if (op === "Jump" || op === "JumpLoop" || op === "JumpConstant" ||
                 op === "Throw" || op === "ReThrow" || op === "Return") {
@@ -2029,7 +2121,7 @@ export class GamecoreVM {
         }
         const inSets = new Array(nb).fill(null);
         const outSets = new Array(nb).fill(null);
-        const entryBlock = ipToBlock.get(zeroIp);
+        const entryBlock = ipToBlock[zeroIp];
         const queue = [entryBlock];
         const inQueue = new Uint8Array(nb);
         inQueue[entryBlock] = 1;
@@ -2076,24 +2168,32 @@ export class GamecoreVM {
     }
 
     // Track used local registers dynamically during code emission so none can ever be missed
+    let usesClo = false;
+    const regName = (idx) => (idx < 256 ? _REG_NAMES[idx] : `r${idx}`);
     const regRead = (idx) => {
-      if (idx >= 0) { usedRegs.add(idx); return `r${idx}`; }
-      if (idx === cloIdx) return "_clo";
+      if (idx >= 0) {
+        markReg(idx);
+        return regName(idx);
+      }
+      if (idx === cloIdx) { usesClo = true; return "_clo"; }
       if (idx === ctxIdx) return "_ctx";
       if (idx <= firstParam) {
         const p = firstParam - idx;
         if (p === 0) return "this";
-        return usesArgs ? `_args[${p - 1}]` : `p${p - 1}`;
+        return usesArgs ? `_args[${p - 1}]` : (p <= 32 ? _PARAM_NAMES[p - 1] : `p${p - 1}`);
       }
       return null;
     };
     const regWrite = (idx, expr) => {
-      if (idx >= 0) { usedRegs.add(idx); return `r${idx}=${expr};`; }
+      if (idx >= 0) {
+        markReg(idx);
+        return `${regName(idx)}=${expr};`;
+      }
       if (idx === ctxIdx) return `_ctx=${expr};`;
       if (idx <= firstParam) {
         const p = firstParam - idx;
         if (p === 0) return "";
-        return usesArgs ? `_args[${p - 1}]=${expr};` : `p${p - 1}=${expr};`;
+        return usesArgs ? `_args[${p - 1}]=${expr};` : `${p <= 32 ? _PARAM_NAMES[p - 1] : `p${p - 1}`}=${expr};`;
       }
       return null;
     };
@@ -2144,118 +2244,121 @@ export class GamecoreVM {
     //  2) accumulator `a` is overwritten before any read between Star rF and call,
     //  3) intervening ops are strictly pure non-throwing loads not touching recv/rF,
     //  4) call arguments don't read rF and all fused ops share the same try/catch handlerAt.
-    const skipIns = new Set();
-    const fusedPropCall = new Map();
-    const starDstReg = (ins) => {
-      const op = ins._op;
-      if (op === "Star") return ins.a[0][1];
-      if (op.length > 4 && op.startsWith("Star")) return Number(op.slice(4));
-      return null;
-    };
-    const isRegDeadAfter = (reg, fromIdx, bEnd, isLastBlock) => {
-      for (let k = fromIdx; k < bEnd; k++) {
-        const ki = insList[k];
-        const kop = ki._op;
-        const ka = ki.a;
-        if (kop === "Return") return true;
-        if (kop === "Throw" || kop === "ReThrow") return handlers.length === 0;
-        const sd = starDstReg(ki);
-        if (sd !== null) { if (sd === reg) return true; continue; }
-        if (kop === "Mov") {
-          if (ka[0][1] === reg) return false;
-          if (ka[1][1] === reg) return true;
-          continue;
-        }
-        if (kop === "PushContext" || kop === "ToObject") {
-          if (ka[0][1] === reg) return true;
-          continue;
-        }
-        if (kop === "ForInPrepare") {
-          const d = ka[0][1];
-          if (reg >= d && reg <= d + 2) return true;
-          continue;
-        }
-        if (ka) {
-          for (let ai = 0; ai < ka.length; ai++) {
-            const t = ka[ai][0];
-            if (t === "reg") { if (ka[ai][1] === reg) return false; }
-            else if (t === "rlist") {
-              const rf = ka[ai][1], rc = ka[ai][2];
-              if (reg >= rf && reg < rf + rc) return false;
-            }
+    let skipIns = null;
+    let fusedPropCall = null;
+    if (hasGetNamedProp && insLen >= 3) {
+      const starDstReg = (ins) => {
+        const op = ins._op;
+        if (op === "Star") return ins.a[0][1];
+        const si = _STAR_IDX[op];
+        return si !== undefined ? si : null;
+      };
+      const isRegDeadAfter = (reg, fromIdx, bEnd, isLastBlock) => {
+        for (let k = fromIdx; k < bEnd; k++) {
+          const ki = insList[k];
+          const kop = ki._op;
+          const ka = ki.a;
+          if (kop === "Return") return true;
+          if (kop === "Throw" || kop === "ReThrow") return handlers.length === 0;
+          const sd = starDstReg(ki);
+          if (sd !== null) { if (sd === reg) return true; continue; }
+          if (kop === "Mov") {
+            if (ka[0][1] === reg) return false;
+            if (ka[1][1] === reg) return true;
+            continue;
           }
-        }
-        if (ki.j !== undefined || kop === "SwitchOnSmiNoFeedback") return false;
-      }
-      return isLastBlock;
-    };
-    for (let b = 0; b < blockStarts.length; b++) {
-      const bStart = blockStarts[b];
-      const bEnd = b + 1 < blockStarts.length ? blockStarts[b + 1] : insList.length;
-      const isLastBlock = b === blockStarts.length - 1;
-      for (let i = bStart; i + 2 < bEnd; i++) {
-        if (skipIns.has(i)) continue;
-        const gIns = insList[i];
-        if (gIns._op !== "GetNamedProperty") continue;
-        const propCpIdx = gIns.a[1][1];
-        const propVal = cpCache[propCpIdx];
-        if (propVal === NOT_CACHED || typeof propVal !== "string") continue;
-        const recvIdx = gIns.a[0][1];
-        const sIns = insList[i + 1];
-        const rF = starDstReg(sIns);
-        if (rF === null || rF < 0 || rF === recvIdx) continue;
-        const hi0 = handlerAt !== null ? handlerAt[i] : -1;
-        if (handlerAt !== null && handlerAt[i + 1] !== hi0) continue;
-        let accOverwritten = false;
-        const maxScan = Math.min(bEnd, i + 14);
-        for (let j = i + 2; j < maxScan; j++) {
-          if (handlerAt !== null && handlerAt[j] !== hi0) break;
-          const cIns = insList[j];
-          const cop = cIns._op;
-          const ca = cIns.a;
-          if (cop === "CallProperty0" || cop === "CallProperty1" || cop === "CallProperty2" || cop === "CallProperty") {
-            let match = ca[0][1] === rF && ca[1][1] === recvIdx;
-            if (match && cop === "CallProperty") match = ca[1][2] >= 1;
-            if (match) {
-              // Verify call args do not read rF
-              if (cop === "CallProperty1" && ca[2][1] === rF) match = false;
-              else if (cop === "CallProperty2" && (ca[2][1] === rF || ca[3][1] === rF)) match = false;
-              else if (cop === "CallProperty") {
-                const f0 = ca[1][1], cnt = ca[1][2];
-                for (let k = 1; k < cnt; k++) if (f0 + k === rF) { match = false; break; }
+          if (kop === "PushContext" || kop === "ToObject") {
+            if (ka[0][1] === reg) return true;
+            continue;
+          }
+          if (kop === "ForInPrepare") {
+            const d = ka[0][1];
+            if (reg >= d && reg <= d + 2) return true;
+            continue;
+          }
+          if (ka) {
+            for (let ai = 0; ai < ka.length; ai++) {
+              const t = ka[ai][0];
+              if (t === "reg") { if (ka[ai][1] === reg) return false; }
+              else if (t === "rlist") {
+                const rf = ka[ai][1], rc = ka[ai][2];
+                if (reg >= rf && reg < rf + rc) return false;
               }
             }
-            if (match && (j === i + 2 || accOverwritten) && isRegDeadAfter(rF, j + 1, bEnd, isLastBlock)) {
-              skipIns.add(i);
-              skipIns.add(i + 1);
-              fusedPropCall.set(j, { recvIdx, propCpIdx });
+          }
+          if (ki.j !== undefined || kop === "SwitchOnSmiNoFeedback") return false;
+        }
+        return isLastBlock;
+      };
+      for (let b = 0; b < blockStarts.length; b++) {
+        const bStart = blockStarts[b];
+        const bEnd = b + 1 < blockStarts.length ? blockStarts[b + 1] : insLen;
+        const isLastBlock = b === blockStarts.length - 1;
+        for (let i = bStart; i + 2 < bEnd; i++) {
+          if (skipIns !== null && skipIns.has(i)) continue;
+          const gIns = insList[i];
+          if (gIns._op !== "GetNamedProperty") continue;
+          const propCpIdx = gIns.a[1][1];
+          const propVal = cpCache[propCpIdx];
+          if (propVal === NOT_CACHED || typeof propVal !== "string") continue;
+          const recvIdx = gIns.a[0][1];
+          const sIns = insList[i + 1];
+          const rF = starDstReg(sIns);
+          if (rF === null || rF < 0 || rF === recvIdx) continue;
+          const hi0 = handlerAt !== null ? handlerAt[i] : -1;
+          if (handlerAt !== null && handlerAt[i + 1] !== hi0) continue;
+          let accOverwritten = false;
+          const maxScan = Math.min(bEnd, i + 14);
+          for (let j = i + 2; j < maxScan; j++) {
+            if (handlerAt !== null && handlerAt[j] !== hi0) break;
+            const cIns = insList[j];
+            const cop = cIns._op;
+            const ca = cIns.a;
+            if (cop === "CallProperty0" || cop === "CallProperty1" || cop === "CallProperty2" || cop === "CallProperty") {
+              let match = ca[0][1] === rF && ca[1][1] === recvIdx;
+              if (match && cop === "CallProperty") match = ca[1][2] >= 1;
+              if (match) {
+                // Verify call args do not read rF
+                if (cop === "CallProperty1" && ca[2][1] === rF) match = false;
+                else if (cop === "CallProperty2" && (ca[2][1] === rF || ca[3][1] === rF)) match = false;
+                else if (cop === "CallProperty") {
+                  const f0 = ca[1][1], cnt = ca[1][2];
+                  for (let k = 1; k < cnt; k++) if (f0 + k === rF) { match = false; break; }
+                }
+              }
+              if (match && (j === i + 2 || accOverwritten) && isRegDeadAfter(rF, j + 1, bEnd, isLastBlock)) {
+                if (skipIns === null) { skipIns = new Set(); fusedPropCall = new Map(); }
+                skipIns.add(i);
+                skipIns.add(i + 1);
+                fusedPropCall.set(j, { recvIdx, propCpIdx });
+              }
+              break;
+            }
+            // Strictly pure non-throwing intervening loads that neither touch recv/rF nor read stale acc
+            if (cop === "LdaZero" || cop === "LdaSmi" || cop === "LdaUndefined" || cop === "LdaNull" ||
+                cop === "LdaTrue" || cop === "LdaFalse" || cop === "LdaTheHole") {
+              accOverwritten = true;
+              continue;
+            }
+            if (cop === "LdaConstant" && cpCache[ca[0][1]] !== NOT_CACHED) {
+              accOverwritten = true;
+              continue;
+            }
+            if (cop === "Ldar" && ca[0][1] !== rF) {
+              accOverwritten = true;
+              continue;
+            }
+            const isd = starDstReg(cIns);
+            if (isd !== null) {
+              if (!accOverwritten || isd === recvIdx || isd === rF) break;
+              continue;
+            }
+            if (cop === "Mov") {
+              if (ca[0][1] === rF || ca[1][1] === recvIdx || ca[1][1] === rF) break;
+              continue;
             }
             break;
           }
-          // Strictly pure non-throwing intervening loads that neither touch recv/rF nor read stale acc
-          if (cop === "LdaZero" || cop === "LdaSmi" || cop === "LdaUndefined" || cop === "LdaNull" ||
-              cop === "LdaTrue" || cop === "LdaFalse" || cop === "LdaTheHole") {
-            accOverwritten = true;
-            continue;
-          }
-          if (cop === "LdaConstant" && cpCache[ca[0][1]] !== NOT_CACHED) {
-            accOverwritten = true;
-            continue;
-          }
-          if (cop === "Ldar" && ca[0][1] !== rF) {
-            accOverwritten = true;
-            continue;
-          }
-          const isd = starDstReg(cIns);
-          if (isd !== null) {
-            if (!accOverwritten || isd === recvIdx || isd === rF) break;
-            continue;
-          }
-          if (cop === "Mov") {
-            if (ca[0][1] === rF || ca[1][1] === recvIdx || ca[1][1] === rF) break;
-            continue;
-          }
-          break;
         }
       }
     }
@@ -2278,7 +2381,7 @@ export class GamecoreVM {
       let curHi = -2;
       let blockTerminated = false;
       for (let i = bStart; i < bEnd; i++) {
-        if (skipIns.has(i)) continue;
+        if (skipIns !== null && skipIns.has(i)) continue;
         if (handlerAt !== null) {
           const hi = handlerAt[i];
           if (hi !== curHi) { body.push(`_hi=${hi};`); curHi = hi; }
@@ -2302,9 +2405,9 @@ export class GamecoreVM {
           case "Star4": case "Star5": case "Star6": case "Star7":
           case "Star8": case "Star9": case "Star10": case "Star11":
           case "Star12": case "Star13": case "Star14": case "Star15": {
-            const ri = Number(op.slice(4));
-            usedRegs.add(ri);
-            body.push(`r${ri}=a;`);
+            const ri = _STAR_IDX[op];
+            markReg(ri);
+            body.push(_STAR_ASSIGN[ri]);
             break;
           }
           case "Mov": {
@@ -2324,14 +2427,14 @@ export class GamecoreVM {
           }
           case "PopContext": { const sr = regRead(a[0][1]); if (!sr) return bail(); body.push(`_ctx=${sr};`); break; }
           case "CreateFunctionContext":
-            body.push(`a={parent:_ctx,slots:new Array(${a[1][1] + 8}).fill(_H),mod:_ctx?_ctx.mod:_mod};`);
+            body.push(`a={parent:_ctx,slots:${_holeSlotsExpr(a[1][1] + 8)}};`);
             break;
           case "CreateBlockContext":
-            body.push(`a={parent:_ctx,slots:new Array(${this._blockCtxSize(mod, fn)}).fill(_H),mod:_ctx?_ctx.mod:_mod};`);
+            body.push(`a={parent:_ctx,slots:${_holeSlotsExpr(this._blockCtxSize(mod, fn))}};`);
             break;
           case "CreateCatchContext": {
             const sr = regRead(a[0][1]); if (!sr) return bail();
-            body.push(`{const _sl=new Array(8).fill(_H);_sl[2]=${sr};a={parent:_ctx,slots:_sl,mod:_ctx?_ctx.mod:_mod};}`);
+            body.push(`a={parent:_ctx,slots:[_H,_H,${sr},_H,_H,_H,_H,_H]};`);
             break;
           }
           case "LdaCurrentContextSlot":
@@ -2349,12 +2452,12 @@ export class GamecoreVM {
             break;
           }
           case "LdaModuleVariable": {
-            const nm = cellMap.get(a[0][1]);
+            const nm = cellMap !== null ? cellMap.get(a[0][1]) : undefined;
             body.push(nm ? `a=${nm}.v;` : `a=_vm._ldMod(_mod,${a[0][1]});`);
             break;
           }
           case "StaModuleVariable": {
-            const nm = cellMap.get(a[0][1]);
+            const nm = cellMap !== null ? cellMap.get(a[0][1]) : undefined;
             body.push(nm ? `${nm}.v=a;` : `_vm._stMod(_mod,${a[0][1]},a);`);
             break;
           }
@@ -2426,7 +2529,7 @@ export class GamecoreVM {
           case "CreateRestParameter": body.push(`a=_args.slice(${arity});`); break;
           case "CreateUnmappedArguments": body.push("a=Array.from(_args);"); break;
           case "CallProperty0": {
-            const fc = fusedPropCall.get(i);
+            const fc = fusedPropCall !== null ? fusedPropCall.get(i) : undefined;
             if (fc) {
               const rv = regRead(fc.recvIdx); if (!rv) return bail();
               body.push(`a=${propExpr(rv, fc.propCpIdx)}();`);
@@ -2438,7 +2541,7 @@ export class GamecoreVM {
             break;
           }
           case "CallProperty1": {
-            const fc = fusedPropCall.get(i);
+            const fc = fusedPropCall !== null ? fusedPropCall.get(i) : undefined;
             if (fc) {
               const rv = regRead(fc.recvIdx), x0 = regRead(a[2][1]);
               if (!rv || !x0) return bail();
@@ -2451,7 +2554,7 @@ export class GamecoreVM {
             break;
           }
           case "CallProperty2": {
-            const fc = fusedPropCall.get(i);
+            const fc = fusedPropCall !== null ? fusedPropCall.get(i) : undefined;
             if (fc) {
               const rv = regRead(fc.recvIdx), x0 = regRead(a[2][1]), x1 = regRead(a[3][1]);
               if (!rv || !x0 || !x1) return bail();
@@ -2465,7 +2568,7 @@ export class GamecoreVM {
           }
           case "CallProperty":
           case "CallAnyReceiver": {
-            const fc = op === "CallProperty" ? fusedPropCall.get(i) : null;
+            const fc = (op === "CallProperty" && fusedPropCall !== null) ? fusedPropCall.get(i) : null;
             if (fc) {
               const first = a[1][1], count = a[1][2];
               const rv = regRead(fc.recvIdx); if (!rv) return bail();
@@ -2599,7 +2702,7 @@ export class GamecoreVM {
           case "JumpLoop":
           case "JumpConstant": {
             const t = ins._jIdx;
-            const tb = ipToBlock.get(t);
+            const tb = ipToBlock[t];
             if (t > i && tb === b + 1 && i === bEnd - 1) {
               if (isDag) body.push(`_pc=${tb};`);
             } else {
@@ -2611,61 +2714,61 @@ export class GamecoreVM {
           case "JumpIfTrue":
           case "JumpIfTrueConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===true){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a===true){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfFalse":
           case "JumpIfFalseConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===false){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a===false){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfToBooleanTrue":
           case "JumpIfToBooleanTrueConstant": {
             const t = ins._jIdx;
-            body.push(`if(a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfToBooleanFalse":
           case "JumpIfToBooleanFalseConstant": {
             const t = ins._jIdx;
-            body.push(`if(!a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(!a){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfUndefined":
           case "JumpIfUndefinedConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a===undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfNotUndefined":
           case "JumpIfNotUndefinedConstant": {
             const t = ins._jIdx;
-            body.push(`if(a!==undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a!==undefined){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfNull":
           case "JumpIfNullConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfNotNull":
           case "JumpIfNotNullConstant": {
             const t = ins._jIdx;
-            body.push(`if(a!==null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a!==null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfUndefinedOrNull":
           case "JumpIfUndefinedOrNullConstant": {
             const t = ins._jIdx;
-            body.push(`if(a===undefined||a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a===undefined||a===null){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "JumpIfJSReceiver":
           case "JumpIfJSReceiverConstant": {
             const t = ins._jIdx;
-            body.push(`if(a!==null&&(typeof a==="object"||typeof a==="function")){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};}`);
+            body.push(`if(a!==null&&(typeof a==="object"||typeof a==="function")){${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};}`);
             break;
           }
           case "SwitchOnSmiNoFeedback": {
@@ -2677,7 +2780,7 @@ export class GamecoreVM {
                 if (seen.has(sv)) continue;
                 seen.add(sv);
                 const t = ins._swMap.get(sv);
-                cases.push(`case ${sv}:${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock.get(t)};break ${brkLabel};`);
+                cases.push(`case ${sv}:${t <= i ? emitBackCheck(blockCost, ins.o) : ""}_pc=${ipToBlock[t]};break ${brkLabel};`);
               }
               body.push(`if(typeof a==="number")switch(a){${cases.join("")}}`);
             }
@@ -2784,9 +2887,9 @@ export class GamecoreVM {
       if (handlers.length > 0) {
         body.push("}catch(_e){if(_e&&(_e.__vmInternal||_e.isInfiniteLoop))throw _e;if(_hi<0)throw _e;a=_e;switch(_hi){");
         for (let h = 0; h < handlers.length; h++) {
-          const hd = handlers[h], hb = ipToBlock.get(hd._handlerIp), d = hd.data;
+          const hd = handlers[h], hb = ipToBlock[hd._handlerIp], d = hd.data;
           const restore = (d >= 0 && d < regLimit)
-            ? `if(r${d}&&typeof r${d}==="object"&&"slots" in r${d})_ctx=r${d};`
+            ? `if(${regName(d)}&&typeof ${regName(d)}==="object"&&"slots" in ${regName(d)})_ctx=${regName(d)};`
             : "";
           body.push(`case ${h}:${restore}_pc=${hb};break;`);
         }
@@ -2798,22 +2901,24 @@ export class GamecoreVM {
     const rawNtReg = (!isAsync && fn.incoming_reg && fn.incoming_reg < 0 && layout.reg_file_start !== undefined)
       ? (layout.reg_file_start - fn.incoming_reg)
       : -1;
-    const usesNt = rawNtReg >= 0 && rawNtReg < regLimit && usedRegs.has(rawNtReg);
+    const usesNt = rawNtReg >= 0 && rawNtReg < usedRegs.length && usedRegs[rawNtReg] === 1;
 
     const locals = ["a"];
-    if (usedRegs.size > 0) {
-      for (const rIdx of [...usedRegs].sort((x, y) => x - y)) {
-        locals.push(usesNt && rIdx === rawNtReg ? `r${rIdx}=_nt` : `r${rIdx}`);
+    if (usedRegCount > 0) {
+      for (let rIdx = 0; rIdx < usedRegs.length; rIdx++) {
+        if (!usedRegs[rIdx]) continue;
+        const rn = regName(rIdx);
+        locals.push(usesNt && rIdx === rawNtReg ? `${rn}=_nt` : rn);
       }
     }
     if (isAsync) locals.push("_aw", "_av", "_am=0", "_ar", "_ad=0");
     if (usesPendingMsg) locals.push("_pm=_H");
     if (hasBackEdge) locals.push("_cs=_vm.onLoopBudget?100000:500000", "_sb=_cs", "_ts=0", "_ls=null");
     if (handlers.length > 0) locals.push("_hi=-1");
-    if (!straightLine) locals.push(`_pc=${ipToBlock.get(zeroIp)}`);
+    if (!straightLine) locals.push(`_pc=${ipToBlock[zeroIp]}`);
 
     try {
-      const bodyStr = body.join("\n");
+      const bodyStr = body.join("");
       const cellHead = ['"use strict";', "const _g=_vm.globals;"];
       if (cellArr.length > 0) {
         const decls = [];
@@ -2831,12 +2936,15 @@ export class GamecoreVM {
         const lenDef = (usesArgs && arity > 0)
           ? `Object.defineProperty(_f,"length",{value:${arity},configurable:true});`
           : "";
-        const nameDef = fn.name
+        const safeNm = _isSafeFnName(fn.name);
+        const fnId = safeNm ? fn.name : "_clo";
+        const cloAlias = (safeNm && usesClo) ? `const _clo=${fn.name};` : "";
+        const nameDef = (fn.name && !safeNm)
           ? `Object.defineProperty(_f,"name",{value:${JSON.stringify(fn.name)},configurable:true});`
           : "";
         const dCode = cellHead.join("\n") +
-          `\nconst _f=${isAsync ? "async " : ""}function _clo(${pStr}){\n` +
-          `${ntInit}let _ctx=_octx,${locals.join(",")};\n` +
+          `\nconst _f=${isAsync ? "async " : ""}function ${fnId}(${pStr}){\n` +
+          `${ntInit}${cloAlias}let _ctx=_octx,${locals.join(",")};\n` +
           bodyStr + `\n};\n${lenDef}${nameDef}return _f;`;
         const factory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", "_octx", dCode);
         const directFn = factory(this, mod, fn, cpArg, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ, modDirectCtx);
@@ -2851,13 +2959,19 @@ export class GamecoreVM {
             ? function (_ctx, _clo, argArr) { return directFn.apply(this, argArr); }
             : function (_ctx, _clo, ...rest) { return directFn.apply(this, rest); };
         }
-      } else if (!fn.name && !usesArgs && !usesNt) {
-        // Direct closure factory for anonymous callbacks (.map/.filter/.find/.forEach)
+      } else if (!usesArgs && !usesNt) {
+        // Direct closure factory for inner callbacks & named local helpers (eliminates createClosure + defineProperty + _callJit)
         const pStr = Array.from({ length: arity }, (_, p) => `p${p}`).join(",");
-        const fCode = cellHead.join("\n") +
-          `\nreturn function(_octx){\nreturn ${isAsync ? "async " : ""}function _clo(${pStr}){\n` +
-          `let _ctx=_octx,${locals.join(",")};\n` +
-          bodyStr + "\n};\n};";
+        let fnExpr;
+        if (!fn.name) {
+          fnExpr = `return ${isAsync ? "async " : ""}function _clo(${pStr}){\nlet _ctx=_octx,${locals.join(",")};\n${bodyStr}\n};`;
+        } else if (_isSafeFnName(fn.name)) {
+          const cloAlias = usesClo ? `const _clo=${fn.name};` : "";
+          fnExpr = `return ${isAsync ? "async " : ""}function ${fn.name}(${pStr}){\n${cloAlias}let _ctx=_octx,${locals.join(",")};\n${bodyStr}\n};`;
+        } else {
+          fnExpr = `const _f=${isAsync ? "async " : ""}function _clo(${pStr}){\nlet _ctx=_octx,${locals.join(",")};\n${bodyStr}\n};\nObject.defineProperty(_f,"name",{value:${JSON.stringify(fn.name)},configurable:true});return _f;`;
+        }
+        const fCode = cellHead.join("\n") + `\nreturn function(_octx){\n${fnExpr}\n};`;
         const outerFactory = new Function("_vm", "_mod", "_fn", "_cp", "_c", "_k", "_H", "_wc", "_AO", fCode);
         const boundFactory = outerFactory(this, mod, fn, cpArg, cellArr, extra, HOLE, _walkCtx, _ASYNC_OBJ);
         fn._jitFactory = boundFactory;
@@ -2878,7 +2992,6 @@ export class GamecoreVM {
       fn._jit = compiled;
       // Both normal calls, async calls, and constructor calls now execute compiled JS; evict decoded IR arrays & unused CP/handlers.
       fn.ins = null;
-      fn._offMap = null;
       if (!needsCp) {
         fn.cp = null;
         fn._cpCache = null;

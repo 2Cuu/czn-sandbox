@@ -64,6 +64,7 @@ const imgRaw = p => p ? (p.endsWith(".sct")
       : `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=rgba`)
   : img(p)) : "";
 
+const _td = new TextDecoder("utf-8");
 function clearDocs(){
   for(const k of Object.keys(ART.docs)) delete ART.docs[k];
 }
@@ -81,7 +82,7 @@ function loadDoc(path){
         const dv = new DataView(buf);
         if(buf.byteLength < 8 || dv.getUint32(0, true) !== 0x50435343) throw new Error(path + ": bad CSCP envelope");
         const metaLen = dv.getUint32(4, true);
-        const meta = JSON.parse(new TextDecoder("utf-8").decode(new Uint8Array(buf, 8, metaLen)));
+        const meta = JSON.parse(_td.decode(new Uint8Array(buf, 8, metaLen)));
         meta.skeleton = new Uint8Array(buf, 8 + metaLen);
         return meta;
       }

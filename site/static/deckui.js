@@ -5,7 +5,7 @@
 //           Card editor when a card is clicked (versions, Neutral/Divine/Partner Epiphanies, season extras, Dupe/Remove)
 "use strict";
 const DECKUI = (() => {
-  let host = null, selIdx = null, mode = null, engOpen = -1;
+  let host = null, selIdx = null, mode = null, engOpen = -1, supOpen = null, supQ = "";
   const log = (...a) => console.info("[deck]", ...a);
   const member = () => team[BLD.i];
   const chkOk = () => BLD.chk && !BLD.chk.error ? BLD.chk : null;
@@ -13,7 +13,7 @@ const DECKUI = (() => {
     return e.removed ? (chk.removed || []).find(x => x.index === i) : chk.cards.find(x => x.index === i); };
 
   async function open(board, current = () => true){
-    selIdx = null; mode = null; engOpen = -1;
+    selIdx = null; mode = null; engOpen = -1; supOpen = null; supQ = "";
     host = board; board.className = "sx bx"; board.innerHTML = `<div class="sx-nav bx-navcol"></div><div class="sx-mid"></div><div class="sx-det"></div>`;
     BX.clearOnClose(board, () => { if(host === board) host = null; });
     await Promise.all([BX.ensureGearMeta(member().char_id, () => current() && String(member().char_id) === String(team[BLD.i]?.char_id)), SEA.load()]);
@@ -68,7 +68,7 @@ const DECKUI = (() => {
     const keep = (el.querySelector(".dk-grid") || {}).scrollTop || 0;
     el.innerHTML = head + `<div class="sx-list dk-grid">${cells}${tiles}</div>`;
     el.querySelector(".dk-grid").scrollTop = keep;
-    for(const c of el.querySelectorAll(".dk-cell")) c.onclick = () => { const i = +c.dataset.i; selIdx = selIdx === i ? null : i; mode = null; engOpen = -1; log("select card", selIdx); render(); };
+    for(const c of el.querySelectorAll(".dk-cell")) c.onclick = () => { const i = +c.dataset.i; selIdx = selIdx === i ? null : i; mode = null; engOpen = -1; supOpen = null; supQ = ""; log("select card", selIdx); render(); };
     for(const bt of el.querySelectorAll("[data-cact]")) bt.onclick = ev => { ev.stopPropagation();
       const i = +bt.closest(".dk-cell").dataset.i, a = bt.dataset.cact; log("card button", a, i);
       if(a === "dup"){ if(selIdx != null && selIdx > i) selIdx++; bldSet(c => c.splice(i + 1, 0, Object.assign(structuredClone(c[i]), {dup: true}))); }
@@ -107,7 +107,6 @@ const DECKUI = (() => {
     if(prevKey === nextKey) body.scrollTop = keep;
   }
 
-  let supOpen = null, supQ = "";
   function cleanSupText(raw){
     let txt = String(raw || "").trim();
     if(!txt) return "";
@@ -208,12 +207,21 @@ const DECKUI = (() => {
       stog.onkeydown = ev => { if(ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); flip(); } };
     }
     const sq = body.querySelector(".dk-sup-q");
-    if(sq) sq.oninput = () => {
-      supQ = sq.value;
-      const tmp = document.createElement("div"); tmp.innerHTML = supSection(e, v);
-      const nextList = tmp.querySelector(".dk-sup-list"), curList = body.querySelector(".dk-sup-list");
-      if(nextList && curList){ curList.innerHTML = nextList.innerHTML; bindSupButtons(curList); }
-    };
+    if(sq){
+      sq.oninput = () => {
+        supQ = sq.value;
+        const tmp = document.createElement("div"); tmp.innerHTML = supSection(e, v);
+        const nextList = tmp.querySelector(".dk-sup-list"), curList = body.querySelector(".dk-sup-list");
+        if(nextList && curList){ curList.innerHTML = nextList.innerHTML; bindSupButtons(curList); }
+      };
+      sq.onkeydown = ev => {
+        if(ev.key === "Escape" && supQ){ ev.preventDefault(); ev.stopPropagation(); supQ = sq.value = ""; sq.oninput(); }
+        else if(ev.key === "Enter"){
+          const btns = body.querySelectorAll(".dk-sup-list [data-sup]");
+          if(btns.length === 1){ ev.preventDefault(); btns[0].click(); }
+        }
+      };
+    }
     A("neutral", () => openEpi(selIdx, "neutral"));
     A("divine", () => openEpi(selIdx, "divine"));
     A("neutral-x", () => { const i = selIdx; bldSet(c => { delete c[i].neutral; }); });

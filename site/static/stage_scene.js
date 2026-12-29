@@ -120,7 +120,6 @@ async function buildScene(){
           a.skel.getRootBone().rotation = 0;
           if(tint) a.skel.color.set(tint[0], tint[1], tint[2], 1); else a.skel.color.set(1, 1, 1, 1);
           if(a.state.clearTracks) a.state.clearTracks();
-          else if(a.state.rig && a.state.rig.stop){ a.state.rig.stop(); if(a.state.sync) a.state.sync(); }
           a.skel.setToSetupPose();
           const wantSkin = skin || "default";
           if((a.skin || "default") !== wantSkin) applySkin(a, wantSkin);
@@ -635,7 +634,7 @@ function drawEndTurn(dt){
 }
 
 function anyDialogOpen(){
-  if(!STAGE._dialogs) STAGE._dialogs = Array.from(document.querySelectorAll("dialog"));
+  if(!STAGE._dialogs) STAGE._dialogs = document.getElementsByTagName("dialog");
   const ds = STAGE._dialogs;
   for(let i = 0; i < ds.length; i++) if(ds[i].open) return true;
   return false;
@@ -650,13 +649,13 @@ function frame(now){
   if(STAGE.last && gap < (modalOpen ? 100 : 15.2)){
     // On high-refresh (>60 Hz) displays throttle heavy #stage redraw to ~60fps,
     // while keeping card-attached canvases locked to hand transforms every rAF (0px lag).
-    if(ART.ok && STAGE.view && !stageDlgOpen && (handMoved || STAGE.cardActor || STAGE.faceClear || sel)){
+    if(!modalOpen && ART.ok && STAGE.view && !stageDlgOpen && (handMoved || STAGE.cardActor || STAGE.faceClear || sel)){
       if(sel && sel.needs_target && typeof drawAim === "function") drawAim(0);
       drawCardFace(0);
       drawCardFx(0);
       if(typeof LINKFX !== "undefined") LINKFX.draw(0);
       drawGlow(0);
-    } else if(!ART.ok && sel && sel.needs_target && typeof drawAim === "function"){
+    } else if(!modalOpen && !ART.ok && sel && sel.needs_target && typeof drawAim === "function"){
       drawAim(0);
     }
     requestAnimationFrame(frame);
@@ -669,8 +668,8 @@ function frame(now){
   if(ART.ok && STAGE.view){
     layoutCamera();
     const pfxStaged = typeof PFX !== "undefined" && PFX.beginStage && PFX.beginStage(STAGE.view);
-    STAGE.view.draw(FX.camApply(STAGE.cam), dt, STAGE.cam);
-    if(pfxStaged) PFX.endStage(STAGE.view);
+    try { STAGE.view.draw(FX.camApply(STAGE.cam), dt, STAGE.cam); }
+    finally { if(pfxStaged) PFX.endStage(STAGE.view); }
     drawOverlay(dt);
     drawCardFace(dt);
     drawEndTurn(dt0 * (INSTANT() ? 1 : SPEED()));

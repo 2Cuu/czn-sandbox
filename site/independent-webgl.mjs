@@ -386,9 +386,7 @@ class PolygonBatcher {
     const da = dark ? 1 : 0;
     const usx = texture._usx ?? 1;
     const usy = texture._usy ?? 1;
-    for (let i = 0; i < n; i++) {
-      const j = i * 2;
-      const k = base + i * 12;
+    for (let i = 0, j = 0, k = base; i < n; i++, j += 2, k += 12) {
       out[k] = xy[j];
       out[k + 1] = xy[j + 1];
       out[k + 2] = lr;
@@ -402,9 +400,13 @@ class PolygonBatcher {
       out[k + 10] = db;
       out[k + 11] = da;
     }
-    for (let i = 0; i < indices.length; i++) this.indices[this.ni + i] = indices[i] + this.nv;
-    this.nv += n;
-    this.ni += indices.length;
+    const idxOut = this.indices;
+    const ni = this.ni;
+    const nv = this.nv;
+    const ilen = indices.length;
+    for (let i = 0; i < ilen; i++) idxOut[ni + i] = indices[i] + nv;
+    this.nv = nv + n;
+    this.ni = ni + ilen;
   }
 
   flush() {

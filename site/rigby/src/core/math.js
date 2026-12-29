@@ -49,8 +49,16 @@ export function cloneTransform(t) {
  * into `out` when given.
  */
 export function toAffine(t, out = new Affine()) {
-  const rx = (t.rotation + (t.shear_x ?? 0)) * DEG;
-  const ry = (t.rotation + 90 + (t.shear_y ?? 0)) * DEG;
+  const hx = t.shear_x ?? 0;
+  const hy = t.shear_y ?? 0;
+  if (hx === 0 && hy === 0) {
+    const rx = t.rotation * DEG;
+    const c = Math.cos(rx);
+    const s = Math.sin(rx);
+    return out.set(c * t.scale_x, s * t.scale_x, -s * t.scale_y, c * t.scale_y, t.x, t.y);
+  }
+  const rx = (t.rotation + hx) * DEG;
+  const ry = (t.rotation + 90 + hy) * DEG;
   return out.set(
     Math.cos(rx) * t.scale_x,
     Math.sin(rx) * t.scale_x,
@@ -76,10 +84,6 @@ export class Affine {
     this.d = d;
     this.tx = tx;
     this.ty = ty;
-  }
-
-  clone() {
-    return new Affine(this.a, this.b, this.c, this.d, this.tx, this.ty);
   }
 
   set(a, b, c, d, tx, ty) {
@@ -120,38 +124,7 @@ export class Affine {
     return this.a * this.d - this.b * this.c;
   }
 
-  inverse() {
-    const det = this.determinant();
-    if (Math.abs(det) < 1e-12) return new Affine();
-    const inv = 1 / det;
-    const a = this.d * inv;
-    const b = -this.b * inv;
-    const c = -this.c * inv;
-    const d = this.a * inv;
-    return new Affine(a, b, c, d, -(a * this.tx + c * this.ty), -(b * this.tx + d * this.ty));
-  }
-
   apply(p) {
     return [this.a * p[0] + this.c * p[1] + this.tx, this.b * p[0] + this.d * p[1] + this.ty];
-  }
-
-  /** World rotation of the X axis, in degrees. */
-  rotation() {
-    return Math.atan2(this.b, this.a) / DEG;
-  }
-
-  /**
-   * Decomposes into translation, rotation, scale and Y shear (shear_x is always 0). Reflection is
-   * expressed as a negative Y scale.
-   */
-  decompose() {
-    const scale_x = Math.hypot(this.a, this.b);
-    if (scale_x < 1e-12) return { x: this.tx, y: this.ty, rotation: 0, scale_x: 0, scale_y: 0, shear_x: 0, shear_y: 0 };
-    const rotation = this.rotation();
-    const det = this.determinant();
-    const scale_y = Math.hypot(this.c, this.d) * (det < 0 ? -1 : 1);
-    const yAngle = scale_y === 0 ? rotation + 90 : Math.atan2(this.d / scale_y, this.c / scale_y) / DEG;
-    const shear_y = wrapDegrees(yAngle - rotation - 90);
-    return { x: this.tx, y: this.ty, rotation, scale_x, scale_y, shear_x: 0, shear_y: Math.abs(shear_y) < 1e-9 ? 0 : shear_y };
   }
 }

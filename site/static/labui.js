@@ -310,16 +310,18 @@ async function _writeClipboardText(text){
   }
 }
 
+let _cachedWebGLRenderer = null;
 function _detectWebGLRenderer(){
+  if(_cachedWebGLRenderer !== null) return _cachedWebGLRenderer;
   let gl = null;
   try{
     const c = document.createElement("canvas");
     gl = c.getContext("webgl2") || c.getContext("webgl");
-    if(!gl) return "unavailable";
+    if(!gl) return (_cachedWebGLRenderer = "unavailable");
     const ext = gl.getExtension("WEBGL_debug_renderer_info");
-    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "") : String(gl.getParameter(gl.RENDERER) || "");
+    return (_cachedWebGLRenderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "") : String(gl.getParameter(gl.RENDERER) || ""));
   }catch(_){
-    return "unknown";
+    return (_cachedWebGLRenderer = "unknown");
   }finally{
     try{ gl?.getExtension("WEBGL_lose_context")?.loseContext(); }catch(_){}
   }
@@ -609,16 +611,8 @@ async function downloadBugReport(btn){
   if(btn){ btn.disabled = true; btn.textContent = "Preparing…"; }
   try{
     const {md, kb, actsCount, logCount, errCount} = await _buildBugReport();
-    const blob = new Blob([md], {type: "text/plain;charset=utf-8"});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    a.href = url;
-    a.download = `czn-sandbox-report-${stamp}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    ioDownloadText(md, `czn-sandbox-report-${stamp}.txt`, "text/plain;charset=utf-8");
     if(btn) btn.textContent = `Saved (${kb} KB)`;
     if(statusEl) statusEl.textContent = `Saved ${kb} KB (${actsCount} actions, ${logCount} log lines, ${errCount} errors). Attach this file to a Discord DM, Email, or GitHub issue.`;
     setTimeout(() => { if(btn) btn.textContent = oldLabel; }, 2400);

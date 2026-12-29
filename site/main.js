@@ -281,7 +281,7 @@ function call(type,extra={}) {
   });
 }
 const assetPool=[];
-let assetSeq=1, assetPoolGen=0, wasmModPromise=null;
+let assetSeq=1, assetPoolGen=0, assetPoolStartP=null, wasmModPromise=null;
 function getWasmModule(){
   if(!wasmModPromise){
     const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
@@ -325,6 +325,7 @@ function callAssetPool(method, url, body){
 }
 function stopAssetPool(){
   assetPoolGen++;
+  assetPoolStartP=null;
   for(const slot of assetPool){
     try{ slot.w.terminate(); }catch(_){}
     for(const fn of slot.wait.values()) fn({fallback:true});
@@ -345,58 +346,65 @@ function resetWorkerSession(reason='Worker reset'){
   stopAssetPool();
   for(let i=0;i<4;i++) setStep(i,'pending','pending');
 }
-async function startAssetPool(selected, wasmP=null){
+function startAssetPool(selected, wasmP=null){
   stopAssetPool();
   const gen=assetPoolGen;
-  try{
-    const mf=selected.find(f=>String(f.name||'').toLowerCase()==='manifest.ssra');
-    if(!mf) return;
-    const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
-    const [manifestBuf, wasmMod]=await Promise.all([
-      mf.data.arrayBuffer(),
-      wasmP || getWasmModule(),
-    ]);
-    if(gen!==assetPoolGen || !wasmMod) return;
-    const manifestBytes=new Uint8Array(manifestBuf);
-    const chunkFiles=[];
-    for(const f of selected){
-      if(f.name.startsWith('chunks/') && /\.ssrc$/i.test(f.name)){
-        chunkFiles.push([f.name.slice(7), f.data]);
+  const p=(async()=>{
+    try{
+      const mf=selected.find(f=>String(f.name||'').toLowerCase()==='manifest.ssra');
+      if(!mf) return;
+      const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
+      const [manifestBuf, wasmMod]=await Promise.all([
+        mf.data.arrayBuffer(),
+        wasmP || getWasmModule(),
+      ]);
+      if(gen!==assetPoolGen || !wasmMod) return;
+      const manifestBytes=new Uint8Array(manifestBuf);
+      const chunkFiles=[];
+      for(const f of selected){
+        if(f.name.startsWith('chunks/') && /\.ssrc$/i.test(f.name)){
+          chunkFiles.push([f.name.slice(7), f.data]);
+        }
       }
-    }
-    const count=2;
-    await Promise.all(Array.from({length:count}, async ()=>{
+      const count=2;
+      await Promise.all(Array.from({length:count}, async ()=>{
+        if(gen!==assetPoolGen) return;
+        const w=new Worker('asset_worker.js'+qs,{type:'module'});
+        const slot={w, inflight:0, wait:new Map()};
+        w.onmessage=({data})=>{
+          const fn=slot.wait.get(data?.id);
+          if(!fn) return;
+          slot.wait.delete(data.id);
+          slot.inflight=Math.max(0, slot.inflight-1);
+          fn(data.value || {fallback:true});
+        };
+        w.onerror=()=>{
+          const idx=assetPool.indexOf(slot);
+          if(idx>=0) assetPool.splice(idx,1);
+          try{ w.terminate(); }catch(_){}
+          for(const fn of slot.wait.values()) fn({fallback:true});
+          slot.wait.clear();
+          slot.inflight=0;
+        };
+        const initId=assetSeq++;
+        const ok=await new Promise(resolve=>{
+          slot.wait.set(initId, v=>resolve(Boolean(v&&v.ok)));
+          try{ w.postMessage({id:initId, type:'init', manifestBytes, chunkFiles, wasmMod}); }
+          catch(_){ slot.wait.delete(initId); resolve(false); }
+        });
+        if(ok && gen===assetPoolGen) assetPool.push(slot); else try{ w.terminate(); }catch(_){}
+      }));
       if(gen!==assetPoolGen) return;
-      const w=new Worker('asset_worker.js'+qs,{type:'module'});
-      const slot={w, inflight:0, wait:new Map()};
-      w.onmessage=({data})=>{
-        const fn=slot.wait.get(data?.id);
-        if(!fn) return;
-        slot.wait.delete(data.id);
-        slot.inflight=Math.max(0, slot.inflight-1);
-        fn(data.value || {fallback:true});
-      };
-      w.onerror=()=>{
-        const idx=assetPool.indexOf(slot);
-        if(idx>=0) assetPool.splice(idx,1);
-        for(const fn of slot.wait.values()) fn({fallback:true});
-        slot.wait.clear();
-        slot.inflight=0;
-      };
-      const initId=assetSeq++;
-      const ok=await new Promise(resolve=>{
-        slot.wait.set(initId, v=>resolve(Boolean(v&&v.ok)));
-        try{ w.postMessage({id:initId, type:'init', manifestBytes, chunkFiles, wasmMod}); }
-        catch(_){ slot.wait.delete(initId); resolve(false); }
-      });
-      if(ok && gen===assetPoolGen) assetPool.push(slot); else try{ w.terminate(); }catch(_){}
-    }));
-    if(gen!==assetPoolGen) return;
-    window.__cznAssetPoolStats={workers:assetPool.length,hits:0,fallbacks:0};
-    if(assetPool.length) bootLog(`Started ${assetPool.length} parallel WASM/SSRA asset workers`);
-  }catch(err){
-    console.warn('[assetPool] disabled, using primary worker:', err);
-  }
+      window.__cznAssetPoolStats={workers:assetPool.length,hits:0,fallbacks:0};
+      if(assetPool.length) bootLog(`Started ${assetPool.length} parallel WASM/SSRA asset workers`);
+    }catch(err){
+      console.warn('[assetPool] disabled, using primary worker:', err);
+    }finally{
+      if(assetPoolStartP===p) assetPoolStartP=null;
+    }
+  })();
+  assetPoolStartP=p;
+  return p;
 }
 function connectWorker() {
   if(worker) return;
@@ -485,7 +493,7 @@ window.addEventListener('message',async e=>{
     const isAssetReq=canUseAssetPool(e.data.method, reqUrl);
     if(isAssetReq){
       if(!assetPool.length && lastSelectedFiles){
-        await startAssetPool(lastSelectedFiles, wasmModPromise);
+        await (assetPoolStartP || startAssetPool(lastSelectedFiles, wasmModPromise));
       }
       if(assetPool.length){
         r=await callAssetPool(e.data.method, reqUrl, e.data.body);

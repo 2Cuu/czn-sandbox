@@ -697,7 +697,10 @@ const PIECEUI = (() => {
       qi.oninput = () => { setQ = qi.value; renderPop(false); };
       qi.onkeydown = ev => {
         if(ev.key === "Escape" && setQ){ ev.preventDefault(); ev.stopPropagation(); setQ = qi.value = ""; renderPop(false); }
-        else if(ev.key === "Enter"){ const f = d.querySelector("[data-set]"); if(f){ ev.preventDefault(); applySet(f.dataset.set); } }
+        else if(ev.key === "Enter"){
+          const items = d.querySelectorAll("[data-set]");
+          if(items.length === 1){ ev.preventDefault(); applySet(items[0].dataset.set); }
+        }
       };
       for(const cb of d.querySelectorAll("[data-sk]")) cb.onclick = () => {
         setKind = cb.dataset.sk;

@@ -2,7 +2,7 @@
 // Runtime skeleton data model populated from binary SCSP files (see vm/scsp.mjs).
 // Bones, slots and constraints reference each other by array index.
 
-import { identityTransform } from './math.js?v=0.4.1';
+import { identityTransform } from './math.js?v=0.4.2';
 
 export function makeBone(name, parent, setup, length) {
   return { name, parent, length, setup, inherit: 'normal', skinRequired: false, color: null };
@@ -40,29 +40,41 @@ export class Skeleton {
   }
 
   findSkin(name) {
-    return this.skins.find((s) => s.name === name);
+    const skins = this.skins;
+    for (let i = 0; i < skins.length; i++) if (skins[i].name === name) return skins[i];
+    return undefined;
   }
 
   /** Attachments a skin defines for a slot (the default skin when `skinName` is null). */
   skinAttachments(slot, skinName) {
     if (skinName === null || skinName === undefined || skinName === 'default') return this.slots[slot]?.attachments ?? [];
-    return this.findSkin(skinName)?.slots.find((e) => e.slot === slot)?.attachments ?? [];
+    const sk = this.findSkin(skinName);
+    if (!sk) return [];
+    const ss = sk.slots;
+    for (let i = 0; i < ss.length; i++) if (ss[i].slot === slot) return ss[i].attachments;
+    return [];
   }
 
   /** Resolves an attachment by slot and name: active skin first, then the default skin. */
   attachment(slot, name, skinName = this.skin) {
     if (name === null || name === undefined) return undefined;
     if (skinName) {
-      const found = this.skinAttachments(slot, skinName).find((a) => a.name === name);
-      if (found) return found;
+      const sa = this.skinAttachments(slot, skinName);
+      for (let i = 0; i < sa.length; i++) if (sa[i].name === name) return sa[i];
     }
-    return this.slots[slot]?.attachments.find((a) => a.name === name);
+    const atts = this.slots[slot]?.attachments;
+    if (!atts) return undefined;
+    for (let i = 0; i < atts.length; i++) if (atts[i].name === name) return atts[i];
+    return undefined;
   }
 
   /** The mesh that holds geometry for `att` (itself, or the parent of a linked mesh). */
   meshSource(slot, att) {
     if (att.type !== 'linkedmesh') return att;
-    const parent = this.skinAttachments(slot, att.skin).find((a) => a.name === att.parent) ?? this.attachment(slot, att.parent);
+    const sa = this.skinAttachments(slot, att.skin);
+    let parent;
+    for (let i = 0; i < sa.length; i++) if (sa[i].name === att.parent) { parent = sa[i]; break; }
+    if (!parent) parent = this.attachment(slot, att.parent);
     return parent && parent.type === 'mesh' ? parent : null;
   }
 }

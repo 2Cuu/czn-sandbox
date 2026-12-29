@@ -208,7 +208,7 @@ const TEAMUI = (() => {
       <span class="tm-lv"><small>LV</small><b>${esc(Number.isFinite(+m.level) && +m.level > 0 ? Math.round(+m.level) : 1)}</b></span>
       <button class="tm-pt ${p ? "" : "none"}" title="${p ? `Partner: ${esc(p.name)} — click to change` : "Add a partner"}" ${p ? `style="background-image:url('${img(`face/character/face_character_${p.id}.sct`)}'), url('${img(`face/character/face_character_map_${p.id}.sct`)}')"` : ""}>${p ? "" : "+"}</button>`;
     d.onclick = ev => { if(ev.target.closest(".tm-pt")) return; if(sel === i) pickChar(i); else { sel = i; render(); } };
-    d.querySelector(".tm-pt").onclick = ev => { ev.stopPropagation(); sel = i; pickPartner(i); };
+    d.querySelector(".tm-pt").onclick = ev => { ev.stopPropagation(); if(sel !== i){ sel = i; render(); } pickPartner(i); };
     return d;
   }
   // ---------- selected member detail ----------
@@ -229,7 +229,7 @@ const TEAMUI = (() => {
     for(const [cls, dv] of [[".mi", -1], [".pl", 1]]){
       const b = d.querySelector(cls); let t1 = 0, t2 = 0;
       const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = 0; };
-      b.onpointerdown = () => { stop(); apply(+inp.value + dv); t1 = setTimeout(() => { t2 = setInterval(() => { if(!inp.isConnected){ stop(); return; } apply(+inp.value + dv); }, 60); }, 380); };
+      b.onpointerdown = () => { stop(); apply(+inp.value + dv); t1 = setTimeout(() => { t2 = setInterval(() => { if(!inp.isConnected){ stop(); return; } const prev = +inp.value; apply(prev + dv); if(+inp.value === prev) stop(); }, 60); }, 380); };
       b.onpointerup = b.onpointerleave = b.onpointercancel = () => { if(t1 || t2){ stop(); render(); } };
       b.onclick = ev => { if(ev.detail === 0){ apply(+inp.value + dv); render(); } };
     }
@@ -517,12 +517,12 @@ const TEAMUI = (() => {
             if(ev.key === "Enter"){ ev.preventDefault(); save(); }
             else if(ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); MGR.editId = ""; renderTeamsDlg(false); }
           };
-          nmIn.focus({preventScroll: true}); nmIn.select();
+          if(MGR._focusEdit){ MGR._focusEdit = false; nmIn.focus({preventScroll: true}); nmIn.select(); }
         }
         const pinB = card.querySelector('[data-act="pin"]');
         if(pinB) pinB.onclick = () => { disarmAct(); togglePinPreset(pid); render(); renderTeamsDlg(false); };
         const edB = card.querySelector('[data-act="edit"]');
-        if(edB) edB.onclick = () => { disarmAct(); MGR.editId = pid; renderTeamsDlg(false); };
+        if(edB) edB.onclick = () => { disarmAct(); MGR.editId = pid; MGR._focusEdit = true; renderTeamsDlg(false); };
         const upB = card.querySelector('[data-act="upd"]');
         if(upB) upB.onclick = () => {
           if(!(armedAct && armedAct.id === pid && armedAct.kind === "upd")){ armAct(pid, "upd", () => renderTeamsDlg(false)); return; }
@@ -578,7 +578,13 @@ const TEAMUI = (() => {
     }
     const qInp = d.querySelector(".tmgr-q");
     qInp.oninput = () => { MGR.q = qInp.value; paintCards(); };
-    qInp.onkeydown = ev => { if(ev.key === "Escape" && MGR.q){ ev.preventDefault(); ev.stopPropagation(); MGR.q = qInp.value = ""; paintCards(); } };
+    qInp.onkeydown = ev => {
+      if(ev.key === "Escape" && MGR.q){ ev.preventDefault(); ev.stopPropagation(); MGR.q = qInp.value = ""; paintCards(); }
+      else if(ev.key === "Enter"){
+        const cards = grid.querySelectorAll(".tmgr-card");
+        if(cards.length === 1){ const ld = cards[0].querySelector('[data-act="load"]'); if(ld){ ev.preventDefault(); ld.click(); } }
+      }
+    };
     d.querySelector(".tmgr-ssel").onchange = ev => { MGR.sort = ev.target.value; paintCards(); };
     for(const gb of d.querySelectorAll("[data-mg]")) gb.onclick = () => { MGR.grp = gb.dataset.mg; renderTeamsDlg(false); };
     if(focusSearch && !MGR.addOpen) qInp.focus({preventScroll: true});
@@ -594,7 +600,10 @@ const TEAMUI = (() => {
   function picker(title, items, cur, onPick, opts = {}){
     let dl = document.getElementById("tpick");
     if(!dl){ dl = document.createElement("dialog"); dl.id = "tpick"; document.body.appendChild(dl);
-      dl.addEventListener("click", e => { if(e.target === dl) dl.close(); }); }
+      dl.addEventListener("click", e => { if(e.target === dl) dl.close(); });
+      dl.addEventListener("close", () => { const tip = document.getElementById("tip"); if(tip && dl.contains(tip)) document.body.appendChild(tip); }); }
+    const tip = document.getElementById("tip");
+    if(tip && dl.contains(tip)) document.body.appendChild(tip);
     const hasMatch = Boolean(opts.matchLabel && items.some(it => it.offClass));
     dl.innerHTML = `<div class="tph"><b>${esc(title)}</b><input class="tpf" placeholder="Filter by name, class, rarity…">`
       + (hasMatch ? `<label class="tpmatch"><input type="checkbox" checked><span>${esc(opts.matchLabel)}</span></label>` : "")
@@ -614,6 +623,13 @@ const TEAMUI = (() => {
     for(const b of g.querySelectorAll(".tpi")) b.onclick = () => { dl.close(); onPick(b.dataset.id); };
     dl.querySelector(".tpc").onclick = () => dl.close();
     f.oninput = applyFilter;
+    f.onkeydown = ev => {
+      if(ev.key === "Escape" && f.value){ ev.preventDefault(); ev.stopPropagation(); f.value = ""; applyFilter(); }
+      else if(ev.key === "Enter"){
+        const vis = [...g.querySelectorAll(".tpi")].filter(b => b.style.display !== "none");
+        if(vis.length === 1){ ev.preventDefault(); vis[0].click(); }
+      }
+    };
     if(mcb) mcb.onchange = applyFilter;
     applyFilter();
     dl.showModal(); f.focus();
@@ -658,5 +674,5 @@ const TEAMUI = (() => {
       console.info("[team] slot", i + 1, "partner ->", id, m.partner ? `E${m.partner.limit}` : "none"); render(); if(onDone) onDone();
     }, {matchLabel: c && (c.cls_name || c.cls) ? `${c.cls_name || c.cls} only` : ""});
   }
-  return {render, pickChar, pickPartner, openPresets, loadPresets, importPresets, storageInfo, savedFragSources, importSingleMember, defaultCharLimit, defaultPartnerLimit, resolveCharLimit, resolvePartnerLimit, defaultPotential, get sel(){ return sel; }, set sel(v){ sel = v; }};
+  return {render, pickPartner, loadPresets, importPresets, storageInfo, savedFragSources, defaultCharLimit, defaultPartnerLimit, resolveCharLimit, resolvePartnerLimit, defaultPotential, get sel(){ return sel; }, set sel(v){ sel = v; }};
 })();

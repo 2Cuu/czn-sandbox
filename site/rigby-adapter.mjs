@@ -6,8 +6,8 @@ import {
   drawSkeletonGeometry,
   Affine,
   AnimationState as RigState,
-} from './rigby/src/core/index.js?v=0.4.1';
-import { readScspBinary } from './vm/scsp.mjs?v=0.4.1';
+} from './rigby/src/core/index.js?v=0.4.2';
+import { readScspBinary } from './vm/scsp.mjs?v=0.4.2';
 
 export function install() {
   const S = window.spine;
@@ -121,6 +121,7 @@ export function install() {
 
       // World vertices are immutable between world updates; reuse them for shadow and normal passes.
       this.pose.cacheMeshUvs = new WeakMap();
+      this.pose.meshUvCache = [];
       this.pose.regionFrameCache = [];
       this.pose.regionFrameEpoch = 0;
       const slotCount = data.rig.slots.length;
@@ -129,28 +130,39 @@ export function install() {
       this._vcSlotEpoch = new Int32Array(slotCount);
       this._vcAtt = new Array(slotCount);
       this._vcVal = new Array(slotCount);
+      this._vcDeformBuf = new Array(slotCount);
       this._placement = new Affine(1, 0, 0, 1, 0, 0);
       const worldVertices = this.pose.worldVertices.bind(this.pose);
 
       // App-only contract: attachment topology and weights are immutable. One retained entry per slot.
       this.meshPoseCache = [];
-      this.pose.worldVertices = (rig, slot, att) => {
-        if (!this._vcActive) return worldVertices(rig, slot, att);
+      this.pose.worldVertices = (rig, slot, att, _out = null, srcArg = null) => {
+        if (!this._vcActive) return worldVertices(rig, slot, att, _out, srcArg);
         const ep = this._vcEpoch;
         if (this._vcSlotEpoch[slot] === ep && this._vcAtt[slot] === att) {
           return this._vcVal[slot];
         }
 
-        const source = rig.meshSource(slot, att);
-        const key = att.type === 'linkedmesh' && att.deform ? `${slot}/${att.parent}` : `${slot}/${att.name}`;
-        const deform = this.pose.deform.get(key);
+        const source = srcArg || rig.meshSource(slot, att);
+        const deform = this.pose.deform.size > 0
+          ? this.pose.deform.get(att.type === 'linkedmesh' && att.deform ? `${slot}/${att.parent}` : `${slot}/${att.name}`)
+          : undefined;
         let c = this.meshPoseCache[slot];
         let v;
         if (source && !deform) {
           if (!c || c.att !== att || c.source !== source) {
-            const bones = source.weights
-              ? [...new Set(source.weights.flatMap((q) => q.map((w) => w.bone)))]
-              : [rig.slots[slot].bone];
+            let bones;
+            if (source.weights) {
+              const seen = new Set();
+              const ws = source.weights;
+              for (let vi = 0; vi < ws.length; vi++) {
+                const row = ws[vi];
+                for (let j = 0; j < row.length; j++) seen.add(row[j].bone);
+              }
+              bones = Array.from(seen);
+            } else {
+              bones = [rig.slots[slot].bone];
+            }
             c = this.meshPoseCache[slot] = {
               att,
               source,
@@ -160,37 +172,31 @@ export function install() {
             };
           }
           let same = !!c.vertices;
-          let k = 0;
-          for (const i of c.bones) {
-            const w = this.pose.world[i];
-            const z = c.values;
-            if (!w) { same = false; break; }
-            if (
-              !Object.is(z[k], w.a) ||
-              !Object.is(z[k + 1], w.b) ||
-              !Object.is(z[k + 2], w.c) ||
-              !Object.is(z[k + 3], w.d) ||
-              !Object.is(z[k + 4], w.tx) ||
-              !Object.is(z[k + 5], w.ty)
-            ) {
-              same = false;
+          const bList = c.bones, bn = bList.length, z = c.values, world = this.pose.world;
+          let bi = 0, k = 0;
+          if (same) {
+            for (; bi < bn; bi++, k += 6) {
+              const w = world[bList[bi]];
+              if (!w || z[k] !== w.a || z[k + 1] !== w.b || z[k + 2] !== w.c || z[k + 3] !== w.d || z[k + 4] !== w.tx || z[k + 5] !== w.ty) {
+                same = false;
+                break;
+              }
             }
-            z[k] = w.a;
-            z[k + 1] = w.b;
-            z[k + 2] = w.c;
-            z[k + 3] = w.d;
-            z[k + 4] = w.tx;
-            z[k + 5] = w.ty;
-            k += 6;
           }
           if (same) {
             v = c.vertices;
           } else {
-            v = worldVertices(rig, slot, att);
+            for (; bi < bn; bi++, k += 6) {
+              const w = world[bList[bi]];
+              if (!w) break;
+              z[k] = w.a; z[k + 1] = w.b; z[k + 2] = w.c; z[k + 3] = w.d; z[k + 4] = w.tx; z[k + 5] = w.ty;
+            }
+            v = worldVertices(rig, slot, att, c.vertices, source);
             c.vertices = v;
           }
         } else {
-          v = worldVertices(rig, slot, att);
+          v = worldVertices(rig, slot, att, this._vcDeformBuf[slot], source);
+          this._vcDeformBuf[slot] = v;
         }
         this._vcSlotEpoch[slot] = ep;
         this._vcAtt[slot] = att;
@@ -444,6 +450,11 @@ export function install() {
       return this.wrap(this.rig.tracks[i]);
     }
 
+    clearTracks() {
+      this.rig.stop();
+      this.sync();
+    }
+
     addListener(l) {
       this.listeners.push(l);
     }
@@ -543,9 +554,10 @@ export function install() {
       const blend = this._blend;
       this._emit = (texture, mode, xy, uv, idx, light, dark) => {
         const sk = this._curSk;
-        const batch = this._curBatch;
         const sc = sk.color;
         const alpha = light[3] * sc.a;
+        if (alpha <= 0) return;
+        const batch = this._curBatch;
         const lr = light[0] * sc.r * alpha;
         const lg = light[1] * sc.g * alpha;
         const lb = light[2] * sc.b * alpha;
