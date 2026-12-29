@@ -39,7 +39,7 @@ Privacy & Copyright
     still review before sharing).
 
 Compatibility
-  - Tested against PC Build 230. If you select a newer or older version, the
+  - Tested against PC Build 234. If you select a newer or older version, the
     header badge warns upfront.
   - Must be served over HTTPS (or localhost); opening index.html via file://
     cannot register the local Service Worker router.

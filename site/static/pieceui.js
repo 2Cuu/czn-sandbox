@@ -1,17 +1,14 @@
-// B58 (U93; was B36-6d's copy of the game's attach_character_piece window): the Memory Fragments screen as the lab's
-// own dark, PC-first page in the stage select's style (three columns, bxui.js):
-//   left    the team and the three build screens (BX.nav)
-//   middle  the six slots as tiles (piece icon on its rarity frame -- piece/item_piece_set_<set no>_<slot>,
-//           rarity/bg_piece_item_rarity_<r> --, set, rarity, +level, main stat, substats), the set bonuses this build
-//           reaches (piece counts against each tier). B70 (U96): equipment lives on the Deck screen only (its Equipment tab)
-//   right   nothing picked: every battle-start stat (/api/gear/stats) and its notes; a slot picked: its editor --
-//           set list (game-recommended sets starred), rarity, level, main stat, four substats and the roll tuner (U80)
+// Memory Fragments screen: 3-column PC-first view (bxui.js):
+//   left    team switcher, Equipment + Mutation icons, Build nav, unified Battle Start stats
+//   middle  six fragment slots, Recommended / Keep sets / Advanced / Enter stats toolbar, Set bonuses
+//   right   Overview when no slot is picked; Slot Editor when a slot is clicked (Set Picker popup, Rarity, +0–+5 level chips, Main stat, Substats & roll tuner)
 // Build rules only warn. The data rules stay in index.html (fragAdd / fragDel / fragUps / rollTotals / fragRolls /
 // mainVal / gearPreset / gearClear, D029 / B14 / U80).
 "use strict";
 const PIECEUI = (() => {
   const RAR = r => String(r || "legend").toLowerCase().replace(/^rarity_/, "");
-  let host = null, sel = 0, subSel = 0, txt = {}, lastStats = null, recNote = "", gst = {open: ""}, setQ = "";
+  let host = null, sel = 0, subSel = 0, txt = {}, lastStats = null, recNote = "", setQ = "", setKind = "";
+  let presetR = "legend", keepSets = true;
   let clearArmed = false, clearArmTimer = 0;
   function disarmClear(){
     clearArmed = false;
@@ -141,7 +138,7 @@ const PIECEUI = (() => {
   const recs = () => { const st = F().setting || {}; return {sets: new Set((st.sets || []).flat()), subs: st.subs || [], mains: st.mains || {}}; };
 
   async function open(board){
-    sel = 0; subSel = 0; recNote = ""; gst = {open: ""}; setQ = "";
+    sel = 0; subSel = 0; lastStats = null; recNote = ""; setQ = "";
     disarmClear();
     resetAdvManual();
     resetImp();
@@ -156,11 +153,20 @@ const PIECEUI = (() => {
   function pick(k){ if(sel === k) sel = 0; else { sel = k; subSel = 0; } log("select slot", sel); render(); }
   function setCounts(){ const cnt = {}; (member().fragments || []).forEach(f => { if(f.set) cnt[f.set] = (cnt[f.set] || 0) + 1; }); return cnt; }
 
+  const SHORT_STAT = {
+    S_ATK_INC_ADD_OUT: "ATK", S_ATK_INC_RATE_OUT: "ATK%", S_DEF_INC_ADD_OUT: "DEF", S_DEF_INC_RATE_OUT: "DEF%",
+    S_HP_INC_ADD_OUT: "HP", S_HP_INC_RATE_OUT: "HP%", S_CRI_INC_ADD: "CR", S_CRI_DMG_RATE_INC_ADD: "CD",
+    S_CHARGING_POWER_INC_ADD: "EP", S_ADDI_ATK_DMG_RATE_INC_ADD: "Extra", S_DOT_ATK_DMG_RATE_INC_ADD: "DoT",
+    S_RED_DMG_RATE_INC_ADD: "Passion", S_GREEN_DMG_RATE_INC_ADD: "Order", S_BLUE_DMG_RATE_INC_ADD: "Justice",
+    S_PURPLE_DMG_RATE_INC_ADD: "Void", S_ORANGE_DMG_RATE_INC_ADD: "Instinct",
+  };
+  const shortStat = k => SHORT_STAT[k] || statLbl(k);
+
   // ---------- left ----------
   function paintNav(){
     const el = part(".bx-navcol");
     el.innerHTML = `<div class="sx-groups">${BX.nav("gear", GEAR.i)}
-      <div class="bx-help">Click a slot to edit its fragment. <b>Recommended</b> optimizes for the deck; <b>Advanced</b> sets manual ratios & roll quality; <b>Enter stats</b> builds matching fragments from your in-game Detailed Stats screen.</div></div>`;
+      ${BX.statsBlockHtml(lastStats, "Battle start")}</div>`;
     BX.wireNav(el, "gear", GEAR.i);
   }
 
@@ -174,9 +180,9 @@ const PIECEUI = (() => {
     return `<button class="pc-slot r-${r}${on}" data-k="${k}" title="${esc(slotName(k))}: ${esc(S.name)} · ${esc(RAR_LABEL[f.rarity] || f.rarity)} +${f.level}">
       <span class="pc-ico" style="background-image:url('${img(`rarity/bg_piece_item_rarity_${r}.sct`)}')"><i style="background-image:url('${img(pieceIcon(f.set, k))}')"></i><em>+${f.level}</em></span>
       <span class="pc-st"><small>${ROMAN[k - 1]} · ${esc(slotName(k))}</small><b><i class="pc-si" style="background-image:url('${img(setIcon(f.set))}')"></i>${esc(S.name)}</b>
-        <span class="pc-main">${esc(mlab)}${(R.mains[k] || []).includes(f.main) ? " ★" : ""} <b>+${statVal(f.main, mainVal(k, f))}</b></span>
-        <span class="pc-subs">${subs.map(x => { const tot = (x.rolls || [x.value]).reduce((a, b) => a + b, 0), n = (x.rolls || [0]).length;
-          return `<span class="${R.subs.includes(x.stat) ? "rec" : ""}">${esc(statLbl(x.stat))}${n > 1 ? `<i>×${n}</i>` : ""} <b>+${statVal(x.stat, tot)}</b></span>`; }).join("") || `<span class="mut">no substats</span>`}</span></span></button>`;
+        <span class="pc-main">${esc(mlab)}${(R.mains[k] || []).includes(f.main) ? " ★" : ""} <b>+${statVal(f.main, mainVal(k, f))}</b></span></span>
+      <span class="pc-subs">${subs.map(x => { const tot = (x.rolls || [x.value]).reduce((a, b) => a + b, 0), n = (x.rolls || [0]).length;
+        return `<span class="${R.subs.includes(x.stat) ? "rec" : ""}" title="${esc(statLbl(x.stat))} +${statVal(x.stat, tot)} (${n} roll${n === 1 ? "" : "s"})">${esc(shortStat(x.stat))}${n > 1 ? `<i>×${n}</i>` : ""} <b>+${statVal(x.stat, tot)}</b></span>`; }).join("") || `<span class="mut">no substats</span>`}</span></button>`;
   }
   function setBonuses(){
     const cnt = setCounts(), ids = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
@@ -541,17 +547,32 @@ const PIECEUI = (() => {
     const advCls = (advOpen || advIsCustom()) ? " on" : "";
     const clrLbl = clearArmed ? "Confirm clear?" : "Clear all";
     const clrCls = clearArmed ? "bx-danger armed" : "bx-danger";
-    el.innerHTML = `<div class="sx-midhead"><div class="sx-htitle">Memory Fragments <small>${n} / 6 slots</small>
-        <span class="bx-hacts"><button data-act="preset" title="Optimize main stats, substats, and sets using current settings">Recommended</button>
-        <button data-act="adv" class="pc-advbtn${advCls}" title="Choose manual optimization ratios, target Crit Chance, and substat roll quality (0–100%)">${esc(advBtnLabel())}</button>
-        <button data-act="imp" class="pc-advbtn${impOpen ? " on" : ""}" title="Enter total stats from your in-game Details screen to auto-generate matching Memory Fragments">Enter stats</button>
-        <button data-act="io" title="Copy, paste, download, or import Memory Fragments (or copy from a teammate)">Import / Export</button>
-        <button data-act="clear" class="${clrCls}" ${n ? "" : "disabled"} title="${clearArmed ? "Click again to remove all fragments from this combatant" : "Remove every fragment (equipment stays -- it is set on the Deck screen)"}">${clrLbl}</button></span></div></div>
+    el.innerHTML = `<div class="sx-midhead">
+        <div class="pc-headtop">
+          <div class="sx-htitle">Memory Fragments <small>${n} / 6</small></div>
+          <span class="bx-hacts">
+            <button data-act="io" title="Copy, paste, download, or import Memory Fragments (or copy from a teammate)">Import / Export</button>
+            <button data-act="clear" class="${clrCls}" ${n ? "" : "disabled"} title="${clearArmed ? "Click again to remove all fragments from this combatant" : "Remove every fragment"}">${clrLbl}</button>
+          </span>
+        </div>
+        <div class="pc-optbar">
+          <button data-act="preset" class="bx-pri" title="Optimize main stats, substats, and sets using current settings">Recommended</button>
+          <select id="gearPresetR" class="pc-rsel" title="Rarity used by Recommended"><option value="legend"${presetR === "legend" ? " selected" : ""}>Legendary</option><option value="rare"${presetR === "rare" ? " selected" : ""}>Rare</option><option value="uncommon"${presetR === "uncommon" ? " selected" : ""}>Uncommon</option></select>
+          <label class="pc-keep" title="Keep currently equipped fragment sets when running Recommended"><input id="gearKeepSets" type="checkbox"${keepSets ? " checked" : ""}><span>Keep sets</span></label>
+          <span class="pc-optsep" aria-hidden="true"></span>
+          <button data-act="adv" class="pc-advbtn${advCls}" title="Choose manual optimization ratios, target Crit Chance, and substat roll quality (0–100%)">${esc(advBtnLabel())}</button>
+          <button data-act="imp" class="pc-advbtn${impOpen ? " on" : ""}" title="Enter total stats from your in-game Details screen to auto-generate matching Memory Fragments">Enter stats</button>
+        </div>
+      </div>
       <div class="sx-list">${advPanelHtml()}${impPanelHtml()}${(recNote && !(impOpen && impResult)) ? `<div class="bx-note" id="pcRecNote" style="margin:0 0 8px">${esc(recNote)}</div>` : ""}<div class="pc-slots">${[1, 2, 3, 4, 5, 6].map(tile).join("")}</div>
         <div class="pc-cols one"><div><div class="sx-k">Set bonuses</div>${setBonuses()}</div></div></div>`;
     el.querySelector(".sx-list").scrollTop = keep;
     for(const b of el.querySelectorAll(".pc-slot")) b.onclick = () => { disarmClear(); pick(+b.dataset.k); };
     el.querySelector('[data-act="preset"]').onclick = () => { disarmClear(); gearPreset(); };
+    const rSel = el.querySelector("#gearPresetR");
+    if(rSel) rSel.onchange = () => { presetR = rSel.value; };
+    const ksCb = el.querySelector("#gearKeepSets");
+    if(ksCb) ksCb.onchange = () => { keepSets = ksCb.checked; };
     el.querySelector('[data-act="adv"]').onclick = () => {
       disarmClear();
       advOpen = !advOpen;
@@ -594,32 +615,113 @@ const PIECEUI = (() => {
   }
   function paintStats(el){
     const s = lastStats;
-    const EX = {S_RED_DMG_RATE: "Passion Dmg", S_GREEN_DMG_RATE: "Order Dmg", S_BLUE_DMG_RATE: "Justice Dmg", S_PURPLE_DMG_RATE: "Void Dmg",
-      S_ORANGE_DMG_RATE: "Instinct Dmg", S_ADDI_ATK_DMG_RATE: "Extra Attack Dmg", S_DOT_ATK_DMG_RATE: "DoT Dmg"};
-    const rows = s ? [["ATK", s.atk], ["DEF", s.def], ["HP", s.hp], ["Shield / Heal DEF", s.def_shield], ["Crit", +s.crit.toFixed(2) + "%"],
-      ["Crit Dmg", +s.crit_dmg.toFixed(2) + "%"], ["EP Charge", +s.ep_charge.toFixed(2) + "%"]]
-      .concat(Object.entries(s.extra || {}).map(([k, v]) => [EX[k] || k, "+" + (+v.toFixed(2)) + "%"])) : [];
-    el.innerHTML = `<div class="sx-dhead"><div class="sx-crumb">${esc((BX.charOf(member()).name) || "")}</div><div class="sx-dtitle">${esc(txt.ui_stat || "Stats")}</div>
-      <div class="sx-dtags"><em>battle start</em><em>before buffs</em></div></div>
-      <div class="bx-body">${s ? `<div class="pc-stats">${rows.map(([a, b]) => `<div><span>${esc(a)}</span><b>${b}</b></div>`).join("")}</div>
-        <div class="bx-note">Set and equipment effects become statuses in the fight.</div>
-        ${(s.notes || []).filter(n => !/Memory Fragments /.test(n)).map(n => `<div class="bx-warn">${esc(n)}</div>`).join("")}${(s.unsupported || []).map(u => `<div class="bx-warn">not simulated: ${esc(u)}</div>`).join("")}`
-        : `<div class="bx-empty">…</div>`}
-        <div class="bx-note" style="margin-top:12px">Pick a slot in the middle to edit its fragment.</div></div>`;
+    const notes = s ? (s.notes || []).filter(n => !/Memory Fragments /.test(n)) : [];
+    const unsup = s ? (s.unsupported || []) : [];
+    const shRow = s && s.def_shield != null ? `<div class="bx-blk"><div class="sx-k">Derived</div><div class="bx-navstats"><span><small>Shield / Heal DEF</small><b>${esc(String(+(Number(s.def_shield) || 0).toFixed(1)))}</b></span></div></div>` : "";
+    const notesBlk = notes.length || unsup.length
+      ? `<div class="bx-blk"><div class="sx-k">Active stat effects</div>${notes.map(n => `<div class="bx-warn">${esc(n)}</div>`).join("")}${unsup.map(u => `<div class="bx-warn">not simulated: ${esc(u)}</div>`).join("")}</div>`
+      : "";
+    el.innerHTML = `<div class="bx-body"><div class="dk-ovhd"><b>Overview</b><span class="mut">Click a fragment slot to edit</span></div>
+      ${s ? `${shRow}${notesBlk}<div class="bx-note">Full Battle Start stats are shown on the left. Set bonuses and equipment effects activate in battle.</div>` : `<div class="bx-empty">…</div>`}
+      </div>`;
   }
+  function openSetPopup(){
+    const Fm = F(), m = member(), cur = fragOf(m, sel), R = recs(), cnt = setCounts();
+    let d = document.getElementById("fragSetDlg");
+    if(!d){
+      d = document.createElement("dialog");
+      d.id = "fragSetDlg";
+      d.addEventListener("click", ev => { if(ev.target === d) d.close(); });
+      d.addEventListener("close", () => {
+        if(typeof hideTip === "function") hideTip();
+        const tip = document.getElementById("tip");
+        if(tip && d.contains(tip)){
+          const gd = document.getElementById("gearDlg");
+          (gd && gd.open ? gd : document.body).appendChild(tip);
+        }
+        d.innerHTML = "";
+      });
+      document.body.appendChild(d);
+    }
+    setQ = ""; setKind = "";
+    const applySet = id => {
+      const f = fragOf(member(), sel);
+      if(f){ log("slot", sel, "set", f.set, "->", id); f.set = id; gearChanged(); }
+      else { fragAdd(sel); const nf = fragOf(member(), sel); if(nf){ nf.set = id; log("slot", sel, "new piece set", id); gearChanged(); } }
+      d.close();
+    };
+    const renderPop = (focus = false) => {
+      const q = setQ.trim().toLowerCase();
+      const list = Fm.sets.filter(S => {
+        const minP = (S.tiers && S.tiers[0] && S.tiers[0].pieces) || 2;
+        if(setKind === "4" && minP < 4) return false;
+        if(setKind === "2" && minP !== 2) return false;
+        if(!q) return true;
+        return S.name.toLowerCase().includes(q) || S.tiers.some(t => stripMarkup(t.text).toLowerCase().includes(q));
+      }).sort((a, b) => {
+        const wa = cnt[a.id] ? 0 : 1, wb = cnt[b.id] ? 0 : 1;
+        if(wa !== wb) return wa - wb;
+        const ra = R.sets.has(a.id) ? 0 : 1, rb = R.sets.has(b.id) ? 0 : 1;
+        return ra - rb;
+      });
+      const cards = list.map(S => {
+        const on = cur && cur.set === S.id, worn = cnt[S.id] || 0, rec = R.sets.has(S.id);
+        const pcs = S.tiers.map(t => `${t.pieces}pc`).join("/");
+        const sum = S.tiers.map(t => `(${t.pieces}) ${esc(stripMarkup(t.text))}`).join(" · ");
+        const tip = tipAttr([{title: `${S.name}${rec ? " ★ Recommended" : ""}`, desc: S.tiers.map(t => `<b>(${t.pieces})</b> ${t.html || CSB.richText(t.text)}`).join("<br>")}]);
+        return `<button type="button" class="fset-card${on ? " on" : ""}${worn ? " worn" : ""}" data-set="${esc(S.id)}" ${tip}>
+          <i class="fset-ic" style="background-image:url('${img(pieceIcon(S.id, sel))}')"></i>
+          <div class="fset-t">
+            <div class="fset-top"><b>${esc(S.name)}</b>${rec ? `<em class="fset-rec" title="Recommended">★</em>` : ""}<span class="fset-pc">${esc(pcs)}</span>${worn ? `<span class="fset-w">${worn} worn</span>` : ""}</div>
+            <div class="fset-desc">${sum}</div>
+          </div>
+        </button>`;
+      }).join("") || `<div class="bx-empty">Nothing matches.</div>`;
+      const grid = d.querySelector(".fset-grid");
+      if(grid){
+        grid.innerHTML = cards;
+        for(const b of grid.querySelectorAll("[data-set]")) b.onclick = () => applySet(b.dataset.set);
+        return;
+      }
+      const tip = document.getElementById("tip");
+      if(tip && d.contains(tip)) document.body.appendChild(tip);
+      d.innerHTML = `<div class="bar"><h3>Choose Set <small class="mut">· ${ROMAN[sel - 1]} ${esc(slotName(sel))}</small></h3><button type="button" class="fset-close">Close</button></div>
+        <div class="fset-fbar">
+          <input class="bx-q fset-q" type="search" autocomplete="off" spellcheck="false" placeholder="Search ${Fm.sets.length} sets by name or bonus…" value="${esc(setQ)}">
+          <div class="fset-chips">${[["", "All"], ["4", "4-piece"], ["2", "2-piece"]].map(([k, l]) => `<button type="button" class="sx-chip${setKind === k ? " on" : ""}" data-sk="${k}">${l}</button>`).join("")}</div>
+        </div>
+        <div class="fset-grid">${cards}</div>`;
+      if(tip) d.appendChild(tip);
+      d.querySelector(".fset-close").onclick = () => d.close();
+      const qi = d.querySelector(".fset-q");
+      qi.oninput = () => { setQ = qi.value; renderPop(false); };
+      qi.onkeydown = ev => {
+        if(ev.key === "Escape" && setQ){ ev.preventDefault(); ev.stopPropagation(); setQ = qi.value = ""; renderPop(false); }
+        else if(ev.key === "Enter"){ const f = d.querySelector("[data-set]"); if(f){ ev.preventDefault(); applySet(f.dataset.set); } }
+      };
+      for(const cb of d.querySelectorAll("[data-sk]")) cb.onclick = () => {
+        setKind = cb.dataset.sk;
+        for(const x of d.querySelectorAll("[data-sk]")) x.classList.toggle("on", x.dataset.sk === setKind);
+        renderPop(false);
+      };
+      for(const b of d.querySelectorAll("[data-set]")) b.onclick = () => applySet(b.dataset.set);
+      if(focus) qi.focus({preventScroll: true});
+    };
+    if(!d.open) d.showModal();
+    renderPop(true);
+  }
+
   function paintEditor(el){
-    const m = member(), Fm = F(), f = fragOf(m, sel), R = recs();
-    const head = (sub, title, tags) => `<div class="sx-dhead pc-dh"><div class="sx-crumb">${ROMAN[sel - 1]} · ${esc(slotName(sel))}</div><div class="sx-dtitle">${title}</div><div class="sx-dtags">${tags}</div>${sub}</div>`;
-    const setList = cur => { const cnt = setCounts(), q = setQ.toLowerCase();
-      return `<div class="bx-blk"><div class="sx-k">Set <small>★ = recommended by the game</small></div><input class="bx-q pc-setq" placeholder="search sets…" value="${esc(setQ)}">
-        <div class="pc-sets">${Fm.sets.filter(S => !q || S.name.toLowerCase().includes(q) || S.tiers.some(t => stripMarkup(t.text).toLowerCase().includes(q))).map(S =>
-          `<button class="pc-setb ${cur === S.id ? "on" : ""}" data-set="${S.id}" title="${esc(S.name)}\n${S.tiers.map(t => `(${t.pieces}) ${esc(stripMarkup(t.text))}`).join("\n")}">
-            <i class="pc-pi" style="background-image:url('${img(pieceIcon(S.id, sel))}')"></i><span><b>${esc(S.name)}</b><small>${S.tiers.map(t => t.pieces).join(" / ")} pieces${cnt[S.id] ? ` · ${cnt[S.id]} worn` : ""}</small></span>${R.sets.has(S.id) ? `<em class="rec">★</em>` : ""}</button>`).join("")}</div></div>`; };
+    const m = member(), Fm = F(), f = fragOf(m, sel), R = recs(), cnt = setCounts();
+    const head = (sub, title, tags) => `<div class="sx-dhead pc-dh"><div class="sx-crumb"><span>${ROMAN[sel - 1]} · ${esc(slotName(sel))}</span><button type="button" class="pc-statback" data-act="back-stats" title="Return to Overview">‹ Overview</button></div><div class="sx-dtitle">${title}</div><div class="sx-dtags">${tags}</div>${sub}</div>`;
     if(!f){
       el.innerHTML = head("", "Empty slot", `<em>main stat: ${Fm.mains[sel].map(o => esc(o.label)).join(" / ")}</em>`)
-        + `<div class="bx-body"><div class="bx-acts"><button data-act="add" class="bx-pri">Add a fragment</button><span class="bx-note">or pick its set below</span></div>${setList("")}</div>`;
+        + `<div class="bx-body"><div class="bx-acts"><button data-act="add" class="bx-pri">Add fragment</button><button data-act="pick-set">Choose set…</button></div>
+          <div class="bx-note">Add a fragment or pick a set directly to equip this slot.</div></div>`;
       el.querySelector('[data-act="add"]').onclick = () => fragAdd(sel);
-      wireSets(el, null); return;
+      el.querySelector('[data-act="pick-set"]').onclick = () => openSetPopup();
+      const bs0 = el.querySelector('[data-act="back-stats"]'); if(bs0) bs0.onclick = () => { sel = 0; render(); };
+      return;
     }
     const S = setOf(f.set) || {name: f.set, tiers: []}, r = RAR(f.rarity), mx = maxLv(f.rarity);
     const u = fragUps(f), subs = (f.subs || []).filter(x => x.stat), used = [f.main].concat(subs.map(x => x.stat));
@@ -631,35 +733,32 @@ const PIECEUI = (() => {
       if(canNew) return `<div class="pc-sub new"><select class="pc-subsel" data-j="${j}" title="Add a substat"><option value="">+ add a substat…</option>${Fm.subs.filter(o => !used.includes(o.stat)).map(o => `<option value="${esc(o.stat)}">${esc(o.label + (R.subs.includes(o.stat) ? " ★" : ""))}</option>`).join("")}</select></div>`;
       const need = Math.max(1, j - u.start + 1);
       return `<div class="pc-sub lock"><span>${esc((txt.ui_piece_reinforce_option || "Unlock upon upgrading {0}").replace("{0}", "+" + need))}</span></div>`; }).join("");
+    const wornN = cnt[f.set] || 0;
+    const setBtn = `<button type="button" class="pc-setpick" data-act="pick-set" title="Click to change fragment set">
+      <i class="pc-pi" style="background-image:url('${img(pieceIcon(f.set, sel))}')"></i>
+      <span><b>${esc(S.name)}</b><small>${S.tiers.map(t => t.pieces + "pc").join(" / ")}${wornN ? ` · ${wornN} worn` : ""}${R.sets.has(f.set) ? " · ★" : ""}</small></span>
+      <em>Change…</em></button>`;
     el.innerHTML = head(`<i class="pc-big" style="background-image:url('${img(`rarity/bg_piece_item_rarity_${r}.sct`)}')"><i style="background-image:url('${img(pieceIcon(f.set, sel))}')"></i></i>`,
         esc(S.name), `<em>${esc(RAR_LABEL[f.rarity] || f.rarity)}</em><em>+${f.level} / ${mx}</em>`)
       + `<div class="bx-body">
+        <div class="bx-blk"><div class="sx-k">Set</div>${setBtn}</div>
         <div class="bx-blk pc-row2"><div><div class="sx-k">Rarity</div><div class="sx-dchips pc-rar">${Fm.rarities.map(x => `<button class="sx-chip ${x.id === f.rarity ? "on" : ""}" data-r="${esc(x.id)}">${esc(RAR_LABEL[x.id] || x.id)}</button>`).join("")}</div></div>
-          <div><div class="sx-k">Level</div><div class="pc-lv"></div></div></div>
+          <div><div class="sx-k">Level</div><div class="sx-dchips pc-lvchips">${Array.from({length: mx + 1}, (_, lv) => `<button type="button" class="sx-chip${lv === f.level ? " on" : ""}" data-lv="${lv}" title="Upgrade level +${lv}">+${lv}</button>`).join("")}</div></div></div>
         <div class="bx-blk"><div class="sx-k">Main stat <small>${(R.mains[sel] || []).length ? "★ = recommended" : ""}</small></div>
           <div class="sx-dchips pc-mains">${Fm.mains[sel].map(o => `<button class="sx-chip ${o.stat === f.main ? "on" : ""}" data-m="${esc(o.stat)}">${esc(o.label)}${(R.mains[sel] || []).includes(o.stat) ? " ★" : ""}</button>`).join("")}</div>
           <div class="pc-mainv">${esc((Fm.mains[sel].find(o => o.stat === f.main) || {}).label || statLbl(f.main))} <b>+${statVal(f.main, mainVal(sel, f))}</b></div></div>
         <div class="bx-blk"><div class="sx-k">Substats <small>upgrades used ${u.used} / ${f.level}${u.left > 0 ? ` · <span class="pc-left">${u.left} left: ${u.n < 4 ? "add a substat" : "add a roll"}</span>` : ""}</small></div>${subRows}<div class="pc-tune"></div></div>
-        ${setList(f.set)}
         <div class="bx-acts"><button data-act="del" class="bx-danger" title="Remove this slot's fragment">Remove fragment</button></div></div>`;
-    el.querySelector(".pc-lv").appendChild(BX.stepper(f.level, 0, mx, v => change(f, "level", v), `Upgrade level (0–${mx})`));
-    const rg = document.createElement("input"); rg.type = "range"; rg.min = 0; rg.max = mx; rg.value = f.level; rg.className = "pc-lvr"; rg.title = "Upgrade level";
-    rg.onchange = () => change(f, "level", +rg.value); el.querySelector(".pc-lv").appendChild(rg);
+    for(const b of el.querySelectorAll("[data-lv]")) b.onclick = () => change(f, "level", +b.dataset.lv);
     for(const b of el.querySelectorAll("[data-r]")) b.onclick = () => change(f, "rarity", b.dataset.r);
     for(const b of el.querySelectorAll("[data-m]")) b.onclick = () => change(f, "main", b.dataset.m);
     for(const s of el.querySelectorAll(".pc-subsel")) { s.onclick = ev => ev.stopPropagation(); s.onchange = () => { const j = +s.dataset.j, v = s.value;
       if(!v && j >= subs.length) return; if(v && j >= subs.length) subSel = j; subChange(f, j, v); }; }
     for(const r2 of el.querySelectorAll(".pc-sub[data-j]")) r2.onclick = () => { subSel = +r2.dataset.j; render(); };
+    el.querySelector('[data-act="pick-set"]').onclick = () => openSetPopup();
     el.querySelector('[data-act="del"]').onclick = () => fragDel(sel);
-    wireSets(el, f);
+    const bs = el.querySelector('[data-act="back-stats"]'); if(bs) bs.onclick = () => { sel = 0; render(); };
     paintTuner(el.querySelector(".pc-tune"), f, subs[subSel], u);
-  }
-  function wireSets(el, f){
-    const q = el.querySelector(".pc-setq");
-    if(q) q.oninput = () => { setQ = q.value; const pos = q.selectionStart; render(); const n = part(".pc-setq"); if(n){ n.focus(); n.setSelectionRange(pos, pos); } };
-    for(const b of el.querySelectorAll(".pc-setb")) b.onclick = () => { const id = b.dataset.set, cur = fragOf(member(), sel);
-      if(cur){ log("slot", sel, "set", cur.set, "->", id); cur.set = id; gearChanged(); }
-      else { fragAdd(sel); const nf = fragOf(member(), sel); if(nf){ nf.set = id; log("slot", sel, "new piece set", id); gearChanged(); } } };
   }
   // the selected substat's total (input + −/+ + slider over the totals the game's roll values make, U80) and rolls
   function paintTuner(box, f, x, u){
@@ -714,7 +813,7 @@ const PIECEUI = (() => {
     (member().fragments || []).forEach(fragRolls);
     paintNav(); paintMid(); paintDet();
   }
-  function stats(s){ lastStats = s; if(host && host.querySelector(".sx-det") && !sel) paintDet(); }
+  function stats(s){ lastStats = s; if(host && host.querySelector(".bx-navcol")) paintNav(); if(host && host.querySelector(".sx-det") && !sel) paintDet(); }
   function setRecNote(s, prof){
     recNote = s || "";
     if(prof && prof.auto_summary) advAutoSummary = prof.auto_summary;

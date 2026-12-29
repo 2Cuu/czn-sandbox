@@ -5,6 +5,7 @@ const CMP_HIST_MAX = 25;
 const CMP_PREVIEW_LIMIT = 5;
 const _cmpVmLabel = () => window.__cznLiveBuild ? `Build ${window.__cznLiveBuild} VM` : "live VM";
 const CMP_EDIT_SVG = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3 7.7-7.5Z"/></svg>`;
+const CMP_WARN_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.9 14.5 13.3a.8.8 0 0 1-.7 1.2H2.2a.8.8 0 0 1-.7-1.2L8 1.9Z"/><line x1="8" y1="6.1" x2="8" y2="9.6"/><circle cx="8" cy="11.9" r=".55" fill="currentColor"/></svg>`;
 
 // Replay JSON import delegates to the unified Import/Export dialog (zero browser popups).
 function importReplay(){ if(typeof openReplayIO === "function") openReplayIO("import"); }
@@ -401,6 +402,45 @@ function _cmpActiveBaseline(curRotKey){
   return (CMP.lastBase?.rotKey === curRotKey && CMP.lastBase.data) || CMP.baselines[curRotKey] || _cmpBaseOf(CMP.entries[0]) || null;
 }
 
+const _cmpDivKey = d => `${d.index ?? d.step ?? ""}|${d.reason || d.error || ""}`;
+const _cmpAlignBits = d => {
+  if(!d || !(d.orig_total > 0) || !d.alignment || d.alignment.mode === "exact") return null;
+  const bits = [`${d.orig_matched ?? d.actions_run}/${d.orig_total} recorded actions matched`];
+  if(d.deferred > 0) bits.push(`${d.deferred} reordered`);
+  if(d.filler_plays > 0) bits.push(`${d.filler_plays} filler play${d.filler_plays === 1 ? "" : "s"}`);
+  if(d.synth_ends > 0) bits.push(`${d.synth_ends} turn${d.synth_ends === 1 ? "" : "s"} synced`);
+  const m = d.alignment.mode;
+  return {mode: m[0].toUpperCase() + m.slice(1), conf: d.alignment.confidence || "", bits, summary: `${m[0].toUpperCase() + m.slice(1)} (${d.orig_matched ?? d.actions_run}/${d.orig_total})`};
+};
+function _cmpInexactInfo(entry, refData, refName){
+  const isBase = entry === "__base__", varData = isBase ? refData : entry?.variant;
+  if(!varData) return null;
+  const divs = isBase ? [] : (entry.divergences || []), bDivs = isBase ? (refData?.divergences || []) : (entry.baseline_divergences || []);
+  const bKeys = new Set(bDivs.map(_cmpDivKey));
+  const varOnlyDivs = divs.filter(d => !bKeys.has(_cmpDivKey(d)));
+  const sharedDivs = isBase ? bDivs : divs.filter(d => bKeys.has(_cmpDivKey(d)));
+  const vAl = _cmpAlignBits(varData);
+  const rAl = !isBase ? _cmpAlignBits(refData) : null;
+  const critMode = isBase ? (CMP.lastBase?.critMode || _cmpCritMode()) : entry.critMode;
+  const infHp = isBase ? !!(CMP.lastBase?.infiniteHp) : !!entry.infiniteHp;
+  const delta = refData ? (Number(varData.total_damage || 0) - Number(refData.total_damage || 0)) : 0;
+  const clipped = !isBase && refData && critMode === "expected" && !infHp && delta < -0.05
+    && (varData.non_crit_damage ?? 0) >= (refData.non_crit_damage ?? 0)
+    && (varData.all_crit_damage ?? 0) >= (refData.all_crit_damage ?? 0)
+    && (refData.result === "win" || varData.result === "win");
+  if(!vAl && !rAl && !varOnlyDivs.length && !clipped) return {exact: true, varOnlyDivs, sharedDivs};
+  const reasons = [];
+  if(vAl) reasons.push(`${vAl.mode} replay (${vAl.conf} confidence): ${vAl.bits.join(" · ")}`);
+  if(rAl) reasons.push(`${refName || "Reference"} was also non-exact: ${rAl.mode.toLowerCase()} (${rAl.bits[0]})`);
+  if(varOnlyDivs.length && !vAl) reasons.push(`${varOnlyDivs.length} recorded action${varOnlyDivs.length === 1 ? "" : "s"} diverged in this variant`);
+  if(clipped) reasons.push("Earlier crit kill clipped overkill — enable Inf HP to compare full rotation damage.");
+  const headTag = vAl ? vAl.summary : (varOnlyDivs.length ? `${varOnlyDivs.length} diverged` : (clipped ? "overkill clipped" : `${refName || "Ref"} ${rAl.summary}`));
+  return {
+    exact: false, headTag, reasons, varOnlyDivs, sharedDivs,
+    shortTip: `Not an exact replay (${headTag}): ${reasons.join(" · ")}`,
+  };
+}
+
 function _renderCompareDetail(entry, refData, refName){
   const isBaseView = entry === "__base__", baseData = refData, varData = isBaseView ? baseData : entry.variant;
   if(!varData || !baseData) return "";
@@ -429,29 +469,25 @@ function _renderCompareDetail(entry, refData, refName){
     `<div class="cmp-cr"><span class="cn" title="${esc(name)}">${esc(name)}</span><span class="cv">${_cmpFmtNum(d.base)} → ${_cmpFmtNum(d.variant)}</span>${_cmpFmtDelta(d.delta, d.delta_pct, d.base <= 1e-4 && d.variant > 1e-4)}</div>`
   ).join("")}</div></details>` : "";
 
-  const divs = isBaseView ? [] : (entry.divergences || []), bDivs = isBaseView ? (baseData.divergences || []) : (entry.baseline_divergences || []);
-  const divKey = d => `${d.index ?? d.step ?? ""}|${d.reason || d.error || ""}`, bKeys = new Set(bDivs.map(divKey));
-  const varOnlyDivs = divs.filter(d => !bKeys.has(divKey(d))), sharedDivs = isBaseView ? bDivs : divs.filter(d => bKeys.has(divKey(d)));
+  const inex = _cmpInexactInfo(entry, baseData, refName) || {exact: true, varOnlyDivs: [], sharedDivs: []};
   const divFmt = d => (d.step === 0 || d.action === "start_pick") ? (d.reason || "Start-of-battle choice auto-picked") : `Step #${d.step ?? (d.index != null ? d.index + 1 : "?")}: ${d.reason || d.error || "action skipped"}`;
   const renderDivBox = (list, label, cls) => !list.length ? "" : (list.length === 1
     ? `<div class="${cls}">1 ${label} — ${esc(divFmt(list[0]))}</div>`
     : `<details class="${cls} cmp-divs"><summary>${list.length} ${label} (${esc(divFmt(list[0]))})</summary><ul>${list.map(d => `<li>${esc(divFmt(d))}</li>`).join("")}</ul></details>`);
 
+  let inexactBanner = "";
+  if(!inex.exact){
+    const divDetail = inex.varOnlyDivs.length === 1
+      ? `<div class="cmp-inexact-sub">${esc(divFmt(inex.varOnlyDivs[0]))}</div>`
+      : (inex.varOnlyDivs.length > 1
+        ? `<details class="cmp-divs cmp-inexact-sub"><summary>${inex.varOnlyDivs.length} diverged actions (${esc(divFmt(inex.varOnlyDivs[0]))})</summary><ul>${inex.varOnlyDivs.map(d => `<li>${esc(divFmt(d))}</li>`).join("")}</ul></details>`
+        : "");
+    inexactBanner = `<div class="cmp-warn cmp-inexact" role="alert"><div class="cmp-inexact-h">${CMP_WARN_SVG}<b>Comparison not 100% exact</b><span>${esc(inex.headTag)}</span></div>`
+      + inex.reasons.map(r => `<div class="cmp-inexact-r">${esc(r)}</div>`).join("") + divDetail + `</div>`;
+  }
   const extraHints = isBaseView ? [] : [...(entry.extraHints || [])];
-  if(!isBaseView && critMode === "expected" && !infHp && delta < -0.05 && (varData.non_crit_damage ?? 0) >= (baseData.non_crit_damage ?? 0) && (varData.all_crit_damage ?? 0) >= (baseData.all_crit_damage ?? 0) && (baseData.result === "win" || varData.result === "win")){
-    extraHints.push("Both non-crit and all-crit rose, but an earlier crit kill clipped overkill — enable Inf HP to compare full rotation damage.");
-  }
-  if(!isBaseView && varData.orig_total > 0 && varData.alignment && varData.alignment.mode !== "exact"){
-    const bits = [`${varData.orig_matched ?? varData.actions_run}/${varData.orig_total} recorded actions matched`];
-    if(varData.deferred > 0) bits.push(`${varData.deferred} reordered`);
-    if(varData.filler_plays > 0) bits.push(`${varData.filler_plays} filler play${varData.filler_plays === 1 ? "" : "s"}`);
-    if(varData.synth_ends > 0) bits.push(`${varData.synth_ends} turn${varData.synth_ends === 1 ? "" : "s"} synced`);
-    const m = varData.alignment.mode;
-    extraHints.unshift(`${m[0].toUpperCase() + m.slice(1)} replay (${varData.alignment.confidence} confidence): ${bits.join(" · ")}`);
-  }
-  const divHtml = renderDivBox(varOnlyDivs, `action${varOnlyDivs.length === 1 ? "" : "s"} diverged in variant`, "cmp-warn")
-    + renderDivBox(sharedDivs, infHp ? "shared replay difference(s) (e.g. Inf HP skipped a wave)" : "shared replay difference(s)", "cmp-note")
-    + extraHints.map(h => `<div class="cmp-note">${esc(h)}</div>`).join("");
+  const divHtml = renderDivBox(inex.sharedDivs, infHp ? "shared replay difference(s) (e.g. Inf HP skipped a wave)" : "shared replay difference(s)", "cmp-note")
+    + extraHints.map(h => `<div class="cmp-warn">${esc(h)}</div>`).join("");
 
   let critNote = "";
   if(critMode === "expected" && baseData.member_crit_rates && varData.member_crit_rates){
@@ -472,7 +508,7 @@ function _renderCompareDetail(entry, refData, refName){
       <div class="kpi-cell"><div class="kl">${esc(refName || "Baseline")}</div><div class="kv">${_cmpFmtNum(bTot)}</div></div>
       <div class="kpi-cell"><div class="kl">${isBaseView ? "Baseline" : "Selected"}</div><div class="kv">${_cmpFmtNum(vTot)}</div></div>
       <div class="kpi-cell is-delta ${dCls}"><div class="kl">Delta</div><div class="kv">${delta > 0.05 ? "+" : ""}${deltaStr}</div><div class="ks">${pctStr}</div></div>
-    </div>${rangeNote}${divHtml}${memHtml}${cardHtml}</div>`;
+    </div>${inexactBanner}${rangeNote}${divHtml}${memHtml}${cardHtml}</div>`;
 }
 
 function renderComparePanel(){
@@ -494,10 +530,13 @@ function renderComparePanel(){
       const dmg = Number(isBase ? baseData?.total_damage : rowObj.variant?.total_damage) || 0;
       const isSel = CMP.selectedId === id, isRef = !isOld && (refEntry ? refEntry.id : "__base__") === id;
       const lbl = isBase ? "Baseline (current fight)" : (rowObj.customLabel || rowObj.label);
+      const rowRef = isBase ? baseData : (!isOld && refEntry ? refEntry.variant : _cmpBaseOf(rowObj));
+      const rowInex = _cmpInexactInfo(rowObj, rowRef, !isOld && refEntry ? (refEntry.customLabel || refEntry.label) : "Baseline");
+      const warnIcon = rowInex && !rowInex.exact ? `<span class="cmp-approx" title="${esc(rowInex.shortTip)}">${CMP_WARN_SVG}</span>` : "";
       const deltaCell = isRef ? `<span class="cmp-ref-pill">REF</span>` : (isOld ? `<span class="cmp-old-pill" title="Recorded on an earlier rotation or Crit/Inf HP setting">old</span>` : _cmpFmtPctOnly(refDmg, dmg));
       const labelHtml = (!isBase && CMP.renamingId === id)
         ? `<input class="cmp-ren-in" data-id="${esc(id)}" value="${esc(lbl)}" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){event.preventDefault();commitRenameCompare('${esc(id)}',this.value);}else if(event.key==='Escape'){CMP.renamingId=null;renderComparePanel();}" onblur="commitRenameCompare('${esc(id)}',this.value)">`
-        : `<span class="cmp-hnm" title="${esc(lbl)}" ${isBase ? "" : `ondblclick="event.stopPropagation();startRenameCompare('${esc(id)}')"`}>${esc(lbl)}</span>`;
+        : `<span class="cmp-hnm" title="${esc(lbl)}" ${isBase ? "" : `ondblclick="event.stopPropagation();startRenameCompare('${esc(id)}')"`}>${warnIcon}${esc(lbl)}</span>`;
       return `<div class="cmp-hrow${isSel ? " on" : ""}${isRef ? " is-ref" : ""}${isOld ? " is-old" : ""}" onclick="selectCompareEntry('${esc(id)}')">
         <span class="cmp-hbar" style="width:${Math.min(100, dmg / maxDmg * 100).toFixed(1)}%"></span>
         <span class="cmp-hrk">${esc(rankLabel)}</span>${labelHtml}<span class="cmp-hdmg">${_cmpFmtNum(dmg)}</span><span class="cmp-hdel">${deltaCell}</span>
@@ -557,12 +596,17 @@ function _renderSubstatCard(j){
   const shown = active.length ? active : list, topDelta = Math.max(0.001, ...shown.map(x => Math.max(0, Number(x.delta) || 0)));
   const rows = shown.map((x, idx) => {
     const d = Number(x.delta) || 0, rel = d > 0 && topDelta > 0.01 ? Math.round(d / topDelta * 100) : 0;
+    const wi = x.inexact ? `<span class="cmp-approx" title="This substat roll did not replay 100% identically to baseline">${CMP_WARN_SVG}</span>` : "";
     return `<div class="cmp-subr ${idx === 0 && d > 0 ? "is-best" : ""}"><span class="cmp-bar" style="width:${d > 0 ? Math.min(100, d / topDelta * 100).toFixed(1) : "0"}%"></span>`
-      + `<span class="sr-rk">${idx + 1}</span><span class="sr-nm">${esc(x.label)}</span><span class="sr-rel">${d > 0 ? `${rel}%` : "—"}</span>${_cmpFmtDelta(d, x.delta_pct)}</div>`;
+      + `<span class="sr-rk">${idx + 1}</span><span class="sr-nm">${wi}${esc(x.label)}</span><span class="sr-rel">${d > 0 ? `${rel}%` : "—"}</span>${_cmpFmtDelta(d, x.delta_pct)}</div>`;
   }).join("");
+  const inexRolls = Array.isArray(j.inexact_rolls) ? j.inexact_rolls : [];
+  const subWarn = (j.baseline_inexact || inexRolls.length)
+    ? `<div class="cmp-warn cmp-inexact" role="alert"><div class="cmp-inexact-h">${CMP_WARN_SVG}<b>Not 100% exact</b></div><div class="cmp-inexact-r">${esc([j.baseline_inexact ? "Baseline replay was approximate" : "", inexRolls.length ? `Replay diverged on: ${inexRolls.join(", ")}` : ""].filter(Boolean).join(" · "))}</div></div>`
+    : "";
   return `<div class="cmp-card"><div class="cmp-tags" style="align-items:center"><span>${esc(j.member_name)} · +1 Substat Roll</span><span>${esc(CMP_MODE_LABEL[j.crit_mode] || j.crit_mode)}</span><span>Base ${_cmpFmtNum(j.baseline_damage)}</span>`
     + `<button type="button" class="cmp-ic" style="margin-left:auto" onclick="CMP.lastSubstat=null;renderComparePanel()" title="Close substat ranking">×</button></div>`
-    + `<div class="cmp-sublist">${rows}</div>${inert.length ? `<div class="cmp-note">No effect on this rotation: ${esc(inert.map(x => x.label).join(" · "))}</div>` : ""}`
+    + `${subWarn}<div class="cmp-sublist">${rows}</div>${inert.length ? `<div class="cmp-note">No effect on this rotation: ${esc(inert.map(x => x.label).join(" · "))}</div>` : ""}`
     + `<div class="cmp-note">Each row adds +1 Legendary max Memory Fragment roll; % compares against the top gain (100%).</div></div>`;
 }
 
@@ -733,11 +777,15 @@ function openCompareMatrix(){
   const bodyRows = mx.rows.map(r => {
     const d = r.data || {}, tot = Number(d.total_damage || 0);
     const deltaHtml = r.isRef ? `<span class="cmp-ref-pill">REF</span>` : _cmpFmtDelta(tot - mx.refDmg, mx.refDmg > 0 ? (tot - mx.refDmg) / mx.refDmg * 100 : 0, mx.refDmg <= 1e-4 && tot > 1e-4);
+    const alignTxt = _cmpAlignTxt(d);
+    const alignCell = alignTxt !== "Exact"
+      ? `<span class="cmp-mx-warn" title="Replay did not match 100% of recorded actions — comparison is approximate">${CMP_WARN_SVG} ${esc(alignTxt)}</span>`
+      : esc(alignTxt);
     return `<tr class="${r.isBase ? "is-base" : ""}${r.isRef ? " is-ref" : ""}${tot > 0 && Math.abs(tot - bestDmg) < 0.05 ? " is-best" : ""}">`
       + `<td class="mono">${esc(r.rank)}</td><td>${esc(r.label)}</td><td class="n"><b>${_cmpFmtNum(tot)}</b></td><td class="n">${deltaHtml}</td>`
       + (mx.showCritRange ? `<td class="n">${_cmpFmtNum(d.non_crit_damage)}</td><td class="n">${_cmpFmtNum(d.all_crit_damage)}</td>` : "")
       + mx.memNames.map(nm => `<td class="n">${_cmpFmtNum(d.by_member?.[nm] || 0)}</td>`).join("")
-      + `<td class="n">${d.kill_turn ? `T${d.kill_turn}` : "—"}</td><td>${esc(_cmpAlignTxt(d))}</td></tr>`;
+      + `<td class="n">${d.kill_turn ? `T${d.kill_turn}` : "—"}</td><td>${alignCell}</td></tr>`;
   }).join("");
   body.innerHTML = `<table class="cmp-mx-tbl"><thead><tr>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>`;
   if(!dlg.open) dlg.showModal();

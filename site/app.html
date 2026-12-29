@@ -1,40 +1,40 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.3.8">
+<meta name="czn-build" content="0.4.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.3.8"></script><script src="relay.js?v=0.3.8"></script>
+<script src="browser-setup.js?v=0.4.0"></script><script src="relay.js?v=0.4.0"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.3.8"></script>
-<script src="static/fx.js?v=0.3.8"></script>
-<script src="static/audio.js?v=0.3.8"></script>
-<script src="static/csbui.js?v=0.3.8"></script>
-<script src="static/hand.js?v=0.3.8"></script>
-<script src="static/linkfx.js?v=0.3.8"></script>
-<script src="static/ghud.js?v=0.3.8"></script>
-<script src="static/bxui.js?v=0.3.8"></script>
-<script src="static/teamui.js?v=0.3.8"></script>
-<script src="static/pieceui.js?v=0.3.8"></script>
-<script src="static/potui.js?v=0.3.8"></script>
-<script src="static/deckui.js?v=0.3.8"></script>
-<script src="static/pickui.js?v=0.3.8"></script>
-<script src="static/mobhud.js?v=0.3.8"></script>
-<script src="static/stageui.js?v=0.3.8"></script>
-<script src="static/compare.js?v=0.3.8"></script>
-<script src="static/labui.js?v=0.3.8"></script>
-<script src="static/stage_gl.js?v=0.3.8"></script>
-<script src="static/stage_scene.js?v=0.3.8"></script>
+<script src="static/postfx.js?v=0.4.0"></script>
+<script src="static/fx.js?v=0.4.0"></script>
+<script src="static/audio.js?v=0.4.0"></script>
+<script src="static/csbui.js?v=0.4.0"></script>
+<script src="static/hand.js?v=0.4.0"></script>
+<script src="static/linkfx.js?v=0.4.0"></script>
+<script src="static/ghud.js?v=0.4.0"></script>
+<script src="static/bxui.js?v=0.4.0"></script>
+<script src="static/teamui.js?v=0.4.0"></script>
+<script src="static/pieceui.js?v=0.4.0"></script>
+<script src="static/potui.js?v=0.4.0"></script>
+<script src="static/deckui.js?v=0.4.0"></script>
+<script src="static/pickui.js?v=0.4.0"></script>
+<script src="static/mobhud.js?v=0.4.0"></script>
+<script src="static/stageui.js?v=0.4.0"></script>
+<script src="static/compare.js?v=0.4.0"></script>
+<script src="static/labui.js?v=0.4.0"></script>
+<script src="static/stage_gl.js?v=0.4.0"></script>
+<script src="static/stage_scene.js?v=0.4.0"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.3.8">
+<link rel="stylesheet" href="static/app.css?v=0.4.0">
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="brand"><span class="zmark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/></svg></span><span>C<span class="z-acc">Z</span>N</span><span class="bsep" aria-hidden="true">/</span><span class="bsub" id="czn-vm-badge" title="CZN Sandbox · Build 230">SANDBOX · 230</span></div>
+    <div class="brand"><span class="zmark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#f0f2f6" stroke-width="1.5"/><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" stroke="#f2741f" stroke-width="1.8"/></svg></span><span>C<span class="z-acc">Z</span>N</span><span class="bsep" aria-hidden="true">/</span><span class="bsub" id="czn-vm-badge" title="CZN Sandbox · Build 234">SANDBOX · 234</span></div>
     <span class="hsep" aria-hidden="true"></span>
     <button id="stageBtn" class="stage-btn" onclick="openStages()" title="Choose the stage: Battle Missions (Normal / Hard / Abyss), Story fights (Main / Characters / Events), Simulation, or a Custom Fight"><span class="sdot" aria-hidden="true"></span><span id="stageName">—</span><span class="schev" aria-hidden="true">▾</span></button>
     <select id="node" hidden onchange="stageLabel()"></select>
@@ -97,7 +97,7 @@
       <button class="on" data-t="team" title="Edit team, levels, partners, decks, fragments, and potentials">Team</button>
       <button data-t="totals" title="Total damage, DPS breakdown by character, card, and turn">Damage</button>
       <button data-t="compare" title="Replay your recorded rotation with variant builds or rank +1 substat rolls">Compare</button>
-      <button id="statsTabBtn" data-t="stats" title="Live Build 230 stats for party, combatants, and enemies">Stats</button>
+      <button id="statsTabBtn" data-t="stats" title="Live Build 234 stats for party, combatants, and enemies">Stats</button>
       <button data-t="log" title="Step-by-step combat log with expandable native hit details">Log</button>
       <button data-t="lab" title="Battle options, give cards, AP/EP/Stress, enemy & status overrides">Lab</button>
     </div>
@@ -109,10 +109,8 @@
       <div class="team-foot-wrap">
         <div class="team-foot">
           <button class="primary" onclick="newBattle()" title="Start a new battle with this team">Apply &amp; Start</button>
-          <button onclick="setupExport()" title="Copy or download the whole setup: team, levels, partners, decks and epiphanies, fragments, gear, potentials, stage, seed and options">Export</button>
-          <button onclick="setupImportOpen()" title="Load a setup code or file (also accepts the Lab replay text)">Import</button>
+          <button onclick="openSetupIO()" title="Copy, download, or load a setup code, cznmetadecks code, JSON, or replay">Import / Export</button>
         </div>
-        <div class="team-saved"><span id="setupSaved" title="The last used setup is kept in this browser and loaded when you open the app">auto-saved in this browser</span></div>
       </div>
     </div>
     <div class="tab" id="t-totals"></div>
@@ -316,11 +314,8 @@
   </aside>
 </div>
 <dialog id="setup"></dialog>
-<dialog id="ioDlg" style="width:min(720px,95vw)" onclick="if(event.target===this)this.close()"><div class="bar" style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0" id="setupDlgTitle">Setup</h3><button class="primary" onclick="ioDlg.close()">Close</button></div>
-  <div class="mut" style="font-size:11px;margin:4px 0" id="setupDlgSub"></div>
-  <div id="ioExtra" hidden></div>
-  <textarea id="setupText" spellcheck="false" style="width:100%;height:150px;font-family:monospace;font-size:11px"></textarea>
-  <div class="row" style="gap:6px;margin-top:4px" id="setupDlgBtns"></div><div id="ioMsg" style="font-size:11px;margin-top:4px"></div></dialog>
+<dialog id="ioDlg" onclick="if(event.target===this)this.close()"><div class="bar"><h3 id="ioTitle">Import / Export</h3><button type="button" onclick="ioDlg.close()">Close</button></div>
+  <div id="ioBody" class="io-body"></div><div id="ioMsg" class="io-msg"></div></dialog>
 <dialog id="cmpMatrixDlg" onclick="if(event.target===this)this.close()">
   <div class="bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
     <h3 style="margin:0" id="cmpMatrixTitle">Compare Matrix</h3>
@@ -337,7 +332,7 @@
   <div class="pick-btns"><button id="pickCancelBtn" onclick="pickCancel()">Cancel</button> <button class="primary" id="pickOk" onclick="pickConfirm()">Confirm</button></div></div>
   <div class="opts" id="pickOpts"></div></dialog>
 <dialog id="bld"><div class="bar" style="display:flex;justify-content:space-between;align-items:center">
-  <h3 id="bldTitle" style="margin:0">Deck</h3><div><button onclick="openCode()" title="Copy or load an in-game Deck Code or cznmetadecks.com code">Deck Code…</button> <button onclick="bldReset()">Base deck</button> <button class="primary" onclick="bld.close()">Done</button></div></div>
+  <h3 id="bldTitle" style="margin:0">Deck</h3><div><button onclick="openCode()" title="Copy or load an in-game Deck Code or cznmetadecks.com code">Deck Code…</button> <button id="bldResetBtn" onclick="bldReset()" title="Reset this combatant's deck back to their base cards (2 clicks)">Base deck</button> <button class="primary" onclick="bld.close()">Done</button></div></div>
   <div id="bldBody"><div id="deckBoard" class="sx bx">Loading…</div></div></dialog>
 <dialog id="stageDlg"><div class="bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
   <h3 style="margin:0">Stage select</h3><div style="display:flex;gap:8px;align-items:center">
@@ -346,9 +341,6 @@
   <div><div id="stageBoard" class="sx">Loading…</div></div></dialog>
 <dialog id="gearDlg"><div class="bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
   <h3 id="gearTitle" style="margin:0">Memory Fragments</h3><div style="display:flex;gap:8px;align-items:center"><span id="gearWarn" class="warn"></span>
-  <label class="mut" style="font-size:11px" title="Rarity used by the Recommended optimizer button">Recommended:
-  <select id="gearPresetR"><option value="legend">Legendary</option><option value="rare">Rare</option><option value="uncommon">Uncommon</option></select></label>
-  <label class="mut" style="font-size:11px;display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="Keep currently equipped fragment sets when running Recommended"><input id="gearKeepSets" type="checkbox"> Keep sets</label>
   <button class="primary" onclick="gearDlg.close()">Done</button></div></div>
   <div id="gearBody"><div id="pieceBoard" class="sx bx">Loading…</div></div></dialog>
 <dialog id="potDlg"><div class="bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -356,18 +348,6 @@
   <button class="primary" onclick="potDlg.close()">Done</button></div></div>
   <div id="potBody"><div id="potBoard" class="sx bx">Loading…</div></div></dialog>
 <dialog id="epiDlg"></dialog>
-<dialog id="codeDlg" style="width:min(720px,95vw)" onclick="if(event.target===this)this.close()"><div class="bar" style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Deck Code</h3><button class="primary" onclick="codeDlg.close()">Close</button></div>
-  <p class="mut" style="font-size:11px;margin:4px 0">Supports official in-game Build Preset codes and <b>cznmetadecks.com</b> share codes (<code>1.…</code>, including equipment &amp; multi-character teams).</p>
-  <h4 style="margin:8px 0 4px">Export</h4>
-  <div class="code-tabs" id="codeFmtTabs">
-    <button type="button" class="sx-chip on" data-fmt="ingame" onclick="refreshCodeOut('ingame')">In-game Deck Code</button>
-    <button type="button" class="sx-chip" data-fmt="meta_slot" onclick="refreshCodeOut('meta_slot')">cznmetadecks (this deck)</button>
-    <button type="button" class="sx-chip" data-fmt="meta_team" onclick="refreshCodeOut('meta_team')">cznmetadecks (full team)</button>
-  </div>
-  <textarea id="codeOut" readonly rows="3" style="width:100%;font-family:monospace;font-size:11px"></textarea>
-  <div class="row" style="gap:6px;margin-top:4px"><button type="button" onclick="codeCopy()">Copy</button><button type="button" onclick="codeDownload()">Download .txt</button><span id="codeOutMsg" class="mut" style="font-size:11px"></span></div>
-  <h4 style="margin:12px 0 4px">Load a code</h4><textarea id="codeIn" rows="3" placeholder="paste an in-game Deck Code or cznmetadecks (1.…) code" style="width:100%;font-family:monospace;font-size:11px"></textarea>
-  <div class="row" style="gap:6px;margin-top:4px"><button type="button" class="primary" onclick="codeLoad()">Load code</button><button type="button" onclick="codePaste()">Paste</button><button type="button" onclick="codeOpenFile()">Open file…</button></div><div id="codeInMsg" style="font-size:11px;margin-top:4px"></div></dialog>
 <dialog id="poolDlg"></dialog>
 <dialog id="pileDlg"><div class="bar"><div id="pileTabs" class="ptabs"></div><div class="row" style="gap:6px;align-items:center">
   <input id="pileFilter" type="search" placeholder="Filter cards…" oninput="paintPile()"><select id="pileWho" onchange="paintPile()" title="Show one character's cards"></select><button onclick="pileDlg.close()">Close</button></div></div>
@@ -3929,6 +3909,8 @@ function tipAttr(list, mode){
 const TIP = {el: null};
 function showTip(el){
   const list = TIPS.get(+el.dataset.tip), box = $("#tip"); if(!list || DR.active) return;
+  const host = el.closest("dialog[open]") || document.body;
+  if(box.parentElement !== host) host.appendChild(box);
   TIP.pin = false;
   TIP.el = el;
   const godBadge = d => d ? `<span class="tip-god">${ART.ok ? `<img class="god-itxt" src="${img(d.itxt || godItxtPath(d.god))}" alt="">` : "✦"}${esc(d.title || (d.god_name + "’s Epiphany"))}</span>` : "";
@@ -4637,9 +4619,9 @@ function renderSlots(){
 function stripMarkup(t){ return String(t || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "").replace(/\[\/?[a-z]+[^\]]*\]/gi, "").replace(/\$([^$]*?)(?:#\d+)?\$/g, "$1").replace(/[\^$]/g, ""); }
 function epiLabel(m){
   if(m.cards){ const lv = m.cards.filter(e => !e.removed), ne = lv.filter(e => e.neutral).length, dv = lv.filter(e => e.divine).length, sg = lv.filter(e => /_(rsp\d|pot)$/.test(e.id)).length;
-    return `${lv.length} cards` + (sg ? ` · ${sg} signature` : "") + (ne ? ` · ${ne} ◆` : "") + (dv ? ` · ${dv} ✦` : "") + eqLabel(m); }
+    return `${lv.length} cards` + (sg ? ` · ${sg} sig` : "") + (ne ? ` · ${ne} ◆` : "") + (dv ? ` · ${dv} ✦` : ""); }
   const n = (m.deck || []).filter(d => /_(rsp\d|pot)$/.test(d)).length; const c = (m.copies || []), t = c.length ? c.reduce((a, x) => a + x, 0) : 8;
-  const e = n ? `${n} epiphan${n === 1 ? "y" : "ies"}` : "base deck"; return (t !== 8 || c.some(x => x !== 1) ? `${e} · ${t} cards` : e) + eqLabel(m); }
+  const e = n ? `${n} epiphan${n === 1 ? "y" : "ies"}` : "base deck"; return t !== 8 || c.some(x => x !== 1) ? `${e} · ${t} cards` : e; }
 function eqLabel(m){ const g = (m.gear || []).length; return (g ? ` · ${g} equipment` : "") + (m.corruption ? " · mutation" : ""); }   // B70 (U96)
 // ---- B20 / U56 / U57: whole setup export / import, remembered in the browser (localStorage czn.setup) ----
 // A setup is everything "New battle" sends: team (levels, partners, deck + epiphanies, fragments, gear, potentials),
@@ -4660,7 +4642,7 @@ function setupSave(){
   if(!team || !META) return;
   try{
     const j = JSON.stringify(setupNow());
-    if(j !== localStorage.getItem(SETUP_KEY)){ localStorage.setItem(SETUP_KEY, j); const el = $("#setupSaved"); if(el) el.textContent = "auto-saved in this browser"; }
+    if(j !== localStorage.getItem(SETUP_KEY)) localStorage.setItem(SETUP_KEY, j);
   }catch(_){}
 }
 document.addEventListener("change", e => { if(e.target && e.target.closest && e.target.closest("#side,dialog")) scheduleSetupSave(); }, true);
@@ -4770,58 +4752,132 @@ function ioPickFile(accept, onText){
   inp.onchange = async () => { const f = inp.files && inp.files[0]; if(f && onText) await onText(await f.text(), f.name); };
   inp.click();
 }
-function _ioOpen({title, sub = "", extra = "", value = "", placeholder = "", readOnly = false, btns = "", select = false, focus = false}){
-  $("#setupDlgTitle").textContent = title;
-  $("#setupDlgSub").textContent = sub;
-  const ex = $("#ioExtra"); if(ex){ ex.innerHTML = extra; ex.hidden = !extra; }
-  const ta = $("#setupText");
-  ta.readOnly = !!readOnly; ta.placeholder = placeholder; ta.value = value;
-  $("#setupDlgBtns").innerHTML = btns;
-  _ioSetMsg($("#ioMsg"), "");
-  if(!ioDlg.open) ioDlg.showModal();
-  if(select) ta.select(); else if(focus) ta.focus();
-}
-let _setupExpFmt = "czns", _setupExpSeq = 0;
-async function setupExport(fmt){
-  const seq = ++_setupExpSeq, o = setupNow();
-  _setupExpFmt = fmt === "metadecks" ? "metadecks" : "czns";
-  const isMeta = _setupExpFmt === "metadecks";
-  _ioOpen({
-    title: "Export setup", readOnly: true, value: isMeta ? "…" : "",
-    sub: isMeta
-      ? `${o.team.length} combatant(s) in cznmetadecks.com format (1.…): decks, epiphanies, ego limit, and equipment.`
-      : `${o.team.length} combatant(s) with levels, partners, decks + epiphanies, fragments, gear and potentials, plus stage, seed and options. Share the code, or download it as a file.`,
-    btns: `<button type="button" class="primary" onclick="setupCopy()">Copy code</button>`
-      + `<button type="button" class="sx-chip ${!isMeta ? "on" : ""}" onclick="setupExport('czns')">Sandbox (CZNS1)</button>`
-      + `<button type="button" class="sx-chip ${isMeta ? "on" : ""}" onclick="setupExport('metadecks')">cznmetadecks (1.…)</button>`
-      + `<button type="button" onclick="setupDownload()">Download ${isMeta ? ".txt" : ".json"}</button>`,
+let _ioDropHandler = null;
+(function wireIoDrop(){
+  const d = $("#ioDlg");
+  if(!d || d._dropBound) return;
+  d._dropBound = true;
+  d.addEventListener("dragover", ev => { if(_ioDropHandler){ ev.preventDefault(); d.classList.add("is-drop"); } });
+  d.addEventListener("dragleave", ev => { if(ev.target === d) d.classList.remove("is-drop"); });
+  d.addEventListener("drop", async ev => {
+    d.classList.remove("is-drop");
+    if(!_ioDropHandler) return;
+    ev.preventDefault();
+    const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if(!f) return;
+    const inp = $("#setupText");
+    if(inp) inp.value = await f.text();
+    await _ioDropHandler();
   });
-  if(isMeta){
-    const r = await fetch("api/builder/metadecks/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({team: o.team})});
-    const j = await r.json().catch(() => ({error: "server error"}));
-    if(seq !== _setupExpSeq) return;
-    if(!r.ok || j.error){ $("#setupText").value = ""; _ioSetMsg($("#ioMsg"), j.error || "export failed", "#ff8080"); return; }
-    $("#setupText").value = j.code || "";
-    _ioSetMsg($("#ioMsg"), j.omitted && j.omitted.length ? `Note: cznmetadecks codes omit ${j.omitted.join(", ")} — use Sandbox (CZNS1) for full setup.` : "");
-    $("#setupText").select();
-    return;
-  }
-  const code = await setupEncode(o);
-  if(seq !== _setupExpSeq) return;
-  $("#setupText").value = code; $("#setupText").select();
+})();
+function _ioFlash(btn, label = "Copied ✓", ms = 1400){
+  if(!btn) return;
+  const orig = btn.dataset.orig || btn.textContent;
+  btn.dataset.orig = orig;
+  btn.textContent = label;
+  btn.classList.add("is-ok");
+  clearTimeout(btn._ft);
+  btn._ft = setTimeout(() => { btn.textContent = orig; btn.classList.remove("is-ok"); }, ms);
 }
-const setupCopy = () => ioCopyFrom($("#setupText"), $("#ioMsg"), "Copied.");
-function setupDownload(){
-  const stamp = new Date().toISOString().slice(0, 10);
-  if(_setupExpFmt === "metadecks"){
-    const val = ($("#setupText").value || "").trim(); if(!val) return;
-    ioDownloadText(val + "\n", `czn-metadecks-${stamp}.txt`, "text/plain;charset=utf-8");
-    _ioSetMsg($("#ioMsg"), "Downloaded .txt.", "#87e0a8");
+async function _ioCopyAction(btn, text, note = ""){
+  let ok = false;
+  try{ await _copyTextToClipboard(text); ok = true; }catch(_){}
+  if(ok){
+    _ioFlash(btn, "Copied ✓");
+    _ioSetMsg($("#ioMsg"), note || "Copied to clipboard.", note ? "" : "#87e0a8");
   } else {
-    ioDownloadText(JSON.stringify(setupNow(), null, 1), `czn-setup-${stamp}.json`);
-    _ioSetMsg($("#ioMsg"), "Downloaded .json.", "#87e0a8");
+    const msg = $("#ioMsg");
+    if(msg){
+      msg.style.color = "";
+      msg.innerHTML = `<div class="io-fb"><span>Clipboard blocked — press Ctrl+C:</span><input type="text" readonly></div>`;
+      const inp = msg.querySelector("input"); inp.value = text; inp.focus(); inp.select();
+    }
   }
+  return ok;
 }
+function _ioShow({title, topHtml = "", exports = [], imp = null}){
+  $("#ioTitle").textContent = title;
+  const body = $("#ioBody");
+  const expHtml = exports.length ? `<div class="io-sec"><div class="io-shd">Export</div><div class="io-list">${exports.map((ex, idx) =>
+    `<div class="io-row"><div class="io-rtxt"><div class="io-rt"><b>${esc(ex.title)}</b>${ex.badge ? `<span class="io-tag">${esc(ex.badge)}</span>` : ""}</div>`
+    + `<div class="io-rd">${esc(ex.desc)}</div></div>`
+    + `<div class="io-racts"><button type="button" data-iocop="${idx}">${esc(ex.copyLabel || "Copy")}</button>`
+    + (ex.onDownload ? `<button type="button" data-iodl="${idx}">${esc(ex.dlLabel || ".json")}</button>` : "")
+    + `</div></div>`
+  ).join("")}</div></div>` : "";
+  const impHtml = imp ? `<div class="io-sec"><div class="io-shd">Import</div>
+    <div class="io-inrow"><textarea id="setupText" class="io-in" rows="1" spellcheck="false" placeholder="${esc(imp.placeholder || "Paste code or JSON…")}"></textarea>
+    <button type="button" class="primary" id="ioApplyBtn">${esc(imp.btnLabel || "Load")}</button></div>
+    <div class="io-subacts"><button type="button" id="ioPasteBtn">Paste</button><button type="button" id="ioFileBtn">Open file…</button><span class="io-hint">${esc(imp.hint || "Or drop a file here")}</span></div></div>` : "";
+  body.innerHTML = (topHtml || "") + expHtml + impHtml;
+  _ioSetMsg($("#ioMsg"), "");
+  _ioDropHandler = imp ? imp.onApply : null;
+
+  exports.forEach((ex, idx) => {
+    const cb = body.querySelector(`[data-iocop="${idx}"]`);
+    if(cb) cb.onclick = async () => { cb.disabled = true; try{ await ex.onCopy(cb); } finally{ cb.disabled = false; } };
+    const db = body.querySelector(`[data-iodl="${idx}"]`);
+    if(db && ex.onDownload) db.onclick = async () => { db.disabled = true; try{ await ex.onDownload(db); } finally{ db.disabled = false; } };
+  });
+  if(imp){
+    const ta = $("#setupText"), ap = $("#ioApplyBtn");
+    ap.onclick = () => imp.onApply();
+    ta.addEventListener("keydown", ev => { if(ev.key === "Enter" && !ev.shiftKey){ ev.preventDefault(); imp.onApply(); } });
+    $("#ioPasteBtn").onclick = () => ioPasteInto(ta, $("#ioMsg"));
+    $("#ioFileBtn").onclick = () => ioPickFile(".json,.txt,application/json,text/plain", async t => { ta.value = t; await imp.onApply(); });
+  }
+  if(!ioDlg.open) ioDlg.showModal();
+}
+
+async function _fetchMetaExport(teamList){
+  const r = await fetch("api/builder/metadecks/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({team: teamList})});
+  const j = await r.json().catch(() => ({error: "server error"}));
+  if(!r.ok || j.error) throw new Error(j.error || "export failed");
+  return j;
+}
+
+function openSetupIO(){
+  const o = setupNow(), n = o.team.length, stamp = new Date().toISOString().slice(0, 10);
+  _ioShow({
+    title: "Setup — Import & Export",
+    exports: [
+      {
+        title: "Full Sandbox Setup", badge: "CZNS1",
+        desc: `${n} combatant${n === 1 ? "" : "s"} · levels, partners, decks, equipment, fragments, potentials, stage & options`,
+        dlLabel: ".json",
+        onCopy: async btn => { await _ioCopyAction(btn, await setupEncode(setupNow())); },
+        onDownload: btn => { ioDownloadText(JSON.stringify(setupNow(), null, 1), `czn-setup-${stamp}.json`); _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded setup .json.", "#87e0a8"); },
+      },
+      {
+        title: "cznmetadecks.com", badge: "1.…",
+        desc: `${n} combatant${n === 1 ? "" : "s"} · decks, epiphanies, ego & equipment (omits fragments, potentials, partners)`,
+        dlLabel: ".txt",
+        onCopy: async btn => {
+          try{
+            const j = await _fetchMetaExport(setupNow().team);
+            const note = j.omitted && j.omitted.length ? `Copied cznmetadecks code (omits ${j.omitted.join(", ")}).` : "Copied cznmetadecks code.";
+            await _ioCopyAction(btn, j.code || "", note);
+          }catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+        onDownload: async btn => {
+          try{
+            const j = await _fetchMetaExport(setupNow().team);
+            ioDownloadText((j.code || "") + "\n", `czn-metadecks-${stamp}.txt`, "text/plain;charset=utf-8");
+            _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded cznmetadecks .txt.", "#87e0a8");
+          }catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+      },
+    ],
+    imp: {
+      placeholder: "Paste CZNS1.…, cznmetadecks (1.…), setup JSON, or Replay JSON…",
+      btnLabel: "Load",
+      hint: "Auto-detects format · starts new battle · drop a file to load",
+      onApply: setupImport,
+    },
+  });
+}
+function setupExport(){ return openSetupIO(); }
+function setupImportOpen(){ openSetupIO(); const ta = $("#setupText"); if(ta) ta.focus(); }
 function _metaBuildToMember(b, prevTeam){
   const match = (prevTeam || []).find(x => x && String(x.char_id) === String(b.char_id));
   const defPot = (typeof TEAMUI !== "undefined" && TEAMUI.defaultPotential) ? TEAMUI.defaultPotential(b.char_id) : {};
@@ -4842,16 +4898,6 @@ function _applyMetaTeam(builds){
     return _metaBuildToMember(b, mIdx >= 0 ? [prev[mIdx]] : []);
   });
   renderSlots(); setupSave();
-}
-function setupImportOpen(){
-  _ioOpen({
-    title: "Import setup", focus: true,
-    sub: "Paste a setup code (CZNS1.…), a cznmetadecks.com code (1.…), setup JSON or Lab replay text, or open a file. Loading starts a new battle with it.",
-    placeholder: "Paste CZNS1.… code, cznmetadecks (1.…) code, or JSON",
-    btns: `<button type="button" class="primary" onclick="setupImport()">Load setup</button>`
-      + `<button type="button" onclick="ioPasteInto($('#setupText'), $('#ioMsg'))">Paste</button>`
-      + `<button type="button" onclick="ioPickFile('.json,.txt,application/json,text/plain', async t => { $('#setupText').value = t; await setupImport(); })">Open file…</button>`,
-  });
 }
 async function setupImport(){
   try{
@@ -4918,65 +4964,101 @@ function normalizeImportedFragments(rawList){
   }
   return {fragments: [...bySlot.values()].sort((a, b) => a.slot - b.slot), notes};
 }
-let _fragIoMode = "export", _fragIoSeq = 0, _fragPendingTeam = null;
+let _fragPendingTeam = null, _fragSavedPid = "";
+function _fragSavedChipsHtml(pid){
+  const list = typeof TEAMUI !== "undefined" && TEAMUI.savedFragSources ? TEAMUI.savedFragSources() : [];
+  const p = list.find(x => x.id === pid) || list[0];
+  if(!p) return "";
+  const curCid = String(team && team[GEAR.i] ? team[GEAR.i].char_id : "");
+  return (p.team || []).map((m, mi) => {
+    const nm = _charNameOf(m.char_id), cnt = (m.fragments || []).length, same = String(m.char_id) === curCid;
+    return `<button type="button" class="sx-chip${same && cnt ? " on" : ""}" ${cnt ? "" : "disabled"} data-fspid="${esc(p.id)}" data-fsmi="${mi}" onclick="fragCopyFromSaved(this.dataset.fspid,+this.dataset.fsmi)" title="${cnt ? `Copy ${cnt} fragment(s) from ${esc(nm)} (${esc(p.name)})` : `${esc(nm)} has no fragments in this team`}">${esc(nm)} (${cnt}/6)</button>`;
+  }).join("");
+}
+function _onFragSavedSelChange(){
+  const sel = $("#fragSavedSel"), box = $("#fragSavedChips");
+  if(!sel || !box) return;
+  _fragSavedPid = sel.value;
+  box.innerHTML = _fragSavedChipsHtml(_fragSavedPid);
+}
 function _fragTeamCopyBar(){
   const others = (team || []).map((m, idx) => ({m, idx})).filter(x => x.m && x.idx !== GEAR.i);
-  if(!others.length) return "";
-  return `<div class="io-quick"><span class="mut">Quick copy:</span>${others.map(({m, idx}) => {
-    const nm = _charNameOf(m.char_id), cnt = (m.fragments || []).length;
-    return `<button type="button" class="sx-chip" ${cnt ? "" : "disabled"} onclick="fragCopyFromSlot(${idx})" title="${cnt ? `Copy ${cnt} fragment(s) from ${esc(nm)}` : `${esc(nm)} has no fragments`}">Copy from ${esc(nm)} (${cnt}/6)</button>`;
-  }).join("")}</div>`;
+  const mateRow = others.length
+    ? `<div class="io-quick"><span class="mut">Copy from teammate:</span>${others.map(({m, idx}) => {
+        const nm = _charNameOf(m.char_id), cnt = (m.fragments || []).length;
+        return `<button type="button" class="sx-chip" ${cnt ? "" : "disabled"} onclick="fragCopyFromSlot(${idx})" title="${cnt ? `Copy ${cnt} fragment(s) from ${esc(nm)}` : `${esc(nm)} has no fragments`}">${esc(nm)} (${cnt}/6)</button>`;
+      }).join("")}</div>`
+    : "";
+  const saved = typeof TEAMUI !== "undefined" && TEAMUI.savedFragSources ? TEAMUI.savedFragSources() : [];
+  let savedRow = "";
+  if(saved.length){
+    const curCid = String(team && team[GEAR.i] ? team[GEAR.i].char_id : "");
+    if(!_fragSavedPid || !saved.some(p => p.id === _fragSavedPid)){
+      const match = saved.find(p => (p.team || []).some(m => String(m.char_id) === curCid && (m.fragments || []).length));
+      _fragSavedPid = (match || saved[0]).id;
+    }
+    const opts = saved.map(p => `<option value="${esc(p.id)}"${p.id === _fragSavedPid ? " selected" : ""}>${p.pinned ? "★ " : ""}${esc(p.name)}${p.group ? ` [${esc(p.group)}]` : ""}</option>`).join("");
+    savedRow = `<div class="io-quick io-qsaved"><div class="io-qtop"><span class="mut">Copy from saved team:</span><select id="fragSavedSel" onchange="_onFragSavedSelChange()">${opts}</select></div><div id="fragSavedChips" class="io-qchips">${_fragSavedChipsHtml(_fragSavedPid)}</div></div>`;
+  }
+  return mateRow + savedRow;
 }
 function fragCopyFromSlot(srcIdx){
   const src = team && team[srcIdx], dst = team && team[GEAR.i];
   if(!src || !dst || !(src.fragments || []).length) return;
   const {fragments, notes} = normalizeImportedFragments(JSON.parse(JSON.stringify(src.fragments)));
   dst.fragments = fragments; gearChanged();
-  if(_fragIoMode !== "import") openFragIO(_fragIoMode);
+  openFragIO();
   _ioSetMsg($("#ioMsg"), `Copied ${fragments.length} fragment${fragments.length === 1 ? "" : "s"} from ${_charNameOf(src.char_id)}.` + (notes.length ? ` (${notes.join("; ")})` : ""), "#87e0a8");
 }
-async function openFragIO(mode = "export"){
-  const seq = ++_fragIoSeq, m = team && team[GEAR.i]; if(!m) return;
-  _fragIoMode = mode; _fragPendingTeam = null;
-  const nm = _charNameOf(m.char_id), frags = Array.isArray(m.fragments) ? m.fragments : [];
-  const tabs = `<div class="code-tabs">${[["export", "Export (CZNF1)"], ["json", "Export (JSON)"], ["import", "Import"]].map(([k, l]) =>
-    `<button type="button" class="sx-chip ${mode === k ? "on" : ""}" onclick="openFragIO('${k}')">${l}</button>`).join("")}</div>` + _fragTeamCopyBar();
-  if(mode === "import"){
-    _ioOpen({
-      title: `Memory Fragments — ${nm}`, extra: tabs, focus: true,
-      sub: "Paste a Fragment code (CZNF1.…), Fragment JSON, bare fragment array, or full Setup (CZNS1.… / JSON), or open a file.",
-      placeholder: "Paste CZNF1.…, fragment JSON, or full setup…",
-      btns: `<button type="button" class="primary" onclick="fragImportApply()">Apply fragments</button>`
-        + `<button type="button" onclick="ioPasteInto($('#setupText'), $('#ioMsg'))">Paste</button>`
-        + `<button type="button" onclick="ioPickFile('.json,.txt,application/json,text/plain', async t => { $('#setupText').value = t; await fragImportApply(); })">Open file…</button>`,
-    });
-    return;
-  }
-  const isJson = mode === "json";
-  _ioOpen({
-    title: `Memory Fragments — ${nm}`, extra: tabs, readOnly: true, select: isJson,
-    sub: `${frags.length} / 6 fragment slot${frags.length === 1 ? "" : "s"} for ${nm}. Share the code or download as JSON.`,
-    value: isJson ? JSON.stringify({kind: "czn-sandbox-fragments", v: 1, fragments: frags}, null, 2) : "…",
-    btns: `<button type="button" class="primary" onclick="ioCopyFrom($('#setupText'), $('#ioMsg'), 'Copied fragments.')">Copy</button>`
-      + `<button type="button" onclick="fragDownload()">Download .json</button>`,
-  });
-  if(!isJson){
-    const code = await fragEncode(frags);
-    if(seq !== _fragIoSeq) return;
-    $("#setupText").value = code; $("#setupText").select();
-  }
+function fragCopyFromSaved(presetId, memIdx){
+  const list = typeof TEAMUI !== "undefined" && TEAMUI.savedFragSources ? TEAMUI.savedFragSources() : [];
+  const p = list.find(x => x.id === presetId), src = p && p.team && p.team[memIdx], dst = team && team[GEAR.i];
+  if(!src || !dst || !(src.fragments || []).length) return;
+  _fragSavedPid = presetId;
+  const {fragments, notes} = normalizeImportedFragments(JSON.parse(JSON.stringify(src.fragments)));
+  dst.fragments = fragments; gearChanged();
+  openFragIO();
+  _ioSetMsg($("#ioMsg"), `Copied ${fragments.length} fragment${fragments.length === 1 ? "" : "s"} from ${_charNameOf(src.char_id)} (${p.name}).` + (notes.length ? ` (${notes.join("; ")})` : ""), "#87e0a8");
 }
-function fragDownload(){
+function openFragIO(){
   const m = team && team[GEAR.i]; if(!m) return;
-  ioDownloadText(JSON.stringify({kind: "czn-sandbox-fragments", v: 1, fragments: Array.isArray(m.fragments) ? m.fragments : []}, null, 2),
-    `czn-fragments-${_slugOf(_charNameOf(m.char_id))}-${new Date().toISOString().slice(0, 10)}.json`);
-  _ioSetMsg($("#ioMsg"), "Downloaded .json.", "#87e0a8");
+  _fragPendingTeam = null;
+  const nm = _charNameOf(m.char_id), frags = Array.isArray(m.fragments) ? m.fragments : [];
+  const jsonText = () => JSON.stringify({kind: "czn-sandbox-fragments", v: 1, fragments: Array.isArray(team[GEAR.i]?.fragments) ? team[GEAR.i].fragments : []}, null, 2);
+  _ioShow({
+    title: `Memory Fragments — ${nm}`,
+    topHtml: _fragTeamCopyBar(),
+    exports: [
+      {
+        title: "Fragment Code", badge: "CZNF1",
+        desc: `${frags.length}/6 slots for ${nm} · compact share code`,
+        onCopy: async btn => { await _ioCopyAction(btn, await fragEncode(Array.isArray(team[GEAR.i]?.fragments) ? team[GEAR.i].fragments : [])); },
+      },
+      {
+        title: "Fragment JSON", badge: "JSON",
+        desc: `${frags.length}/6 slots for ${nm} · readable data file`,
+        dlLabel: ".json",
+        onCopy: async btn => { await _ioCopyAction(btn, jsonText()); },
+        onDownload: btn => {
+          ioDownloadText(jsonText(), `czn-fragments-${_slugOf(nm)}-${new Date().toISOString().slice(0, 10)}.json`);
+          _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded fragments .json.", "#87e0a8");
+        },
+      },
+    ],
+    imp: {
+      placeholder: "Paste CZNF1.…, fragment JSON, or full Setup (CZNS1.…)…",
+      btnLabel: "Apply",
+      hint: "Replaces this combatant's fragments · drop a file to apply",
+      onApply: fragImportApply,
+    },
+  });
 }
 function _applyNormalizedFrags(rawList, sourceNote){
   const m = team && team[GEAR.i]; if(!m) return;
   const {fragments, notes} = normalizeImportedFragments(rawList);
   m.fragments = fragments; gearChanged();
   const noteStr = [sourceNote, ...notes.slice(0, 6), notes.length > 6 ? `+${notes.length - 6} more` : ""].filter(Boolean).join(" · ");
+  openFragIO();
   _ioSetMsg($("#ioMsg"), `Applied ${fragments.length} fragment${fragments.length === 1 ? "" : "s"}.` + (noteStr ? ` (${noteStr})` : ""), "#87e0a8");
 }
 function fragPickFromTeam(idx){
@@ -5013,28 +5095,94 @@ async function fragImportApply(){
   }catch(e){ _ioSetMsg(msg, "Could not import fragments: " + (e && e.message || e), "#ff8080"); }
 }
 
+// ---- Saved Teams Bulk Import / Export (shared #ioDlg) ----
+const savedTeamsEncode = list => cznPack("CZNT", {kind: "czn-sandbox-saved-teams", v: 1, presets: list || []});
+function openSavedTeamsIO(){
+  const list = typeof TEAMUI !== "undefined" && TEAMUI.loadPresets ? TEAMUI.loadPresets() : [];
+  const st = typeof TEAMUI !== "undefined" && TEAMUI.storageInfo ? TEAMUI.storageInfo(list) : {count: list.length, label: ""};
+  const stamp = new Date().toISOString().slice(0, 10);
+  const payload = () => ({kind: "czn-sandbox-saved-teams", v: 1, presets: TEAMUI.loadPresets ? TEAMUI.loadPresets() : []});
+  const jsonText = () => JSON.stringify(payload(), null, 2);
+  _ioShow({
+    title: `Saved Teams — Import & Export`,
+    topHtml: `<div class="io-quick"><label class="eq-chaos" title="Unchecked: merge imported teams into your existing list. Checked: replace your entire saved list."><input id="savedTeamsReplace" type="checkbox"> Replace existing saved teams on import</label></div>`,
+    exports: [
+      {
+        title: "Saved Teams Code", badge: "CZNT1",
+        desc: `${st.count} saved team${st.count === 1 ? "" : "s"} · compact share / transfer code`,
+        onCopy: async btn => {
+          const cur = TEAMUI.loadPresets ? TEAMUI.loadPresets() : [];
+          if(!cur.length){ _ioSetMsg($("#ioMsg"), "No saved teams to export yet.", "#ffcf7a"); return; }
+          await _ioCopyAction(btn, await savedTeamsEncode(cur));
+        },
+      },
+      {
+        title: "Saved Teams Backup", badge: "JSON",
+        desc: `${st.count} saved team${st.count === 1 ? "" : "s"}${st.label ? ` · ${st.label}` : ""} · names, groups, pins & full builds`,
+        dlLabel: ".json",
+        onCopy: async btn => {
+          const cur = TEAMUI.loadPresets ? TEAMUI.loadPresets() : [];
+          if(!cur.length){ _ioSetMsg($("#ioMsg"), "No saved teams to export yet.", "#ffcf7a"); return; }
+          await _ioCopyAction(btn, jsonText());
+        },
+        onDownload: btn => {
+          const cur = TEAMUI.loadPresets ? TEAMUI.loadPresets() : [];
+          if(!cur.length){ _ioSetMsg($("#ioMsg"), "No saved teams to export yet.", "#ffcf7a"); return; }
+          ioDownloadText(jsonText(), `czn-saved-teams-${stamp}.json`);
+          _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), `Downloaded ${cur.length} saved team${cur.length === 1 ? "" : "s"} (.json).`, "#87e0a8");
+        },
+      },
+    ],
+    imp: {
+      placeholder: "Paste CZNT1.…, Saved Teams JSON, or a Setup (CZNS1.…)…",
+      btnLabel: "Import",
+      hint: "Merges by default (or check Replace above) · drop a file to import",
+      onApply: savedTeamsImportApply,
+    },
+  });
+}
+async function savedTeamsImportApply(){
+  const msg = $("#ioMsg"), raw = ($("#setupText")?.value || "").trim();
+  const replace = Boolean($("#savedTeamsReplace") && $("#savedTeamsReplace").checked);
+  if(!raw){ _ioSetMsg(msg, "Paste a CZNT1 code or Saved Teams JSON first.", "#ff8080"); return; }
+  try{
+    const compact = raw.replace(/\s+/g, "");
+    let obj = (await cznUnpack("CZNT", compact)) || (/^CZNS[01]\./.test(compact) ? await setupDecode(raw) : JSON.parse(raw));
+    let items = null;
+    if(obj && Array.isArray(obj.presets)) items = obj.presets;
+    else if(Array.isArray(obj) && obj.length && obj[0] && Array.isArray(obj[0].team)) items = obj;
+    else if(obj && Array.isArray(obj.team)) items = [{name: obj.name || "", group: obj.group || "", team: obj.team}];
+    else if(obj && obj.config && Array.isArray(obj.config.team)) items = [{name: obj.name || "Replay team", team: obj.config.team}];
+    if(!items || !items.length) throw new Error("unrecognized Saved Teams format (expected CZNT1.…, Saved Teams JSON, or a Setup)");
+    const res = TEAMUI.importPresets(items, {replace});
+    if(!res.ok) throw new Error(res.error || "import failed");
+    openSavedTeamsIO();
+    _ioSetMsg($("#ioMsg"), `${replace ? "Replaced with" : "Imported"} ${res.added} saved team${res.added === 1 ? "" : "s"} (${res.total} total).`, "#87e0a8");
+  }catch(e){ _ioSetMsg(msg, "Could not import saved teams: " + (e && e.message || e), "#ff8080"); }
+}
+
 // ---- Replay JSON Import / Export (shared #ioDlg) ----
-function openReplayIO(mode = "import"){
-  const isExp = mode === "export", acts = (S && S.replay && Array.isArray(S.replay.actions)) ? S.replay.actions.length : 0;
-  const tabs = `<div class="code-tabs"><button type="button" class="sx-chip ${isExp ? "on" : ""}" onclick="openReplayIO('export')">Export / View</button><button type="button" class="sx-chip ${!isExp ? "on" : ""}" onclick="openReplayIO('import')">Import</button></div>`;
-  if(isExp){
-    const raw = (S && S.replay) ? JSON.stringify(S.replay, null, 1) : "";
-    _ioOpen({
-      title: "Replay JSON", extra: tabs, readOnly: true, value: raw, select: true,
-      sub: `${acts} recorded action${acts === 1 ? "" : "s"} · T${(S && S.turn) || 1} · ${(raw.length / 1024).toFixed(1)} KB.`,
-      btns: `<button type="button" class="primary" onclick="ioCopyFrom($('#setupText'), $('#ioMsg'), 'Copied Replay JSON.')">Copy</button>`
-        + `<button type="button" onclick="downloadReplay()">Download .json</button>`,
-    });
-  } else {
-    _ioOpen({
-      title: "Replay JSON", extra: tabs, focus: true,
-      sub: "Paste a saved Replay JSON ({config, actions}) or open a .json file to replay the exact battle state.",
-      placeholder: 'Paste Replay JSON ({"config": …, "actions": […]})',
-      btns: `<button type="button" class="primary" onclick="replayImportApply()">Load replay</button>`
-        + `<button type="button" onclick="ioPasteInto($('#setupText'), $('#ioMsg'))">Paste</button>`
-        + `<button type="button" onclick="ioPickFile('.json,.txt,application/json,text/plain', async t => { $('#setupText').value = t; await replayImportApply(); })">Open file…</button>`,
-    });
-  }
+function openReplayIO(){
+  const raw = (S && S.replay) ? JSON.stringify(S.replay, null, 1) : "";
+  const acts = (S && S.replay && Array.isArray(S.replay.actions)) ? S.replay.actions.length : 0;
+  _ioShow({
+    title: "Replay JSON",
+    exports: [
+      {
+        title: "Current Battle Replay", badge: "JSON",
+        desc: `${acts} action${acts === 1 ? "" : "s"} · Turn ${(S && S.turn) || 1} · ${(raw.length / 1024).toFixed(1)} KB`,
+        dlLabel: ".json",
+        onCopy: async btn => { await _ioCopyAction(btn, raw); },
+        onDownload: btn => { downloadReplay(); _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded replay .json.", "#87e0a8"); },
+      },
+    ],
+    imp: {
+      placeholder: 'Paste Replay JSON ({"config": …, "actions": […]})…',
+      btnLabel: "Load",
+      hint: "Restores exact battle config & action log · drop a .json file",
+      onApply: replayImportApply,
+    },
+  });
 }
 async function replayImportApply(){
   const msg = $("#ioMsg"), raw = ($("#setupText").value || "").trim();
@@ -5144,6 +5292,7 @@ async function openGear(i){
   const ch = META.chars.find(c => c.id === String(m.char_id)) || {};
   $("#gearTitle").textContent = `Memory Fragments — ${ch.name || m.char_id}`; $("#gearWarn").textContent = "";
   const board = $("#pieceBoard"); board.textContent = "Loading…"; if(!gearDlg.open) gearDlg.showModal();
+  gearDlg.appendChild($("#tip"));
   try{
     const r = await fetch("api/gear/meta?char=" + encodeURIComponent(m.char_id));
     if(seq !== GEAR.openSeq || !gearDlg.open) return;
@@ -5159,7 +5308,7 @@ async function openGear(i){
     board.textContent = "Could not load fragment data: " + (e && e.message || e);
   }
 }
-$("#gearDlg").addEventListener("close", () => { GEAR.openSeq = (GEAR.openSeq || 0) + 1; });
+$("#gearDlg").addEventListener("close", () => { GEAR.openSeq = (GEAR.openSeq || 0) + 1; hideTip(); document.body.appendChild($("#tip")); });
 function fragOf(m, slot){ return (m.fragments || []).find(f => f.slot === slot); }
 function statLbl(k){ const L = GEAR.meta.fragments.labels; return L[k] || k; }
 function statVal(k, v){ return GEAR.meta.fragments.pct.includes(k) ? `${+(+v).toFixed(2)}%` : `${+(+v).toFixed(2)}`; }
@@ -5295,12 +5444,16 @@ async function openPot(i){
   const seq = POT.openSeq = (POT.openSeq || 0) + 1;
   if(typeof ensureMeta === "function") await ensureMeta();
   if(seq !== POT.openSeq) return;
-  POT.i = i; POT.sel = null; POT.statsHtml = ""; POT.warnHtml = ""; const m = team[i]; if(!m) return;
+  POT.i = i; POT.sel = null; POT.statsObj = null; POT.fxHtml = ""; POT.warnHtml = ""; const m = team[i]; if(!m) return;
   const ch = META.chars.find(c => c.id === String(m.char_id)) || {};
   $("#potTitle").textContent = `Potentials — ${ch.name || m.char_id}`;
   const board = $("#potBoard"); board.textContent = "Loading…"; if(!potDlg.open) potDlg.showModal();
+  potDlg.appendChild($("#tip"));
   try{
-    const r = await fetch(`api/potential/${encodeURIComponent(m.char_id)}?level=${m.level || 60}&limit=${m.limit || 0}`);
+    const [r] = await Promise.all([
+      fetch(`api/potential/${encodeURIComponent(m.char_id)}?level=${m.level || 60}&limit=${m.limit || 0}`),
+      typeof BX !== "undefined" && BX.ensureGearMeta ? BX.ensureGearMeta(m.char_id, () => seq === POT.openSeq && potDlg.open) : Promise.resolve(),
+    ]);
     if(seq !== POT.openSeq || !potDlg.open) return;
     if(!r.ok){ board.textContent = "No potential tree for this character."; return; }
     const tree = await r.json();
@@ -5341,18 +5494,12 @@ async function potStats(){
   const m = team[POT.i], seq = (POT.seq = (POT.seq || 0) + 1);
   const s = await api("api/gear/stats", Object.assign({}, m, {char_id: String(m.char_id), team, slot: POT.i}));
   if(seq !== POT.seq || !s) return;
-  const pi = s.potential || {}, X = {S_ADDI_ATK_DMG_RATE_INC_ADD:"Extra Attack Dmg", S_ATK_INC_RATE_OUT:"ATK %", S_CRI_INC_ADD:"Crit",
-    S_CRI_DMG_RATE_INC_ADD:"Crit Dmg", S_DEF_INC_RATE_OUT:"DEF %", S_HP_INC_RATE_OUT:"HP %"};
-  const fx = [];
-  Object.entries(pi.another || {}).forEach(([k, v]) => v && fx.push(`stat condition met: ${X[k] || k} <b>+${+v.toFixed(2)}${/RATE|CRI/.test(k) ? "%" : ""}</b>`));
-  const sev = Object.entries(pi.skill_ev_add || {}); if(sev.length) fx.push(`card effect value <b>+${sev[0][1]}</b> on ${sev.length} effect rows (${esc(sev.map(([k]) => k).slice(0, 2).join(", "))}${sev.length > 2 ? "…" : ""})`);
-  (pi.cs || []).forEach(([c, n]) => fx.push(`start status <b>${esc(c)}</b> ×${n}`));
-  (pi.cards || []).forEach(c => fx.push(`starter card <b>${esc(c)}</b> → its Potential version`));
-  const html = `<div class="pstats"><span>ATK <b>${s.atk}</b></span><span>DEF <b>${s.def}</b></span><span>HP <b>${s.hp}</b></span>
-    <span>Crit <b>${+s.crit.toFixed(2)}%</b></span><span>Crit Dmg <b>${+s.crit_dmg.toFixed(2)}%</b></span>
-    ${Object.entries(s.extra || {}).map(([k, v]) => `<span>${esc(k.replace(/^S_|_RATE$/g, "").replace(/_/g, " ").toLowerCase())} <b>+${+v.toFixed(2)}%</b></span>`).join("")}</div>
-    <div class="pfx" style="margin-top:6px">${fx.join("<br>") || '<span class="mut">no battle effects beyond the stats</span>'}</div>`;
-  POTUI.stats(html, (s.notes || []).filter(n => /potential \d_\d/.test(n)).map(esc).join("<br>"));
+  const pi = s.potential || {}, fx = [];
+  Object.entries(pi.another || {}).forEach(([k, v]) => v && fx.push(`Stat condition: ${esc(BX.statLabel(k))} <b>+${+v.toFixed(2)}${/RATE|CRI/.test(k) ? "%" : ""}</b>`));
+  const sev = Object.entries(pi.skill_ev_add || {}); if(sev.length) fx.push(`Card effect <b>+${sev[0][1]}</b> on ${sev.length} rows`);
+  (pi.cs || []).forEach(([c, n]) => fx.push(`Start status <b>${esc(c)}</b> ×${n}`));
+  (pi.cards || []).forEach(c => fx.push(`Starter card <b>${esc(c)}</b> → Potential`));
+  POTUI.stats(s, fx.join("<br>"), (s.notes || []).filter(n => /potential \d_\d/.test(n)).map(esc).join("<br>"));
 }
 // ---- F07 deck builder: epiphanies per card slot, E levels, ego skill (/api/char) ----
 function setShadowsOpt(on){
@@ -5365,23 +5512,24 @@ setTimeout(() => {
 });
 const BLD = {i:0, info:null, pool:{}};   // pool: Add-card lists per character (was missing: Add card threw and showed nothing, U66)
 async function openBuilder(i){
-  BLD.i = i; BLD.seq = (BLD.seq || 0) + 1;
+  BLD.i = i; BLD.seq = (BLD.seq || 0) + 1; disarmBldReset();
   const m = team[i], cid = String(m.char_id), generation = BLD.openSeq = (BLD.openSeq || 0) + 1;
   const current = () => BLD.openSeq === generation && BLD.i === i && team[i] === m && String(m.char_id) === cid && bld.open;
   $("#bldTitle").textContent = "Deck"; const board = $("#deckBoard"); board.textContent = "Loading…"; if(!bld.open) bld.showModal();
   document.getElementById("bld").appendChild($("#tip"));
   const q = `api/char/${encodeURIComponent(m.char_id)}?level=${m.level || 60}&limit=${m.limit || 0}&friendship=${m.friendship || 1}`
     + (m.partner ? `&partner=${encodeURIComponent(m.partner.id)}&plevel=${m.partner.level || 60}&plimit=${m.partner.limit || 0}` : "");
-  let info;
-  try { const r = await fetch(q); if(!r.ok) throw Error("No deck data for this character."); info = await r.json(); }
-  catch(e){ if(current()) board.textContent = "No deck data for this character."; return; }
+  let info, g;
+  try {
+    const [r, gs] = await Promise.all([
+      fetch(q),
+      api("api/gear/stats", Object.assign({}, m, {char_id: cid, team, slot: i})).catch(() => null),
+    ]);
+    if(!r.ok) throw Error("No deck data for this character.");
+    info = await r.json(); g = gs;
+  } catch(e){ if(current()) board.textContent = "No deck data for this character."; return; }
   if(!current()) return;
-  // Memory Fragments / equipment change the stats too: show the same battle-start numbers as the battle (B2)
-  if((m.fragments || []).length || (m.gear || []).length || m.corruption || team.some(x => x && (x.gear || []).length) || Object.keys(m.potential || {}).length){
-    const g = await api("api/gear/stats", Object.assign({}, m, {char_id: cid, team, slot: i}));
-    if(!current()) return;
-    if(g) info = Object.assign({}, info, {stats: Object.assign({}, info.stats, {atk: g.atk, def: g.def, hp: g.hp, crit: g.crit, crit_dmg: g.crit_dmg}), gear_in: true});
-  }
+  if(g) info = Object.assign({}, info, {gearStats: g, stats: Object.assign({}, info.stats, {atk: g.atk, def: g.def, hp: g.hp, crit: g.crit, crit_dmg: g.crit_dmg}), gear_in: true});
   if(!current()) return;
   BLD.info = info; BLD.chk = null;
   if(!m.cards) m.cards = legacyCards(info, m);
@@ -5390,7 +5538,7 @@ async function openBuilder(i){
   if(!current()) return;
   paintBuilder(); bldCheck();
 }
-$("#bld").addEventListener("close", () => { BLD.seq = (BLD.seq || 0) + 1; BLD.openSeq = (BLD.openSeq || 0) + 1; hideTip(); document.body.appendChild($("#tip")); });
+$("#bld").addEventListener("close", () => { BLD.seq = (BLD.seq || 0) + 1; BLD.openSeq = (BLD.openSeq || 0) + 1; disarmBldReset(); hideTip(); document.body.appendChild($("#tip")); });
 // U46 / EV-109 (getGodSparkCandidateIds): a Divine Epiphany needs an Epiphany on the card first -- a Signature
 // version (Epiphany 1–5) or a Neutral one.
 const hasEpi = e => /_rsp\d$/.test(e.id || "") || !!e.neutral;
@@ -5428,65 +5576,76 @@ function paintBuilder(){
 // B64 (B46): the Epiphany choice and Add-card dialogs are pickui.js (the builder screens' three-column look)
 function openEpi(i, k){ return PICKUI.epi(i, k); }
 function openPool(){ return PICKUI.pool(); }
-// Deck Codes (B8, EV-107): /api/builder/code makes the game's code for this deck, /api/builder/load reads one.
-let _codeFmt = "ingame", _codePendingMeta = null, _codeOutSeq = 0;
-async function openCode(){
-  const d = $("#codeDlg"); if(!d.open) d.showModal();
-  _codePendingMeta = null;
-  $("#codeInMsg").innerHTML = "";
-  await refreshCodeOut(_codeFmt || "ingame");
-}
-async function refreshCodeOut(fmt){
-  _codeFmt = fmt || "ingame";
-  const seq = ++_codeOutSeq;
-  for(const b of document.querySelectorAll("#codeFmtTabs [data-fmt]")) b.classList.toggle("on", b.dataset.fmt === _codeFmt);
-  const m = team[BLD.i]; if(!m) return;
-  $("#codeOut").value = "…"; $("#codeOutMsg").textContent = "";
-  if(_codeFmt === "ingame"){
-    const r = await fetch("api/builder/code", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({char_id: String(m.char_id), cards: m.cards || []})});
-    const o = await r.json().catch(() => ({error: "server error"}));
-    if(seq !== _codeOutSeq) return;
-    const omit = [];
-    if(m.corruption) omit.push("Core of Mutation");
-    if((m.cards || []).some(e => !e.removed && Array.isArray(e.engrave) && e.engrave.length)) omit.push("Persona engravings");
-    if((m.cards || []).some(e => !e.removed && Array.isArray(e.support) && e.support.length)) omit.push("Partner support Epiphanies");
-    if((m.gear || []).length) omit.push("equipment");
-    $("#codeOut").value = o.code || "";
-    $("#codeOutMsg").textContent = o.error || (`${(m.cards || []).filter(e => !e.removed).length} cards` + (omit.length ? ` (in-game Deck Codes omit ${omit.join(", ")} — use Team Export for full setup)` : ""));
-    return;
-  }
-  const payload = _codeFmt === "meta_team" ? {team} : {team: [m]};
-  const r = await fetch("api/builder/metadecks/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
+// Deck Codes (shared #ioDlg — all export formats & import shown together, zero tabs)
+let _codePendingMeta = null;
+async function _fetchIngameDeckCode(m){
+  const r = await fetch("api/builder/code", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({char_id: String(m.char_id), cards: m.cards || []})});
   const o = await r.json().catch(() => ({error: "server error"}));
-  if(seq !== _codeOutSeq) return;
-  $("#codeOut").value = o.code || "";
-  if(o.error){ $("#codeOutMsg").textContent = o.error; return; }
-  const summary = _codeFmt === "meta_team" ? `${o.count} combatant(s) · cznmetadecks`
-    : `${(m.cards || []).filter(e => !e.removed).length} cards, ${(m.gear || []).length} equipment · cznmetadecks`;
-  $("#codeOutMsg").textContent = summary + (o.omitted && o.omitted.length ? ` (omits ${o.omitted.join(", ")})` : "");
+  if(!r.ok || o.error) throw new Error(o.error || "export failed");
+  return o;
 }
-function codeCopy(){
-  return ioCopyFrom($("#codeOut"), $("#codeOutMsg"), "Copied.");
-}
-function codeDownload(){
-  const val = ($("#codeOut").value || "").trim();
-  if(!val) return;
-  const m = team && team[BLD.i];
-  const ch = m && ((META && META.chars || []).find(c => c.id === String(m.char_id)) || {});
-  const slug = _codeFmt === "meta_team" ? "team" : String((ch && ch.name) || (m && m.char_id) || "deck").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const prefix = _codeFmt === "ingame" ? "czn-deck" : "czn-metadecks";
-  ioDownloadText(val + "\n", `${prefix}-${slug}-${new Date().toISOString().slice(0, 10)}.txt`, "text/plain;charset=utf-8");
-  $("#codeOutMsg").textContent = "Downloaded .txt.";
-}
-function codePaste(){
-  return ioPasteInto($("#codeIn"), $("#codeInMsg"));
-}
-function codeOpenFile(){
-  ioPickFile(".txt,.json,text/plain,application/json", async txt => { $("#codeIn").value = txt; await codeLoad(); });
+function openCode(){
+  const m = team && team[BLD.i]; if(!m) return;
+  _codePendingMeta = null;
+  const nm = _charNameOf(m.char_id), slug = _slugOf(nm), stamp = new Date().toISOString().slice(0, 10);
+  const liveN = (m.cards || []).filter(e => !e.removed).length, eqN = (m.gear || []).length;
+  const omit = [];
+  if(m.corruption) omit.push("mutation");
+  if((m.cards || []).some(e => !e.removed && Array.isArray(e.engrave) && e.engrave.length)) omit.push("engravings");
+  if((m.cards || []).some(e => !e.removed && Array.isArray(e.support) && e.support.length)) omit.push("partner epiphanies");
+  if(eqN) omit.push("equipment");
+  const dlTxt = (code, fname, btn) => { ioDownloadText(code + "\n", fname, "text/plain;charset=utf-8"); _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), `Downloaded ${fname}.`, "#87e0a8"); };
+  _ioShow({
+    title: `Deck Code — ${nm}`,
+    exports: [
+      {
+        title: "In-game Deck Code", badge: "Official", dlLabel: ".txt",
+        desc: `${liveN} cards for ${nm}` + (omit.length ? ` · omits ${omit.join(", ")}` : ""),
+        onCopy: async btn => {
+          try{ const o = await _fetchIngameDeckCode(team[BLD.i]); await _ioCopyAction(btn, o.code || "", omit.length ? `Copied in-game Deck Code (omits ${omit.join(", ")}).` : "Copied in-game Deck Code."); }
+          catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+        onDownload: async btn => {
+          try{ const o = await _fetchIngameDeckCode(team[BLD.i]); dlTxt(o.code || "", `czn-deck-${slug}-${stamp}.txt`, btn); }
+          catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+      },
+      {
+        title: "cznmetadecks — This deck", badge: "1.…", dlLabel: ".txt",
+        desc: `${liveN} cards, ${eqN} equip for ${nm}`,
+        onCopy: async btn => {
+          try{ const j = await _fetchMetaExport([team[BLD.i]]); await _ioCopyAction(btn, j.code || "", j.omitted?.length ? `Copied cznmetadecks code (omits ${j.omitted.join(", ")}).` : "Copied cznmetadecks code."); }
+          catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+        onDownload: async btn => {
+          try{ const j = await _fetchMetaExport([team[BLD.i]]); dlTxt(j.code || "", `czn-metadecks-${slug}-${stamp}.txt`, btn); }
+          catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+      },
+      {
+        title: "cznmetadecks — Full team", badge: "1.…", dlLabel: ".txt",
+        desc: `${team.length} combatants · decks, epiphanies, ego & equipment`,
+        onCopy: async btn => {
+          try{ const j = await _fetchMetaExport(team); await _ioCopyAction(btn, j.code || "", j.omitted?.length ? `Copied full team code (omits ${j.omitted.join(", ")}).` : "Copied full team code."); }
+          catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+        onDownload: async btn => {
+          try{ const j = await _fetchMetaExport(team); dlTxt(j.code || "", `czn-metadecks-team-${stamp}.txt`, btn); }
+          catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
+        },
+      },
+    ],
+    imp: {
+      placeholder: "Paste in-game Deck Code or cznmetadecks (1.…) code…",
+      btnLabel: "Load",
+      hint: "Replaces this slot's deck (or full team for multi-build codes)",
+      onApply: codeLoad,
+    },
+  });
 }
 async function _applySlotCodeBuild(o, includeMeta){
-  const m = team[BLD.i], msg = $("#codeInMsg");
+  const m = team[BLD.i];
   const sw = String(o.char_id) !== String(m.char_id);
   let target = m, swappedWith = -1;
   if(sw){
@@ -5513,10 +5672,10 @@ async function _applySlotCodeBuild(o, includeMeta){
   BLD.info = null;
   const liveN = (o.cards || []).filter(e => !e.removed).length;
   const eqNote = includeMeta && Array.isArray(o.gear) ? `, ${o.gear.length} equip` : "";
-  msg.innerHTML = `<span style="color:#6dff8e">${esc(o.name)}: ${liveN} cards${eqNote}, ${o.check.points} / ${o.check.cap} Faint Memory${swappedWith >= 0 ? ` — swapped with slot ${swappedWith + 1} (${esc(o.name)})` : (sw ? " — this slot now holds " + esc(o.name) : "")}</span>`
+  const msgHtml = `<span style="color:#87e0a8">${esc(o.name)}: ${liveN} cards${eqNote}, ${o.check.points} / ${o.check.cap} Faint Memory${swappedWith >= 0 ? ` — swapped with slot ${swappedWith + 1} (${esc(o.name)})` : (sw ? " — this slot now holds " + esc(o.name) : "")}</span>`
     + (o.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") + (o.check.warnings || []).map(w => `<div class="warn">${esc(w)}</div>`).join("");
   renderSlots(); setupSave(); await openBuilder(BLD.i);
-  await refreshCodeOut(_codeFmt);
+  if(ioDlg.open){ openCode(); $("#ioMsg").innerHTML = msgHtml; }
 }
 async function codeLoadMetaAll(){
   const pending = _codePendingMeta; if(!pending || !pending.builds.length) return;
@@ -5526,10 +5685,10 @@ async function codeLoadMetaAll(){
   const loaded = pending.builds.slice(0, 3);
   const extra = pending.builds.length > 3 ? ` (first 3 of ${pending.builds.length} loaded)` : "";
   const warns = [...(pending.notes || []), ...loaded.flatMap(b => [...(b.notes || []).map(n => `${b.name}: ${n}`), ...((b.check && b.check.warnings) || []).map(w => `${b.name}: ${w}`)])];
-  $("#codeInMsg").innerHTML = `<span style="color:#6dff8e">Loaded team: ${loaded.map(b => `${esc(b.name)} (${b.cards.filter(e => !e.removed).length} cards, ${(b.gear || []).length} equip)`).join(" · ")}${esc(extra)}</span>`
+  const msgHtml = `<span style="color:#87e0a8">Loaded team: ${loaded.map(b => `${esc(b.name)} (${b.cards.filter(e => !e.removed).length} cards, ${(b.gear || []).length} equip)`).join(" · ")}${esc(extra)}</span>`
     + warns.map(w => `<div class="warn">${esc(w)}</div>`).join("");
   await openBuilder(BLD.i);
-  await refreshCodeOut(_codeFmt);
+  if(ioDlg.open){ openCode(); $("#ioMsg").innerHTML = msgHtml; }
 }
 async function codeLoadMetaSlot(idx){
   const pending = _codePendingMeta; if(!pending || !pending.builds[idx]) return;
@@ -5537,16 +5696,17 @@ async function codeLoadMetaSlot(idx){
   await _applySlotCodeBuild({...b, notes: [...(pending.notes || []), ...(b.notes || [])]}, true);
 }
 async function codeLoad(){
-  const m = team[BLD.i], code = $("#codeIn").value.trim(), msg = $("#codeInMsg"); if(!code) return;
+  const m = team[BLD.i], code = ($("#setupText")?.value || "").trim(), msg = $("#ioMsg"); if(!code) return;
   _codePendingMeta = null;
-  msg.textContent = "reading…";
+  _ioSetMsg(msg, "Reading code…");
   const r = await fetch("api/builder/load", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({code})});
   const o = await r.json().catch(() => ({error: "server error"}));
-  if(o.error){ msg.innerHTML = `<span class="note">${esc(o.error)}</span>`; return; }
+  if(o.error){ _ioSetMsg(msg, o.error, "#ff8080"); return; }
   if(o.format === "metadecks" && Array.isArray(o.builds) && o.builds.length > 1){
     _codePendingMeta = o;
     const order = o.builds.map((b, i) => [b, i]).sort((a, b) => (String(b[0].char_id) === String(m.char_id) ? 1 : 0) - (String(a[0].char_id) === String(m.char_id) ? 1 : 0));
     const nLoad = Math.min(3, o.builds.length);
+    msg.style.color = "";
     msg.innerHTML = `<div>cznmetadecks team code (${o.builds.length} builds) — load all or pick one for slot ${BLD.i + 1}:</div>`
       + `<div class="code-picks"><button type="button" class="primary" onclick="codeLoadMetaAll()">Load full team (${nLoad})</button>`
       + order.map(([b, i]) => `<button type="button" onclick="codeLoadMetaSlot(${i})">${esc(b.name)} (${b.cards.filter(e => !e.removed).length}c · ${(b.gear || []).length}eq · ${b.check.points}/${b.check.cap})</button>`).join("")
@@ -5555,7 +5715,24 @@ async function codeLoad(){
   }
   await _applySlotCodeBuild(o, o.format === "metadecks");
 }
-function bldReset(){ const m = team[BLD.i]; m.deck = []; m.copies = []; delete m.cards; BLD.chk = null; paintBuilder(); renderSlots(); bldCheck(); }
+let _bldResetTimer = 0;
+function disarmBldReset(){
+  if(_bldResetTimer){ clearTimeout(_bldResetTimer); _bldResetTimer = 0; }
+  const btn = $("#bldResetBtn");
+  if(btn){ btn.textContent = "Base deck"; btn.classList.remove("armed"); }
+}
+function bldReset(){
+  const btn = $("#bldResetBtn");
+  if(btn && !btn.classList.contains("armed")){
+    btn.classList.add("armed");
+    btn.textContent = "Confirm reset?";
+    clearTimeout(_bldResetTimer);
+    _bldResetTimer = setTimeout(disarmBldReset, 3500);
+    return;
+  }
+  disarmBldReset();
+  const m = team[BLD.i]; m.deck = []; m.copies = []; delete m.cards; BLD.chk = null; paintBuilder(); renderSlots(); bldCheck();
+}
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button,.tab").forEach(x => x.classList.remove("on"));
   b.classList.add("on"); $("#t-" + b.dataset.t).classList.add("on");
@@ -5803,7 +5980,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.3.8"), import("./rigby-adapter.mjs?v=0.3.8")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.4.0"), import("./rigby-adapter.mjs?v=0.4.0")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

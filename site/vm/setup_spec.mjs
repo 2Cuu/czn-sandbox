@@ -1,23 +1,23 @@
 // Battle setup rules, presets, content config, deck builder, and VM spec extraction.
 
-import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.3.8';
+import { lst, num, intNum, cmpStr, round2, round4 } from './catalog.mjs?v=0.4.0';
 import {
   ascendFor, corruptionEffects, fragCharSetting, fragMaxLevel, fragmentCatalog, fragmentStats, fragStartSubs, gearStats, isReleasedUnit, layeredStat, loadCombatant,
   partnerList, partnerPassives, partnerStatRates, partnerStats,
   potentialActive as potActive, anotherStat as potAnotherStat, csAdds as potCsAdds, potentialEffects as potEffects, skillEvAdd as potSkillEvAdd, potentialValidate as potValidate,
   sheetKey, statsFor, supportSparks,
-} from './domain_core.mjs?v=0.3.8';
+} from './domain_core.mjs?v=0.4.0';
 import {
   contentsRow, EM_PREFIX, encounterFight, gRound, monsterFaction, SC_PREFIX, SE_PREFIX, stageFor,
   T_CONTENTS, T_EVM, T_SIM_DEF, T_TRIAL, TR_PREFIX,
-} from './stages.mjs?v=0.3.8';
-import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.3.8';
+} from './stages.mjs?v=0.4.0';
+import { cardArt, egoFrameFor, modelId, startModel } from './scene.mjs?v=0.4.0';
 import {
   activeSynergies, allSparks, applySparks, cardGrades, cardSeason, cardTalentEntries, checkCard, CLASS_DEF_BASED, deckCounts,
   DEF_BASED, describeCard, DESIRE_TALENTS, desireCard, desireCount, desireDefault, desireId, dishCourseNo,
   divineMeta, EGO_COMMON, egoCommon, egoLabel, eligible, fmtNum, gameDataFor, isDivine, isSignatureVersion,
   limitBreakCsChanges, luxUmbra, markup, resolveSparkText, reward, seasonWarnings, sparkRow, Tips,
-} from './describe.mjs?v=0.3.8';
+} from './describe.mjs?v=0.4.0';
 
 export const B1_NODE = 'battle_node_01_01_1';
 export const B1_TEAM = [
@@ -408,6 +408,20 @@ function baseDefOf(line) {
   let s = 0; for (const [src, a] of line.parts) if (!_isAdded(src)) s += a; return s;
 }
 
+const STAT_NOTE_LABEL = {
+  S_RED_DMG_RATE: 'Passion Dmg', S_GREEN_DMG_RATE: 'Order Dmg', S_BLUE_DMG_RATE: 'Justice Dmg',
+  S_PURPLE_DMG_RATE: 'Void Dmg', S_ORANGE_DMG_RATE: 'Instinct Dmg',
+  S_ADDI_ATK_DMG_RATE: 'Extra Attack Dmg', S_DOT_ATK_DMG_RATE: 'DoT Dmg',
+  S_CHARGING_POWER: 'EP Charge', S_CHARGING_POWER_INC_ADD: 'EP Charge',
+  S_HP_MAX_UP_PCT: 'Max HP',
+};
+export function statNoteName(stat) {
+  if (STAT_NOTE_LABEL[stat]) return STAT_NOTE_LABEL[stat];
+  const mt = LAYER_STAT_RE.exec(stat);
+  if (mt) return mt[1];
+  return String(stat || '').replace(/^S_/, '').replace(/_(INC_ADD|INC_RATE|RATE|ADD|OUT|IN)\b/g, '').replace(/_/g, ' ');
+}
+
 export function applyStatUps(m, ups, notes, rules = null) {
   const shieldAdd = rules?.shield_add_def ?? 0.5;
   const criMax = rules?.cri_max ?? 100;
@@ -418,22 +432,24 @@ export function applyStatUps(m, ups, notes, rules = null) {
     if (stat === 'S_HP_MAX_UP_PCT') { s_ = 'hp'; layer = 'rate_in'; }
     else if (mt) { s_ = mt[1].toLowerCase(); layer = mt[2].toLowerCase(); }
     else if (stat === 'S_CRI' || stat === 'S_CRI_INC_ADD' || stat === 'S_CRI_INC_ADD_IN') {
-      m.cri = Math.min(criMax, m.cri + v); notes.push(`${m.name}: ${lbl} crit ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
+      m.cri = Math.min(criMax, m.cri + v); notes.push(`${m.name}: ${lbl} Crit ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
     } else if (stat === 'S_CRI_DMG_RATE') {
-      m.cri_dmg += v; notes.push(`${m.name}: ${lbl} crit damage ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
+      m.cri_dmg += v; notes.push(`${m.name}: ${lbl} Crit Dmg ${v >= 0 ? '+' : ''}${fmtNum(v)}%`); continue;
     } else {
       m.stat_extra[stat] = (m.stat_extra[stat] || 0) + v;
-      notes.push(`${m.name}: ${lbl} ${stat} ${v >= 0 ? '+' : ''}${fmtNum(v)}`); continue;
+      const pct = /RATE|PCT/.test(stat) ? '%' : '';
+      notes.push(`${m.name}: ${lbl} ${statNoteName(stat)} ${v >= 0 ? '+' : ''}${fmtNum(v)}${pct}`); continue;
     }
     const lay = m.layers?.[s_];
-    if (!lay) { notes.push(`${m.name}: ${lbl} ${stat} ${v >= 0 ? '+' : ''}${fmtNum(v)} skipped`); continue; }
+    const isRate = layer === 'rate_in' || layer === 'rate_out';
+    if (!lay) { notes.push(`${m.name}: ${lbl} ${statNoteName(stat)} ${v >= 0 ? '+' : ''}${fmtNum(v)}${isRate ? '%' : ''} skipped`); continue; }
     const old = layeredOf(lay);
     lay[layer] = (lay[layer] || 0) + v;
     const d = layeredOf(lay) - old;
     m[ATTR_MAP[s_]] += d;
     if (s_ === 'def') m.def_shield += d * shieldAdd;
     (m.stat_parts[s_] ||= []).push([lbl, d]);
-    notes.push(`${m.name}: ${lbl} ${stat} ${v >= 0 ? '+' : ''}${fmtNum(v)}% -> ${s_.toUpperCase()} ${d >= 0 ? '+' : ''}${fmtNum(d)}`);
+    notes.push(`${m.name}: ${lbl} ${s_.toUpperCase()} ${v >= 0 ? '+' : ''}${fmtNum(v)}${isRate ? '%' : ''} → ${s_.toUpperCase()} ${d >= 0 ? '+' : ''}${fmtNum(d)}`);
   }
 }
 

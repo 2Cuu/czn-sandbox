@@ -4,8 +4,8 @@
 // Bone timeline values are relative to the setup pose: rotation, translation and shear are added,
 // scale is multiplied. A key is { time, value, curve }; vector values are arrays.
 
-import { LINEAR, ease } from './curve.js?v=0.3.8';
-import { lerp } from './math.js?v=0.3.8';
+import { LINEAR, ease } from './curve.js?v=0.4.0';
+import { lerp } from './math.js?v=0.4.0';
 
 /** Spine 3.8 bone timeline channels, in application order. */
 export const BONE_CHANNELS = ['rotate', 'translate', 'scale', 'shear'];

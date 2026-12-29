@@ -789,7 +789,6 @@ const STAGEUI = (() => {
     if(art) hd.style.backgroundImage = `linear-gradient(180deg,#0b0d15 0%,#0b0d1580 40%,#0b0d15f2 100%), url("${img(art)}")`;
     add(hd, "div", "sx-crumb", esc(crumb));
     add(hd, "div", "sx-dtitle", esc(title));
-    if(SG && SG.desc) add(hd, "div", "sx-ddesc", esc(SG.desc));
     if(tags.length || key === cur) add(hd, "div", "sx-dtags", tags.map(t => `<em>${esc(t)}</em>`).join("") + (key === cur ? `<em class="t-cur">current stage</em>` : ""));
     if(SG && SG.gr_pair && SC && SC.id === "ch_gr"){
       const sibs = SC.groups.filter(x => x.gr_pair === SG.gr_pair).sort((a, b) => (a.gr_phase || 0) - (b.gr_phase || 0));
@@ -818,11 +817,16 @@ const STAGEUI = (() => {
       }
       const next = add(dv, "button", "sx-step", "›"); next.title = "Next (→)"; next.onclick = () => stepDiff(1);
     }
-    if(SG && SG.rule) add(D, "div", "sx-rule", `<b>${SC.id === "ch_trials" ? "Note" : "Rule"}</b> ${esc(SG.rule)}` +
-      (SC.id === "ch_trials" ? "" : SC.id === "ch_hyper" ? `<small>Applied in battle: the singularity picked below (B143).</small>` : SC.id === "ch_arena" ? `<small>Applied in battle: the rule, plus the arena cards and strategy sets picked below (B144).</small>` : SC.id === "ch_gr" ? `<small>Applied in battle: the team buffs, the score rules (with the difficulty bonus), the turn limit, ${/^gh:/.test(key) ? "and win on boss kill in both Vanguard and Rearguard (Hunt mode)." : "the Vanguard's win on the boss kill and the Rearguard's infinite-HP boss."} Not applied: server-side deck changes and the seasonal save-data bonus.</small>` : SC.id === "ch_fso" ? `<small>Applied in battle: the team buffs above, the score rules, the turn limit and the infinite-HP boss (B71).</small>` : SC.id === "ch_nd" ? `<small>Applied in battle: the modifiers picked below (B221).</small>` : `<small>Shown for reference: the sandbox does not apply stage rules yet.</small>`));
+    const pre = add(D, "div", "sx-sing sx-preset"); pre.hidden = true;
+    const stats = add(D, "div", "sx-stats", `<div><span class="sx-k">Recommended</span><b>…</b></div><div><span class="sx-k">Enemy level</span><b>…</b></div>` +
+      `<div><span class="sx-k">Waves</span><b>…</b></div><div class="sx-weak"><span class="sx-k">Weak to</span><b>…</b></div>`);
+    // Interactive stage controls first (modifiers, bonus turns, singularity, arena cards), then full waves & enemies,
+    // with long rules/scoring/flavor text tucked in the collapsible details block at the bottom
+    if(SG && SG.gr_bonus && /^(?:gr|gh):[^:]+:2$/.test(key)) grPicker(D, SG);
+    if(SG && SG.nd_mods && SG.nd_mods.length && /^nd:/.test(key)) ndPicker(D, SG, key);
     if(SG && SG.sing && SG.sing.length && /^hs:/.test(key)){
       const sv = add(D, "div", "sx-sing"), on = singOf(key);
-      add(sv, "span", "sx-k", "Singularity <small>(the game makes you pick one per team)</small>");
+      add(sv, "span", "sx-k", "Singularity <small>(pick one per team)</small>");
       for(const o of [{i: 0, desc: "None"}, ...SG.sing]){
         const b = add(sv, "button", "sx-schip" + (o.i === on ? " on" : ""), o.i ? `<b>${o.i}</b><span>${esc(o.desc)}</span>` : `<b>–</b><span>None</span>`);
         b.title = o.i ? `${o.desc}${o.cond ? "\nCondition: " + o.cond : ""}` : "No singularity";
@@ -830,12 +834,8 @@ const STAGEUI = (() => {
       }
     }
     if(SG && SG.arena_season && SC.arena && SC.arena[SG.arena_season] && /^ea:/.test(key)) arenaPicker(D, SC.arena[SG.arena_season], SG);
-    if(SG && SG.nd_mods && SG.nd_mods.length && /^nd:/.test(key)) ndPicker(D, SG, key);
-    if(SG && SG.gr_bonus && /^(?:gr|gh):[^:]+:2$/.test(key)) grPicker(D, SG);
-    const pre = add(D, "div", "sx-sing sx-preset"); pre.hidden = true;     // B147 / B148: Team switch (filled below)
-    const stats = add(D, "div", "sx-stats", `<div><span class="sx-k">Recommended</span><b>…</b></div><div><span class="sx-k">Enemy level</span><b>…</b></div>` +
-      `<div><span class="sx-k">Waves</span><b>…</b></div><div class="sx-weak"><span class="sx-k">Weak to</span><b>…</b></div>`);
     const body = add(D, "div", "sx-waves", `<div class="sx-load">Loading enemies…</div>`);
+    const infoBox = add(D, "div", "sx-infoarea");
     const foot = add(D, "div", "sx-foot");
     const go = add(foot, "button", "sx-go primary", `Enter battle <kbd>Enter</kbd>`); go.onclick = enter; go.title = "Start a battle on this stage";
     add(foot, "span", "sx-key", esc(fullKey(key)));
@@ -845,48 +845,55 @@ const STAGEUI = (() => {
     const b = stats.querySelectorAll("b");
     b[0].textContent = p.recommend_level ? "LV " + p.recommend_level : (lvRow && lvRow.lv ? "LV " + lvRow.lv : "—");
     b[1].textContent = p.monster_level ? "LV " + p.monster_level : "—";
-    // the preview is the base key's (no bonus): the Rearguard's turns come from the bonus picked here
     const grTurns = g => g.phase === 2 ? g.max_turn - g.turn_bonus + Math.min(GRB, g.turn_add_max) : g.max_turn;
-    b[2].textContent = p.gr ? `${p.gr.phase === 1 ? "Vanguard" : "Rearguard"} · ${grTurns(p.gr)} turns` : p.fso ? "Boss · ∞ HP" : p.boss ? `Boss · ${p.boss.max} phases` : String(p.waves.length);
+    b[2].textContent = p.gr ? `${p.gr.phase === 1 ? "Vanguard" : "Rearguard"} · ${grTurns(p.gr)}T` : p.fso ? "Boss · ∞ HP" : p.boss ? `Boss · ${p.boss.max} phases` : String(p.waves.length);
     b[3].innerHTML = p.weak.length ? p.weak.map(w => `<span class="sx-ego" title="${esc(w.res)}" style="background-image:url('${img(`img/icon_monster_${w.res}.sct`)}')"></span>`).join("") : "—";
-    // B71 Full-Scale Offensive: the boss cannot die -- turn limit, score rules, stars
-    const fsoNote = f => `<div class="sx-note"><b>Infinite HP</b>: the boss never loses HP and cannot die. Deal as much damage as you can in <b>${f.max_turn || "?"} turns</b>; damage becomes score `
-      + `(full up to ${Math.round(f.score_inflection).toLocaleString("en-US")}, then slower toward ${Math.round(f.score_cap).toLocaleString("en-US")}), x${Number((1 + f.difficulty_bonus).toFixed(4))} with the difficulty bonus`
-      + (f.card_cap >= 0 ? `; one card use scores at most ${f.card_cap.toLocaleString("en-US")} damage` : "")
-      + ((f.stars && f.stars.length) ? `. Stars at ${f.stars.map(x => x.toLocaleString("en-US")).join(" / ")}.` : `.`) + (f.rules.length ? `<br>${f.rules.map(esc).join("<br>")}` : "") + `</div>`;
-    // B160: the Spiral Tower's rules (every floor)
-    const towerNote = p.tower && p.tower.rules.length ? `<div class="sx-note"><b>Spiral Tower rules</b><br>${p.tower.rules.map(esc).join("<br>")}</div>` : "";
-    // B261 Great Rift: Vanguard (win by defeating the boss) / Rearguard (score), turn limit, score rules
-    const n0 = x => Math.round(x || 0).toLocaleString("en-US");
-    const grNote = g => `<div class="sx-note"><b>${/^gh:/.test(key) ? "Great Rift Hunt" : "Great Rift"} ${esc(g.season_label)} · ${/^gh:/.test(key) ? "hunt" : "rank"} ${g.rank} · ${g.phase === 1 ? "Vanguard" : "Rearguard"}</b>${g.boss_title ? " — " + esc(g.boss_title) : ""}<br>`
-      + (g.phase === 1 ? `Defeat the boss within <b>${g.max_turn} turns</b>${g.kill_count > 1 ? ` (${g.kill_count} times)` : ""}; turns you do not use carry over to the Rearguard (max ${g.turn_add_max}). Damage scores 1:1`
-          + (g.phase1_max >= 0 ? `, at most ${n0(g.phase1_max)} at this level` : "")
-        : `<b>${grTurns(g)} turns</b> (5 + ${Math.min(GRB, g.turn_add_max)} bonus). ` + (g.score_inflection > 1 ? `Damage scores in full up to ${n0(g.score_inflection)}, then slower toward ${n0(g.score_cap)}`
-          : `Damage scores less and less as it adds up (toward ${n0(g.score_cap)})`)
-          + (g.shield_rev > 0 ? `; damage your Shield blocks scores x${g.shield_rev}${g.perfect_rev > 0 ? ` (x${g.perfect_rev} more when it blocks the whole hit)` : ""}` : "")
-          + (g.heal_rev > 0 ? `; healing scores x${g.heal_rev}` : ""))
-      + `; x${Number((1 + g.difficulty_bonus).toFixed(4))} with the difficulty bonus` + (g.card_cap >= 0 ? `; one card use scores at most ${n0(g.card_cap)} damage` : "") + `.`
-      + (g.save_bonus ? ` Seasonal save data adds +${g.save_bonus}% to the final score per save (not applied in the lab).` : "")
-      + (g.tip ? `<br><i>${esc(stripMarkup(g.tip))}</i>` : "")
-      + (g.rules.length ? `<br>${g.rules.map(esc).join("<br>")}` : "") + `</div>`;
-    body.innerHTML = towerNote + (p.gr ? grNote(p.gr) : p.fso ? fsoNote(p.fso) : p.boss ? `<div class="sx-note">Boss with ${p.boss.max} phases (${esc(p.boss.type.toLowerCase())}): it comes back stronger before it falls.</div>` : "") +
-      p.waves.map((wv, i) => `<div class="sx-wave"><div class="sx-wh">${p.boss ? "Boss" : "Wave " + (i + 1)}<small>${wv.length} enem${wv.length === 1 ? "y" : "ies"}</small></div>` +
+    body.innerHTML = p.waves.map((wv, i) => `<div class="sx-wave"><div class="sx-wh">${p.boss ? "Boss" : "Wave " + (i + 1)}<small>${wv.length} enem${wv.length === 1 ? "y" : "ies"}</small></div>` +
         wv.map(u => `<div class="sx-mob" title="${esc(u.id || "")}"><span class="sx-face" style="background-image:url('${img(u.face)}')">` +
           (u.faction ? `<i style="background-image:url('${img(u.faction)}')"></i>` : "") + `</span>` +
           `<span class="sx-mn">${esc(u.name)}${u.phase ? ` <em>phase ${u.phase}</em>` : ""}${(u.keywords || []).map(k => ` <em class="sx-kw">✦ ${esc(k)}</em>`).join("")}</span>` +
           `<span class="sx-num"><small>HP</small>${u.limitless ? "∞" : u.hp ?? "?"}</span><span class="sx-num"><small>ATK</small>${u.atk ?? "?"}</span><span class="sx-num"><small>DEF</small>${u.def ?? "?"}</span></div>`).join("") + `</div>`).join("");
+
+    // Rules, scoring formulas, and flavor text neatly tucked below waves & modifiers
+    const n0 = x => Math.round(x || 0).toLocaleString("en-US");
+    const infoParts = [];
+    if(SG && SG.rule) infoParts.push(`<div class="sx-rule"><b>${SC.id === "ch_trials" ? "Note" : "Rule"}</b> ${esc(SG.rule)}</div>`);
+    if(p.tower && p.tower.rules.length) infoParts.push(`<div class="sx-note"><b>Spiral Tower rules</b><br>${p.tower.rules.map(esc).join("<br>")}</div>`);
+    if(p.gr){
+      const g = p.gr;
+      infoParts.push(`<div class="sx-note"><b>${/^gh:/.test(key) ? "Great Rift Hunt" : "Great Rift"} ${esc(g.season_label)} · ${/^gh:/.test(key) ? "hunt" : "rank"} ${g.rank} · ${g.phase === 1 ? "Vanguard" : "Rearguard"}</b>${g.boss_title ? " — " + esc(g.boss_title) : ""}<br>`
+        + (g.phase === 1 ? `Defeat within <b>${g.max_turn} turns</b>${g.kill_count > 1 ? ` (${g.kill_count}×)` : ""}; unused turns carry to Rearguard (max +${g.turn_add_max}).`
+          : `<b>${grTurns(g)} turns</b> (5 + ${Math.min(GRB, g.turn_add_max)} bonus). ` + (g.score_inflection > 1 ? `Full score to ${n0(g.score_inflection)}, tapers to ${n0(g.score_cap)}` : `Tapers toward ${n0(g.score_cap)}`)
+            + (g.shield_rev > 0 ? `; Shield block ×${g.shield_rev}${g.perfect_rev > 0 ? ` (+×${g.perfect_rev} full block)` : ""}` : "")
+            + (g.heal_rev > 0 ? `; Healing ×${g.heal_rev}` : ""))
+        + ` · ×${Number((1 + g.difficulty_bonus).toFixed(4))} diff bonus` + (g.card_cap >= 0 ? ` · card cap ${n0(g.card_cap)}` : "")
+        + (g.tip ? `<br><i>${esc(stripMarkup(g.tip))}</i>` : "")
+        + (g.rules.length ? `<br>${g.rules.map(esc).join("<br>")}` : "") + `</div>`);
+    } else if(p.fso){
+      const f = p.fso;
+      infoParts.push(`<div class="sx-note"><b>Infinite HP</b> · <b>${f.max_turn || "?"} turns</b> · full score to ${Math.round(f.score_inflection).toLocaleString("en-US")}, cap ${Math.round(f.score_cap).toLocaleString("en-US")}, ×${Number((1 + f.difficulty_bonus).toFixed(4))}`
+        + (f.card_cap >= 0 ? `, card cap ${f.card_cap.toLocaleString("en-US")}` : "")
+        + ((f.stars && f.stars.length) ? `. Stars: ${f.stars.map(x => x.toLocaleString("en-US")).join(" / ")}.` : ".") + (f.rules.length ? `<br>${f.rules.map(esc).join("<br>")}` : "") + `</div>`);
+    } else if(p.boss){
+      infoParts.push(`<div class="sx-note">Boss with ${p.boss.max} phases (${esc(p.boss.type.toLowerCase())}).</div>`);
+    }
+    if(SG && SG.desc) infoParts.push(`<div class="sx-ddesc">${esc(SG.desc)}</div>`);
+    if(infoParts.length){
+      const lbl = (p.gr || p.fso) ? "Rules, scoring & details" : (SG && SG.rule ? "Stage rules & details" : "Stage details");
+      infoBox.innerHTML = `<details class="sx-infodet"><summary>${esc(lbl)}</summary><div class="sx-infobody">${infoParts.join("")}</div></details>`;
+    }
   }
-  // B261: Great Rift Rearguard bonus turns (the Vanguard's left-over turns, max boss_rank_turn_add_max)
   function grPicker(D, SG){
     const sv = add(D, "div", "sx-sing sx-grb");
-    add(sv, "span", "sx-k", `Bonus turns <small>(turns left over from your Vanguard battle, max ${SG.gr_bonus}; the same for every Rearguard)</small>`);
+    add(sv, "span", "sx-k", `Bonus turns <small>(from Vanguard, max +${SG.gr_bonus})</small>`);
+    const row = add(sv, "div", "sx-grb-row");
     const curB = Math.max(0, Math.min(GRB, SG.gr_bonus));
     for(let i = 0; i <= SG.gr_bonus; i++){
-      const b = add(sv, "button", "sx-schip" + (i === curB ? " on" : ""), `<b>+${i}</b><span>${i ? `Vanguard won on turn ${10 - i}${i === SG.gr_bonus ? " or earlier" : ""}` : "No turns left over"}</span>`);
+      const b = add(row, "button", "sx-chip" + (i === curB ? " on" : ""), i ? `+${i}T` : "0");
+      b.title = i ? `Vanguard cleared on turn ${10 - i}${i === SG.gr_bonus ? " or earlier" : ""} (+${i} turns)` : "No bonus turns";
       b.onclick = () => { setGrb(i); renderDetail(); };
     }
   }
-  // B221: Nebula Distortion difficulty modifiers (normal pool for Tiers 1-4, Singularity pool for Tier 5 when present)
   function ndPicker(D, SG, key){
     const isSing = ndIsSing(key);
     const mods = isSing ? SG.nd_mods_sing : SG.nd_mods;
@@ -894,8 +901,9 @@ const STAGEUI = (() => {
     const on = new Set(ndOf(key).filter(i => valid.has(i))), all = mods.length;
     const score = mods.filter(o => on.has(o.i)).reduce((a, o) => a + (o.score || 0), 0);
     const sv = add(D, "div", "sx-sing sx-ndm");
-    add(sv, "span", "sx-k", `Difficulty modifiers${isSing ? " (Singularity)" : ""} <small>${on.size}/${all} picked · score +${score.toLocaleString("en-US")} · applied in battle (B221)</small>`);
-    const tg = add(sv, "button", "sx-schip", on.size === all ? `<b>–</b><span>Clear all</span>` : `<b>+</b><span>Pick all</span>`);
+    const hd = add(sv, "div", "sx-ndm-hd");
+    add(hd, "span", "sx-k", `Difficulty modifiers${isSing ? " (Singularity)" : ""} <small>${on.size}/${all} · +${score.toLocaleString("en-US")}</small>`);
+    const tg = add(hd, "button", "sx-chip", on.size === all ? "Clear all" : "Pick all");
     tg.onclick = () => { setNd(key, on.size === all ? [] : mods.map(o => o.i)); renderDetail(); };
     for(const o of mods){
       const b = add(sv, "button", "sx-schip" + (on.has(o.i) ? " on" : ""), `<b>${o.i}</b><span>${esc(o.desc)}</span>`);

@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.3.8';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.4.0';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.3.8';
-import { customMeta, stagePreview } from './stages.mjs?v=0.3.8';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.3.8';
-import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.3.8';
+} from './domain_core.mjs?v=0.4.0';
+import { customMeta, stagePreview } from './stages.mjs?v=0.4.0';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.4.0';
+import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.4.0';
 import {
   applySparks, cardTalentEntries, describeCard, dishCourseNo, divineMeta, egoCommon, egoLabel, gameDataFor, godLabels,
   itemSeason, limitBreakCsChanges, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.3.8';
+} from './describe.mjs?v=0.4.0';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
-  outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments, substatRankRolls,
-} from './setup_spec.mjs?v=0.3.8';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.3.8';
+  outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments, statNoteName, substatRankRolls,
+} from './setup_spec.mjs?v=0.4.0';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.4.0';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;
@@ -1179,8 +1179,64 @@ export class LabApi {
       g.chaos = !!kind;
       g.chaos_kind = kind;
       g.season = itemSeason(this.cat, g.id);
+      g.planets = [];
       for (const st of g.stars || []) st.html = markup(st.text, this.data);
     }
+    // Data-driven Chaos planet availability (standard + seasonal planets, bans, faction drops, & collections)
+    const planets = [];
+    try {
+      const rawRelic = new Map();
+      for (const t of this.cat.tableNames('*@relic')) {
+        for (const r of this.cat.rows(t)) {
+          if (r.relic_category === 'EQUIPMENT') rawRelic.set(r.id, r);
+        }
+      }
+      const colByChaos = new Map();
+      for (const r of this.cat.rows('chaos_collection_relic@chaos_collection_relic')) {
+        const m = /^(chaos_\d+)_relic/.exec(String(r.id || ''));
+        if (!m) continue;
+        let s = colByChaos.get(m[1]);
+        if (!s) colByChaos.set(m[1], (s = new Set()));
+        if (rawRelic.has(r.link_relic_id)) s.add(r.link_relic_id);
+      }
+      const FAC_TAG = { chaos_religion: 'chr', variant: 'variant', invader: 'invader', nihilum: 'nihilum', secred: 'secred', diallos: 'diallos' };
+      const CAMP_TAGS = new Set(Object.values(FAC_TAG));
+      const chaosRows = this.cat.rows('chaos@chaos').slice().sort((a, b) => intNum(a.sort, 999) - intNum(b.sort, 999));
+      for (const c of chaosRows) {
+        const sc = this.cat.row('stage_component@stage_component', c.link_stage_component_id) || {};
+        const exTags = lst(sc.link_extra_tag_id);
+        const banTags = new Set(exTags.map(t => `${t}_ban`));
+        const mainFac = FAC_TAG[sc.main_link_faction_id] || '';
+        const subFac = FAC_TAG[sc.sub_link_faction_id] || '';
+        const colSet = colByChaos.get(c.id) || new Set();
+        const sm = /^savedata_s(\d+)$/i.exec(String(c.link_savedata_season_id || ''));
+        const season = sm ? Number(sm[1]) : null;
+        const name = this.cat.text(c.title || '') || c.id;
+        planets.push({ id: c.id, name, season });
+        for (const g of items) {
+          if (g.chaos) continue;
+          const r = rawRelic.get(g.id);
+          if (!r) continue;
+          const rEx = lst(r.link_extra_tag_id);
+          if (rEx.some(t => banTags.has(t))) continue;
+          const dsTags = rEx.filter(t => /^ds\d+$/.test(t));
+          if (dsTags.length) {
+            if (dsTags.some(t => exTags.includes(t))) g.planets.push(c.id);
+            continue;
+          }
+          if (colSet.has(g.id)) { g.planets.push(c.id); continue; }
+          const rTags = lst(r.reward_tag);
+          const camp = rTags.filter(t => CAMP_TAGS.has(t));
+          if (camp.length) {
+            if (camp.includes(mainFac) || (camp.includes(subFac) && rTags.includes('delang'))) g.planets.push(c.id);
+            continue;
+          }
+          if (rTags.includes('chaos_cult')) continue;
+          if (rTags.includes('fgt') || rTags.includes('delang') || rTags.includes('akcalion')) g.planets.push(c.id);
+        }
+      }
+    } catch (_) {}
+    this._gearPlanets = planets;
     return (this._gearCache = items);
   }
 
@@ -1448,7 +1504,8 @@ export class LabApi {
     if (method === 'GET' && path === '/api/gear/meta') {
       const frag = fragmentCatalog(this.cat, params.get('char') || null);
       for (const st of frag.sets || []) for (const t of st.tiers || []) t.html = markup(t.text, this.data);
-      return ok({ fragments: frag, gear: this._getGearCache() });
+      const gear = this._getGearCache();
+      return ok({ fragments: frag, gear, planets: this._gearPlanets || [] });
     }
 
     if (method === 'GET' && (m = /^\/api\/gear\/preset\/([^/]+)$/.exec(path))) {
@@ -1487,10 +1544,11 @@ export class LabApi {
             for (let mi = 0; mi < members.length; mi++) {
               applyStatUps(members[mi], [[stat, v, `${lbl} (${src.name}, team)`]], mi === slot ? notes : []);
             }
+            const sLbl = statNoteName(stat);
             if (si === slot) {
-              notes.push(`${lbl}: ${stat} ${v >= 0 ? '+' : ''}${fmtG(v)}% also applies to every teammate in battle`);
+              notes.push(`${lbl}: ${sLbl} ${v >= 0 ? '+' : ''}${fmtG(v)}% also applies to every teammate in battle`);
             } else {
-              notes.push(`${lbl} (${src.name}, team): ${stat} ${v >= 0 ? '+' : ''}${fmtG(v)}%`);
+              notes.push(`${lbl} (${src.name}, team): ${sLbl} ${v >= 0 ? '+' : ''}${fmtG(v)}%`);
             }
           }
         }

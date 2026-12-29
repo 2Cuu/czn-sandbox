@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.3.8';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.3.8';
-import {LabApi} from './vm/api.mjs?v=0.3.8';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.3.8';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.3.8';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.3.8';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.3.8';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.4.0';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.4.0';
+import {LabApi} from './vm/api.mjs?v=0.4.0';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.4.0';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.4.0';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.4.0';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.4.0';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -440,24 +440,30 @@ async function request(url, method = 'GET', body = '') {
         const baseHints = base.hints || null;
         delete base.hints;
         const bTot = Number(base.total_damage || 0);
+        const baseInexact = Boolean(base.orig_total > 0 && base.alignment && base.alignment.mode !== 'exact');
         const rarity = ['common', 'uncommon', 'rare', 'legend'].includes(req.rarity) ? req.rarity : 'legend';
         const rolls = substatRankRolls(labApi.cat, {rarity});
         const ranked = [];
-        const specDmgCache = new Map([[JSON.stringify(baseSpec), bTot]]);
+        const inexactRolls = [];
+        const specResCache = new Map([[JSON.stringify(baseSpec), {dmg: bTot, inexact: baseInexact}]]);
         for (const rDef of rolls) {
           const vSpec = labApi.extractSpec(baseOverride, {slot_index: slotIndex, kind: rDef.kind, value: rDef.value}, {commit: false});
           applyStartPicks(vSpec, activeStartPicks);
           const specKey = JSON.stringify(vSpec);
-          let vTot = specDmgCache.get(specKey);
-          if (vTot === undefined) {
+          let cached = specResCache.get(specKey);
+          if (cached === undefined) {
             const res = await vmBridge.replaySummary(vSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
             delete res.hints;
-            vTot = Number(res.total_damage || 0);
-            specDmgCache.set(specKey, vTot);
+            cached = {
+              dmg: Number(res.total_damage || 0),
+              inexact: Boolean(res.orig_total > 0 && res.alignment && res.alignment.mode !== 'exact'),
+            };
+            specResCache.set(specKey, cached);
           }
+          if (cached.inexact) inexactRolls.push(rDef.label);
           ranked.push({
             stat: rDef.stat, label: rDef.label, value: rDef.value, is_pct: rDef.is_pct,
-            total_damage: vTot, ...dmgDelta(bTot, vTot),
+            total_damage: cached.dmg, inexact: cached.inexact, ...dmgDelta(bTot, cached.dmg),
           });
         }
         ranked.sort((a, b) => b.delta - a.delta);
@@ -465,7 +471,7 @@ async function request(url, method = 'GET', body = '') {
           source: 'vm', slot_index: slotIndex, member_name: memName,
           crit_mode: critMode, infinite_hp: infiniteHp, actions_count: actions.length,
           roll_rarity: rarity, roll_mode: 'max',
-          baseline_damage: bTot, ranked,
+          baseline_damage: bTot, baseline_inexact: baseInexact, inexact_rolls: inexactRolls, ranked,
         });
       } catch (e) {
         console.warn('[gamecore_bridge] /api/compare_rotation/substats error:', e);
