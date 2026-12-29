@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.4.0";
-import { fastClone } from "./vm.mjs?v=0.4.0";
+import { round2, round4 } from "./catalog.mjs?v=0.4.1";
+import { fastClone } from "./vm.mjs?v=0.4.1";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -34,11 +34,18 @@ function buildRotationProfile(steps) {
     if (!h) continue;
     const tb = h.turnBefore || 1;
     if (!cur || cur.turn !== tb) {
-      cur = { turn: tb, items: [], closer: null, payoffSet: new Set() };
+      cur = { turn: tb, items: [], closer: null, payoffSet: new Set(), endHandCounts: null };
       turns.push(cur);
     }
     const closes = Boolean(h.endedTurn || h.type === "end");
-    if (closes && cur.closer == null) cur.closer = i;
+    if (closes && cur.closer == null) {
+      cur.closer = i;
+      if (Array.isArray(h.endHandIds) && h.endHandIds.length) {
+        const m = new Map();
+        for (const cid of h.endHandIds) m.set(cid, (m.get(cid) || 0) + 1);
+        cur.endHandCounts = m;
+      }
+    }
     else cur.items.push(i);
 
     if (h.card_id) {
@@ -825,7 +832,9 @@ export async function runReplaySummary(spec, actions, opts = {}) {
         const turnBefore = Number(this.wt?.battle?.turn || 1);
         const apBefore = Number(this.wt?.battle?.energy ?? 0);
         const deckBefore = collecting ? new Set(this.wt?.battle?.deck_info?.deck || []) : null;
-        const heldPlayableIds = collecting ? (handViews || getHandViews()).filter((c) => c.playable && Number(c.uid) !== Number(actCopy.uid)).map((c) => c.card_id) : null;
+        const hvSnap = collecting ? (handViews || getHandViews()) : null;
+        const heldPlayableIds = hvSnap ? hvSnap.filter((c) => c.playable && Number(c.uid) !== Number(actCopy.uid)).map((c) => c.card_id) : null;
+        const preHandIds = hvSnap ? hvSnap.filter((c) => Number(c.uid) !== Number(actCopy.uid)).map((c) => c.card_id) : null;
         const logStart = (this.log || []).length;
         const needRollback = actCopy.type === "play" || actCopy.type === "ego" || actCopy.type === "end";
         let preSnap = null;
@@ -904,7 +913,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
 
           const dmg = captureDamageStep(stepKey, logStart);
           sampleCrits();
-          if (isTrueWin(this) && killTurn == null) killTurn = turnAfter;
+          if (!effInfHp && isTrueWin(this) && killTurn == null) killTurn = turnAfter;
 
           if (stepHint) {
             const afterSet = turnAfter === turnBefore && deckBefore ? new Set(this.wt?.battle?.deck_info?.deck || []) : null;
@@ -914,6 +923,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
               turnAfter, endedTurn: turnAfter > turnBefore,
               apDelta: Number(this.wt?.battle?.energy ?? 0) - apBefore,
               dmg, drew, heldPlayableIds,
+              ...(turnAfter > turnBefore || actCopy.type === "end" ? { endHandIds: preHandIds } : {}),
             });
             hints[origIdx] = stepHint;
           }
@@ -1105,12 +1115,21 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             const nextSeg = baseProfile.turns[ti + 1];
             const curAp = Number(this.wt?.battle?.energy ?? 0);
             const reserveAp = closerIsPlay ? closerCost : 0;
+            const endCounts = seg.endHandCounts;
             for (const oi of nextSeg.items) {
               if (consumedFuture.has(oi) || fatalDeferred.has(oi)) continue;
               const a = acts[oi], bh = baselineHints[oi];
               if (!a || a.type !== "play" || a.uid == null || bh?.endedTurn) continue;
               const cv = findPlayCard(handViews, a, bh, { tier: "strict", isCloser: false });
               if (!cv || isRetainUid(cv.uid)) continue;
+              if (endCounts) {
+                const keptN = endCounts.get(cv.card_id) || 0;
+                if (keptN > 0) {
+                  let inHandN = 0;
+                  for (const h of handViews) if (h.card_id === cv.card_id) inHandN++;
+                  if (inHandN <= keptN) continue;
+                }
+              }
               const cCost = Number(cv.cost ?? 0);
               if (cCost > 0 && curAp - cCost < reserveAp) continue;
               const stepLabel = cv.name || cv.card_id || `Card #${cv.uid}`;
@@ -1142,7 +1161,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
             if (carried.length > 0 && await tryPlayCarried(hv)) continue;
             if (fillerGuard < 6 && hasBuried(false) && await tryFiller(hv, "stall")) { fillerGuard++; continue; }
             if (closerIsPlay && unlockGuard < 3 && !findCloser(hv) && await tryFiller(hv, "unlock_closer", closerOwner)) { unlockGuard++; continue; }
-            if (await tryPlayLookahead(hv)) continue;
+            if (pending.length > 0 && await tryPlayLookahead(hv)) continue;
             break;
           }
 

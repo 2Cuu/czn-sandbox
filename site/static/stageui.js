@@ -846,7 +846,7 @@ const STAGEUI = (() => {
     b[0].textContent = p.recommend_level ? "LV " + p.recommend_level : (lvRow && lvRow.lv ? "LV " + lvRow.lv : "—");
     b[1].textContent = p.monster_level ? "LV " + p.monster_level : "—";
     const grTurns = g => g.phase === 2 ? g.max_turn - g.turn_bonus + Math.min(GRB, g.turn_add_max) : g.max_turn;
-    b[2].textContent = p.gr ? `${p.gr.phase === 1 ? "Vanguard" : "Rearguard"} · ${grTurns(p.gr)}T` : p.fso ? "Boss · ∞ HP" : p.boss ? `Boss · ${p.boss.max} phases` : String(p.waves.length);
+    b[2].textContent = p.gr ? `${p.gr.phase === 1 ? "Vanguard" : "Rearguard"} · ${grTurns(p.gr)}T` : p.fso ? (p.boss?.type === "LIMITLESS" ? "Boss · ∞ HP" : (p.boss && p.boss.max > 1 ? `Boss · ${p.boss.max} phases` : "Boss · Killable")) : p.boss ? `Boss · ${p.boss.max} phases` : String(p.waves.length);
     b[3].innerHTML = p.weak.length ? p.weak.map(w => `<span class="sx-ego" title="${esc(w.res)}" style="background-image:url('${img(`img/icon_monster_${w.res}.sct`)}')"></span>`).join("") : "—";
     body.innerHTML = p.waves.map((wv, i) => `<div class="sx-wave"><div class="sx-wh">${p.boss ? "Boss" : "Wave " + (i + 1)}<small>${wv.length} enem${wv.length === 1 ? "y" : "ies"}</small></div>` +
         wv.map(u => `<div class="sx-mob" title="${esc(u.id || "")}"><span class="sx-face" style="background-image:url('${img(u.face)}')">` +
@@ -870,8 +870,8 @@ const STAGEUI = (() => {
         + (g.tip ? `<br><i>${esc(stripMarkup(g.tip))}</i>` : "")
         + (g.rules.length ? `<br>${g.rules.map(esc).join("<br>")}` : "") + `</div>`);
     } else if(p.fso){
-      const f = p.fso;
-      infoParts.push(`<div class="sx-note"><b>Infinite HP</b> · <b>${f.max_turn || "?"} turns</b> · full score to ${Math.round(f.score_inflection).toLocaleString("en-US")}, cap ${Math.round(f.score_cap).toLocaleString("en-US")}, ×${Number((1 + f.difficulty_bonus).toFixed(4))}`
+      const f = p.fso, fLim = p.boss?.type === "LIMITLESS";
+      infoParts.push(`<div class="sx-note"><b>${fLim ? "Infinite HP" : "Killable boss"}</b> · <b>${f.max_turn || "?"} turns</b> · full score to ${Math.round(f.score_inflection).toLocaleString("en-US")}, cap ${Math.round(f.score_cap).toLocaleString("en-US")}, ×${Number((1 + f.difficulty_bonus).toFixed(4))}`
         + (f.card_cap >= 0 ? `, card cap ${f.card_cap.toLocaleString("en-US")}` : "")
         + ((f.stars && f.stars.length) ? `. Stars: ${f.stars.map(x => x.toLocaleString("en-US")).join(" / ")}.` : ".") + (f.rules.length ? `<br>${f.rules.map(esc).join("<br>")}` : "") + `</div>`);
     } else if(p.boss){

@@ -7,7 +7,7 @@ const BX = (() => {
     ["pot", "Potentials", "openPot", "potDlg"]];
   const EQT = [["EQUIP_WEAPON", "Weapon", "ATK", "weapon", "weapons"], ["EQUIP_ARMOR", "Armor", "DEF", "armor", "armor"], ["EQUIP_ACC", "Accessory", "HP", "acc", "accessories"]];
   const RARN = {common: "Common", uncommon: "Uncommon", rare: "Rare", unique: "Unique", legend: "Legendary"};
-  const RAR_ORD = ["legend", "unique", "rare", "uncommon", "common"];
+  const RAR_ORD = ["unique", "legend", "rare", "uncommon", "common"];
 
   const charOf = m => (META && META.chars || []).find(c => c.id === String(m.char_id)) || {};
   const label = (sec, m) => { try{ return sec === "deck" ? epiLabel(m) : sec === "gear" ? gearLabel(m) : potLabel(m); } catch(e){ return ""; } };
@@ -158,7 +158,7 @@ const BX = (() => {
   // ---------- unified Equipment & Core of Mutation popup (#equipDlg) ----------
   // Left: ALL 3 equip slots (Weapon, Armor, Accessory) + Core of Mutation visible together at a glance.
   // Right: Uniform icon-tile picker for whichever slot is selected on the left.
-  const EQ = {i: 0, slot: "EQUIP_WEAPON", q: "", rar: "", planet: "", engOpen: false, mutQ: "", mutKind: "", prevTipParent: null, seq: 0};
+  const EQ = {i: 0, slot: "EQUIP_WEAPON", q: "", rar: "", planet: "", engOpen: false, mutQ: "", prevTipParent: null, seq: 0};
 
   function notifyGearChanged(){
     if(typeof renderSlots === "function") renderSlots();
@@ -198,7 +198,7 @@ const BX = (() => {
     const d = ensureEquipDlg();
     EQ.i = slotIdx;
     EQ.slot = initSlot || "EQUIP_WEAPON";
-    EQ.q = ""; EQ.rar = ""; EQ.engOpen = false; EQ.mutQ = ""; EQ.mutKind = "";
+    EQ.q = ""; EQ.rar = ""; EQ.engOpen = false; EQ.mutQ = "";
     const seq = ++EQ.seq;
     const tip = document.getElementById("tip");
     if(!d.open){
@@ -265,7 +265,7 @@ const BX = (() => {
       <div class="eq-whd">
         ${ic ? `<i class="bx-gi dk-muti" style="background-image:url('${ic}')"></i>` : `<i class="bx-gi dk-muti">✦</i>`}
         <div class="eq-wt">
-          <div class="eq-wk"><span>Core of Mutation</span>${cf ? `<em class="cor-tag">${cf.lv.kind === "stat" ? "Stat" : "Effect"}</em>` : ""}</div>
+          <div class="eq-wk"><span>Core of Mutation</span></div>
           <div class="eq-wnm">${cf ? (cf.lv.html_name || esc(cf.lv.name)) : (m.corruption ? esc(m.corruption) : "None — click to pick")}</div>
         </div>
         ${m.corruption ? `<button type="button" class="eq-wx" data-un="MUTATION" title="Remove Core of Mutation">×</button>` : ""}
@@ -433,15 +433,13 @@ const BX = (() => {
         <span class="eq-ftitle">Mutation</span>
         <input class="bx-q cor-q" type="search" autocomplete="off" spellcheck="false" value="${esc(EQ.mutQ)}" placeholder="Search ${sets.length} mutations by name or effect…">
       </div>
-      <div class="eq-rars">${[["", "All"], ["stat", "Stat"], ["effect", "Effect"]].map(([k, l]) =>
-        `<button type="button" class="sx-chip${EQ.mutKind === k ? " on" : ""}" data-mk="${k}">${l}</button>`).join("")}</div>
       <div class="cor-grid"></div>`;
 
     const grid = host.querySelector(".cor-grid"), qi = host.querySelector(".cor-q");
     const renderList = () => {
       const q = EQ.mutQ.trim().toLowerCase();
-      const shown = sets.filter(g => (!EQ.mutKind || g.kind === EQ.mutKind) && (!q || g.name.toLowerCase().includes(q)
-        || (g.levels || []).some(l => (l.name || "").toLowerCase().includes(q) || stripMarkup(l.html || l.desc || "").toLowerCase().includes(q))));
+      const shown = sets.filter(g => !q || g.name.toLowerCase().includes(q)
+        || (g.levels || []).some(l => (l.name || "").toLowerCase().includes(q) || stripMarkup(l.html || l.desc || "").toLowerCase().includes(q)));
       if(!shown.length){ grid.innerHTML = `<div class="bx-empty">No matching mutations.</div>`; return; }
       grid.innerHTML = shown.map(g => {
         const active = g.levels.find(l => l.id === curId) || null, defLv = active || g.levels[g.levels.length - 1];
@@ -449,7 +447,7 @@ const BX = (() => {
           ? g.levels.map(l => `<button type="button" class="cor-lv${l.id === curId ? " on" : ""}" data-cor="${esc(l.id)}" title="${esc(stripMarkup(l.html || l.desc || ""))}">Lv.${l.level}</button>`).join("")
           : `<button type="button" class="cor-lv${defLv.id === curId ? " on" : ""}" data-cor="${esc(defLv.id)}">${defLv.id === curId ? "Equipped" : "Equip"}</button>`;
         return `<div class="cor-grp${active ? " on" : ""}" data-set="${esc(g.set)}">
-          <div class="cor-gtop"><span class="cor-gnm">${g.html_name || esc(g.name)}</span><span class="cor-tag">${g.kind === "stat" ? "Stat" : "Effect"}</span></div>
+          <div class="cor-gnm">${g.html_name || esc(g.name)}</div>
           <div class="cor-desc desc">${defLv.html || esc(defLv.desc)}</div>
           <div class="cor-pills">${lvs}</div>
         </div>`;
@@ -470,7 +468,6 @@ const BX = (() => {
     renderList();
     qi.oninput = () => { EQ.mutQ = qi.value; renderList(); };
     qi.onkeydown = ev => { if(ev.key === "Escape" && EQ.mutQ){ ev.preventDefault(); ev.stopPropagation(); EQ.mutQ = qi.value = ""; renderList(); } };
-    for(const b of host.querySelectorAll("[data-mk]")) b.onclick = () => { EQ.mutKind = b.dataset.mk; renderEquipPopup(false); };
     if(focusSearch) qi.focus({preventScroll: true});
   }
 

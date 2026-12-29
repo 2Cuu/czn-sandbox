@@ -2,7 +2,7 @@
 // Runtime skeleton data model populated from binary SCSP files (see vm/scsp.mjs).
 // Bones, slots and constraints reference each other by array index.
 
-import { identityTransform } from './math.js?v=0.4.0';
+import { identityTransform } from './math.js?v=0.4.1';
 
 export function makeBone(name, parent, setup, length) {
   return { name, parent, length, setup, inherit: 'normal', skinRequired: false, color: null };

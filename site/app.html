@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.4.0">
+<meta name="czn-build" content="0.4.1">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.4.0"></script><script src="relay.js?v=0.4.0"></script>
+<script src="browser-setup.js?v=0.4.1"></script><script src="relay.js?v=0.4.1"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.4.0"></script>
-<script src="static/fx.js?v=0.4.0"></script>
-<script src="static/audio.js?v=0.4.0"></script>
-<script src="static/csbui.js?v=0.4.0"></script>
-<script src="static/hand.js?v=0.4.0"></script>
-<script src="static/linkfx.js?v=0.4.0"></script>
-<script src="static/ghud.js?v=0.4.0"></script>
-<script src="static/bxui.js?v=0.4.0"></script>
-<script src="static/teamui.js?v=0.4.0"></script>
-<script src="static/pieceui.js?v=0.4.0"></script>
-<script src="static/potui.js?v=0.4.0"></script>
-<script src="static/deckui.js?v=0.4.0"></script>
-<script src="static/pickui.js?v=0.4.0"></script>
-<script src="static/mobhud.js?v=0.4.0"></script>
-<script src="static/stageui.js?v=0.4.0"></script>
-<script src="static/compare.js?v=0.4.0"></script>
-<script src="static/labui.js?v=0.4.0"></script>
-<script src="static/stage_gl.js?v=0.4.0"></script>
-<script src="static/stage_scene.js?v=0.4.0"></script>
+<script src="static/postfx.js?v=0.4.1"></script>
+<script src="static/fx.js?v=0.4.1"></script>
+<script src="static/audio.js?v=0.4.1"></script>
+<script src="static/csbui.js?v=0.4.1"></script>
+<script src="static/hand.js?v=0.4.1"></script>
+<script src="static/linkfx.js?v=0.4.1"></script>
+<script src="static/ghud.js?v=0.4.1"></script>
+<script src="static/bxui.js?v=0.4.1"></script>
+<script src="static/teamui.js?v=0.4.1"></script>
+<script src="static/pieceui.js?v=0.4.1"></script>
+<script src="static/potui.js?v=0.4.1"></script>
+<script src="static/deckui.js?v=0.4.1"></script>
+<script src="static/pickui.js?v=0.4.1"></script>
+<script src="static/mobhud.js?v=0.4.1"></script>
+<script src="static/stageui.js?v=0.4.1"></script>
+<script src="static/compare.js?v=0.4.1"></script>
+<script src="static/labui.js?v=0.4.1"></script>
+<script src="static/stage_gl.js?v=0.4.1"></script>
+<script src="static/stage_scene.js?v=0.4.1"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.4.0">
+<link rel="stylesheet" href="static/app.css?v=0.4.1">
 </head>
 <body>
 <div id="app">
@@ -4038,8 +4038,9 @@ let bannerTok = 0;
 function showBanner(s, wait){
   const tok = ++bannerTok, bn = $("#banner");
   const put = () => { if(tok !== bannerTok) return; const fell = !!(s.fso && s.fso.fell);
+    const bossKilled = (s.monsters || []).length > 0 && (s.monsters || []).every(m => !m.alive);
     bn.className = fell ? "lose" : (s.result || "");
-    bn.innerHTML = s.result ? (s.fso ? `${fell ? "TEAM DOWN" : s.result === "win" ? (s.fso.gr && s.fso.gr.phase === 1 && s.fso.gr.left_over != null ? "VANGUARD CLEAR" : "TIME UP") : "DEFEAT"}<small>${fell ? (s.fso.gr ? "counts as cleared · " : "score counts · ") : ""}${s.fso.gr && s.fso.gr.left_over != null ? `Rearguard +${s.fso.gr.left_over} turns · ` : ""}score ${s.fso.score.toLocaleString("en-US")} ${"★".repeat(s.fso.got)}${"☆".repeat(Math.max(0, s.fso.stars.length - s.fso.got))} · turn ${s.turn}/${s.fso.max_turn} · dealt ${s.totals.dealt} · taken ${s.totals.taken} — Undo or New battle</small>`
+    bn.innerHTML = s.result ? (s.fso ? `${fell ? "TEAM DOWN" : s.result === "win" ? (s.fso.gr && s.fso.gr.phase === 1 && s.fso.gr.left_over != null ? "VANGUARD CLEAR" : (bossKilled ? "VICTORY" : "TIME UP")) : "DEFEAT"}<small>${fell ? (s.fso.gr ? "counts as cleared · " : "score counts · ") : ""}${s.fso.gr && s.fso.gr.left_over != null ? `Rearguard +${s.fso.gr.left_over} turns · ` : ""}score ${s.fso.score.toLocaleString("en-US")} ${"★".repeat(s.fso.got)}${"☆".repeat(Math.max(0, s.fso.stars.length - s.fso.got))} · turn ${s.turn}/${s.fso.max_turn} · dealt ${s.totals.dealt} · taken ${s.totals.taken} — Undo or New battle</small>`
       : `${s.result === "win" ? (s.goal_finish ? "GOALS DONE" : "VICTORY") : s.result === "escape" ? "ESCAPED" : "DEFEAT"}<small>turn ${s.turn} · dealt ${s.totals.dealt} · taken ${s.totals.taken} — Undo or New battle</small>`) : "";
     if(s.result){
       if(fell || s.result === "lose") playPartyOutcome("lose", INSTANT());
@@ -5980,7 +5981,7 @@ function bootNotify(phase, detail, ratio){
   let bootOk = false;
   try {
     if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.4.0"), import("./rigby-adapter.mjs?v=0.4.0")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.4.1"), import("./rigby-adapter.mjs?v=0.4.1")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", "Initializing WebGL renderer & HUD…");

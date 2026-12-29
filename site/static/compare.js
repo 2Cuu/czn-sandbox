@@ -759,7 +759,8 @@ function _buildMatrixData(){
   const rows = baseData ? [{rank: "BASE", label: "Baseline", isBase: true, isRef: !refEntry, data: baseData}] : [];
   useList.slice().sort((a, b) => Number(b.variant?.total_damage || 0) - Number(a.variant?.total_damage || 0)).forEach((e, idx) =>
     rows.push({rank: `#${idx + 1}`, label: e.customLabel || e.label, isBase: false, isRef: refEntry && refEntry.id === e.id, data: e.variant}));
-  return {rows, memNames: [...memberSet], refDmg, refName: refEntry ? (refEntry.customLabel || refEntry.label) : "Baseline", critMode, showCritRange: critMode === "expected", isStaleFallback: !active.length && CMP.entries.length > 0, actionsCount: useList[0]?.actionsCount ?? 0};
+  const showKillTurn = rows.some(r => r.data?.kill_turn != null);
+  return {rows, memNames: [...memberSet], refDmg, refName: refEntry ? (refEntry.customLabel || refEntry.label) : "Baseline", critMode, showCritRange: critMode === "expected", showKillTurn, isStaleFallback: !active.length && CMP.entries.length > 0, actionsCount: useList[0]?.actionsCount ?? 0};
 }
 
 const _cmpAlignTxt = d => !d?.alignment || d.alignment.mode === "exact" ? "Exact" : `${d.alignment.mode[0].toUpperCase() + d.alignment.mode.slice(1)} (${d.orig_matched ?? d.actions_run}/${d.orig_total ?? "?"})`;
@@ -773,7 +774,9 @@ function openCompareMatrix(){
   const bestDmg = Math.max(0, ...mx.rows.map(r => Number(r.data?.total_damage || 0)));
   const headCols = ["<th>#</th>", "<th>Setup</th>", `<th class="n">${esc(modeLbl)}</th>`, `<th class="n">Δ vs ${esc(mx.refName)}</th>`,
     ...(mx.showCritRange ? [`<th class="n">Non-Crit</th>`, `<th class="n">All-Crit</th>`] : []),
-    ...mx.memNames.map(n => `<th class="n">${esc(n)}</th>`), `<th class="n">Kill T</th>`, `<th>Alignment</th>`].join("");
+    ...mx.memNames.map(n => `<th class="n">${esc(n)}</th>`),
+    ...(mx.showKillTurn ? [`<th class="n" title="Turn the fight was cleared (— if enemies were not defeated)">Kill T</th>`] : []),
+    `<th>Alignment</th>`].join("");
   const bodyRows = mx.rows.map(r => {
     const d = r.data || {}, tot = Number(d.total_damage || 0);
     const deltaHtml = r.isRef ? `<span class="cmp-ref-pill">REF</span>` : _cmpFmtDelta(tot - mx.refDmg, mx.refDmg > 0 ? (tot - mx.refDmg) / mx.refDmg * 100 : 0, mx.refDmg <= 1e-4 && tot > 1e-4);
@@ -785,19 +788,19 @@ function openCompareMatrix(){
       + `<td class="mono">${esc(r.rank)}</td><td>${esc(r.label)}</td><td class="n"><b>${_cmpFmtNum(tot)}</b></td><td class="n">${deltaHtml}</td>`
       + (mx.showCritRange ? `<td class="n">${_cmpFmtNum(d.non_crit_damage)}</td><td class="n">${_cmpFmtNum(d.all_crit_damage)}</td>` : "")
       + mx.memNames.map(nm => `<td class="n">${_cmpFmtNum(d.by_member?.[nm] || 0)}</td>`).join("")
-      + `<td class="n">${d.kill_turn ? `T${d.kill_turn}` : "—"}</td><td>${alignCell}</td></tr>`;
+      + (mx.showKillTurn ? `<td class="n">${d.kill_turn ? `T${d.kill_turn}` : "—"}</td>` : "") + `<td>${alignCell}</td></tr>`;
   }).join("");
   body.innerHTML = `<table class="cmp-mx-tbl"><thead><tr>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>`;
   if(!dlg.open) dlg.showModal();
 }
 
 function _matrixTableArrays(mx){
-  const headers = ["Rank", "Setup", CMP_MODE_LABEL[mx.critMode] || mx.critMode, `Delta vs ${mx.refName}`, "Delta %", ...(mx.showCritRange ? ["Non-Crit", "All-Crit"] : []), ...mx.memNames, "Kill Turn", "Alignment"];
+  const headers = ["Rank", "Setup", CMP_MODE_LABEL[mx.critMode] || mx.critMode, `Delta vs ${mx.refName}`, "Delta %", ...(mx.showCritRange ? ["Non-Crit", "All-Crit"] : []), ...mx.memNames, ...(mx.showKillTurn ? ["Kill Turn"] : []), "Alignment"];
   const rows = mx.rows.map(r => {
     const d = r.data || {}, tot = Number(d.total_damage || 0), diff = tot - mx.refDmg, pct = mx.refDmg > 0 ? diff / mx.refDmg * 100 : 0;
     return [r.rank, r.label, String(Math.round(tot)), r.isRef ? "REF" : `${diff > 0 ? "+" : ""}${Math.round(diff)}`, r.isRef ? "0.00%" : `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`,
       ...(mx.showCritRange ? [String(Math.round(Number(d.non_crit_damage || 0))), String(Math.round(Number(d.all_crit_damage || 0)))] : []),
-      ...mx.memNames.map(nm => String(Math.round(Number(d.by_member?.[nm] || 0)))), d.kill_turn ? `T${d.kill_turn}` : "—", _cmpAlignTxt(d)];
+      ...mx.memNames.map(nm => String(Math.round(Number(d.by_member?.[nm] || 0)))), ...(mx.showKillTurn ? [d.kill_turn ? `T${d.kill_turn}` : "—"] : []), _cmpAlignTxt(d)];
   });
   return {headers, rows};
 }

@@ -1,9 +1,9 @@
 // Playable roster and stage menu builders (playable combatants, story stages,
 // simulation menu, challenge menu: Tower, Hyperspace, Arena, Trials, FSO, ND, Great Rift).
 
-import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.4.0';
-import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.4.0';
-import * as S from './stages.mjs?v=0.4.0';
+import { lst, num, intNum, cmpStr, titleCase, stripGlossary } from './catalog.mjs?v=0.4.1';
+import { encounterFights, fmtG, isReleasedUnit } from './domain_core.mjs?v=0.4.1';
+import * as S from './stages.mjs?v=0.4.1';
 
 const T_BASE = 'char_base@char_base';
 const T_COMBATANT = 'char_base@char_combatant';
@@ -692,19 +692,23 @@ export function challengeMenu(cat) {
         if (cap >= 0) extra.push(`one card use scores at most ${fmtInt(cap)} damage`);
         const tm = cat.row('monster', comp.target_link_monster_id || '') || {};
         const title = cat.text(tm.name || '') || cat.text(comp.name || '') || r.id;
+        const limitless = comp.boss_type === 'LIMITLESS';
         gs.push(grp(
           'fso_' + r.id, title, sec, r.stage_type, r.stage_multiple_link,
           [lvl(S.FSO_PREFIX + r.id, 'Fight', r.link_tier_monster_stat_id, 1)],
           {
-            sub: (egn ? `Weak to ${egn} · ` : '') + 'infinite HP',
+            sub: (egn ? `Weak to ${egn} · ` : '') + (limitless ? 'infinite HP' : 'killable boss'),
             rule: [...info.rules, ...extra].join(' · '),
-            desc: `The boss cannot die: deal as much damage as you can in ${mt || '?'} turns. Stars at ${info.stars.map(fmtInt).join(', ')} points.`,
+            desc: (limitless
+              ? `The boss cannot die: deal as much damage as you can in ${mt || '?'} turns.`
+              : `Defeat the boss or deal as much damage as you can in ${mt || '?'} turns.`)
+              + ` Stars at ${info.stars.map(fmtInt).join(', ')} points.`,
           }
         ));
       }
     }
     if (gs.length) {
-      out.unshift(content('ch_fso', 'Full-Scale Offensive', 'Score fights against bosses that cannot die', 'Fight', gs));
+      out.unshift(content('ch_fso', 'Full-Scale Offensive', 'Timed boss score fights', 'Fight', gs));
     }
   }
 
