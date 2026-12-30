@@ -496,6 +496,7 @@ const TEAMUI = (() => {
               <button type="button" class="tmgr-pin${p.pinned ? " on" : ""}" data-act="pin" title="${p.pinned ? "Unpin" : "Pin to top"}">${p.pinned ? "★" : "☆"}</button>
               <div class="tmgr-ctitle"><b>${esc(p.name)}</b>${p.group ? `<em class="tpr-grp">${esc(p.group)}</em>` : ""}</div>
               <div class="tmgr-cacts">
+                <button type="button" data-act="png" class="png" title="Export this team as a visual PNG card with embedded data">PNG</button>
                 <button type="button" data-act="edit" title="Rename or change group">Edit</button>
                 <button type="button" data-act="upd" class="${isUpd ? "armed" : ""}" title="${isUpd ? "Click again to overwrite with current team" : "Overwrite with current active team"}">${isUpd ? "Save?" : "↻"}</button>
                 <button type="button" data-act="del" class="del${isDel ? " armed" : ""}" title="${isDel ? "Click again to delete" : "Delete team"}">${isDel ? "Del?" : "×"}</button>
@@ -521,6 +522,22 @@ const TEAMUI = (() => {
         }
         const pinB = card.querySelector('[data-act="pin"]');
         if(pinB) pinB.onclick = () => { disarmAct(); togglePinPreset(pid); render(); renderTeamsDlg(false); };
+        const pngB = card.querySelector('[data-act="png"]');
+        if(pngB) pngB.onclick = async () => {
+          const item = loadPresets().find(x => x.id === pid);
+          if(!item || typeof PNGCARD === "undefined") return;
+          pngB.disabled = true; pngB.textContent = "…";
+          try{
+            await PNGCARD.exportSavedTeamsPng([item], null);
+            setMgrStatus(`Exported "${item.name}" PNG card ✓`);
+            const stEl = d.querySelector(".tmgr-st"); if(stEl) stEl.textContent = MGR.status;
+          }catch(e){
+            setMgrStatus("PNG export failed: " + (e && e.message || e));
+            const stEl = d.querySelector(".tmgr-st"); if(stEl) stEl.textContent = MGR.status;
+          }finally{
+            pngB.disabled = false; pngB.textContent = "PNG";
+          }
+        };
         const edB = card.querySelector('[data-act="edit"]');
         if(edB) edB.onclick = () => { disarmAct(); MGR.editId = pid; MGR._focusEdit = true; renderTeamsDlg(false); };
         const upB = card.querySelector('[data-act="upd"]');

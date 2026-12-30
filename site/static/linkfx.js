@@ -156,7 +156,7 @@ const LINKFX = (() => {
     if(!lines.length) return;
     const [bw, bh] = view.cssSize();
     if(!bw || !bh) return;
-    const gl = view.gl, k = bh / 720, u = L.u;
+    const gl = view.gl, k = (typeof CSB !== "undefined" && CSB.hudScale) ? CSB.hudScale(bw, bh) : (bh / 720), u = L.u;
     batcher.end();
     if(gl.bindVertexArray) gl.bindVertexArray(null);
     gl.useProgram(L.p);
@@ -202,7 +202,7 @@ const LINKFX = (() => {
     if(c.width !== W || c.height !== Hh){ c.width = W; c.height = Hh; }
     const g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, Hh);
     if(!lines.length) return;
-    const k = bh / 720 * dpr, X = x => (bw / 2) * dpr + (x - 640) * k, Y = y => Hh - y * k, a = L.op / 255;
+    const k = ((typeof CSB !== "undefined" && CSB.hudScale) ? CSB.hudScale(bw, bh) : (bh / 720)) * dpr, X = x => (bw / 2) * dpr + (x - 640) * k, Y = y => Hh - y * k, a = L.op / 255;
     g.globalCompositeOperation = "lighter"; g.lineCap = "round";
     const path = l => { g.beginPath(); g.moveTo(X(l.s.x), Y(l.s.y)); g.bezierCurveTo(X(l.c1.x), Y(l.c1.y), X(l.c2.x), Y(l.c2.y), X(l.e.x), Y(l.e.y)); };
     for(const l of lines){
@@ -219,7 +219,7 @@ const LINKFX = (() => {
   let _link2dPref = null;
   const readLink2d = () => { try { return localStorage.czn_link2d === "1"; } catch(_) { return false; } };
   if(typeof window !== "undefined") window.addEventListener("storage", e => { if(!e || !e.key || e.key === "czn_link2d") _link2dPref = readLink2d(); });
-  const use2d = () => { if(L.failed) return true; if(_link2dPref === null) _link2dPref = readLink2d(); return _link2dPref; };
+  const use2d = () => { if(L.failed || (typeof STAGE !== "undefined" && STAGE.lite)) return true; if(_link2dPref === null) _link2dPref = readLink2d(); return _link2dPref; };
 
   function needsDraw(){ return !use2d() && (L.active || L.clear); }
 

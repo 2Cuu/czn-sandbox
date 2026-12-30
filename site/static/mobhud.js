@@ -18,7 +18,12 @@ const MOBHUD = (() => {
   const KIND = {
     mob:  {csb: "wnd/game_mob_hp.csb", BW: 236, BH: 78, OX: 118, OY: 46, trim: [27, 47, 34]},
     boss: {csb: "wnd/game_mob_hp_boss.csb", BW: 300, BH: 84, OX: 150, OY: 50, trim: [27, 38, 38]}};
-  const kindOf = uid => { const a = typeof STAGE !== "undefined" && STAGE.units && STAGE.units[uid]; return a && a.grade === "GRADE_BOSS" ? KIND.boss : KIND.mob; };
+  const kindOf = uid => {
+    const a = typeof STAGE !== "undefined" && STAGE.units && STAGE.units[uid];
+    if(a && a.grade) return a.grade === "GRADE_BOSS" ? KIND.boss : KIND.mob;
+    const m = typeof S !== "undefined" && S && (S.monsters || []).find(x => x.uid === uid);
+    return m && m.grade === "GRADE_BOSS" ? KIND.boss : KIND.mob;
+  };
   const HIDE = ["n_warning", "n_buff", "n_notice_top", "n_notice_btm", "n_key_shortcut", "icon_warning", "n_mark",
     "n_mark_over", "n_marker", "bounding_box", "progress_bar_pain", "progress_bar_inc", "progress_bar_multi_1", "progress_bar_multi_2",
     "progress_bar_vulnerable_pain", "progress_bar_vulnerable_inc", "progress_bar_vulnerable_multi_1",

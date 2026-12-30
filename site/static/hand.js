@@ -82,9 +82,13 @@ const HAND = (() => {
     if(!H.bw || !H.bh){ H.bw = B.clientWidth; H.bh = B.clientHeight; if(H.bw && H.bh) H._resized = true; }
     return B;
   }
+  function scaleOf(bw, bh){
+    if(typeof CSB !== "undefined" && CSB.hudScale) return CSB.hudScale(bw, bh);
+    return (bh || 720) / 720;
+  }
   function geo(){
     ensureBoardSize();
-    const bw = H.bw, bh = H.bh, k = bh / 720;
+    const bw = H.bw || 1280, bh = H.bh || 720, k = scaleOf(bw, bh);
     return {bw, bh, k, X: x => bw / 2 + (x - 640) * k, Y: y => bh - y * k, left: 640 - bw / 2 / k};
   }
   function cardTransform(uid){
@@ -93,7 +97,7 @@ const HAND = (() => {
     ensureBoardSize();
     const bw = H.bw, bh = H.bh;
     if(!bw || !bh) return null;
-    const k = bh / 720, s = o.cur.s, w = 436 * s * k, h = w * 1.52;
+    const k = scaleOf(bw, bh), s = o.cur.s, w = 436 * s * k, h = w * 1.52;
     const big = o.big != null ? o.big : s > 0.38;
     const base = big ? BIG : SMALL, f = w / base;
     return {
@@ -107,14 +111,85 @@ const HAND = (() => {
     };
   }
   function toDesign(ev){
-    const B = $("#board").getBoundingClientRect(), k = B.height / 720;
+    const B = $("#board").getBoundingClientRect(), k = scaleOf(B.width, B.height);
     return {x: 640 + (ev.clientX - B.left - B.width / 2) / k, y: (B.bottom - ev.clientY) / k};
   }
   // where a pile icon sits, in design coordinates
   function pileAt(sel){
     const el = typeof sel === "string" ? document.querySelector(sel) : sel; if(!el) return {x: 60, y: 200};
-    const r = el.getBoundingClientRect(), B = $("#board").getBoundingClientRect(), k = B.height / 720;
+    const r = el.getBoundingClientRect(), B = $("#board").getBoundingClientRect(), k = scaleOf(B.width, B.height);
     return {x: 640 + (r.left + r.width / 2 - B.left - B.width / 2) / k, y: (B.bottom - (r.top + r.height / 2)) / k};
+  }
+  // Axis-aligned horizontal half-width of a 436x663 card rotated by rDeg degrees (in design px)
+  function rotHalfW(s, rDeg){
+    const rad = Math.abs(rDeg || 0) * Math.PI / 180;
+    return (218 * Math.cos(rad) + 331.5 * Math.sin(rad)) * s;
+  }
+  // Safe horizontal lane between left Ego bar and right End Turn button (in design px) so hand cards never overlap them.
+  function safeLane(g){
+    const bw = g.bw, k = g.k;
+    const hasGhud = document.body && document.body.classList.contains("ghud-on");
+    // Left Ego skills footprint in CSS px: ~218*k with native GHUD, or compact #egobar fallback
+    const leftPx = (hasGhud ? 218 * k : Math.min(188, bw * 0.30)) + 10;
+    // Right End Turn button footprint in CSS px (matches #endturn.art calc(124px * var(--hud-k, 1)) clamped 58..124)
+    const etW = Math.max(58, Math.min(124, 124 * k));
+    const etPad = Math.max(6, Math.min(14, 14 * k));
+    const rightPx = etW + etPad + 16;
+    const safeL = 640 + (leftPx - bw / 2) / k;
+    const safeR = 640 + (bw - rightPx - bw / 2) / k;
+    return {L: safeL, R: safeR, W: safeR - safeL, cx: (safeL + safeR) / 2};
+  }
+  function fitFan(n){
+    const raw = slotsFor(n);
+    if(!raw.length) return [];
+    const g = geo();
+    const lane = safeLane(g);
+    const s0 = raw[0].s || 0.32;
+    const cw0 = 436 * s0;
+    let natL = Infinity, natR = -Infinity;
+    for(const sl of raw){
+      const hw = rotHalfW(sl.s || s0, sl.r);
+      if(sl.x - hw < natL) natL = sl.x - hw;
+      if(sl.x + hw > natR) natR = sl.x + hw;
+    }
+    // Wide screens: exact native game fan unchanged when rotated edges clear both Ego & End Turn
+    if(natL >= lane.L && natR <= lane.R) return raw;
+    const safeW = Math.max(120, lane.W);
+    // Keep cards readable while preventing left/right rotated-edge collision with Ego bar & End Turn
+    const minS = g.bw < 520 ? 0.24 : 0.22;
+    const targetCardW = n <= 1 ? Math.min(cw0, safeW * 0.85) : Math.min(cw0, Math.max(436 * minS, safeW / Math.min(n, 4.2)));
+    const sEff = Math.min(s0, Math.max(minS, targetCardW / 436));
+    const maxEdgeRot = Math.max(Math.abs(raw[0].r || 0), Math.abs(raw[n - 1].r || 0));
+    const natSpan = n > 1 ? Math.max(1, raw[n - 1].x - raw[0].x) : 0;
+    // Two-pass exact fit accounting for compressed edge tilt
+    let edgeW = 2 * rotHalfW(sEff, maxEdgeRot * 0.72);
+    let availSpan = Math.max(0, safeW - edgeW);
+    let useSpan = Math.min(natSpan, availSpan);
+    let ratio = natSpan > 0 ? Math.min(1, useSpan / natSpan) : 1;
+    const tiltK = ratio * (ratio < 0.9 ? 0.68 : 0.85);
+    edgeW = 2 * rotHalfW(sEff, maxEdgeRot * tiltK);
+    availSpan = Math.max(0, safeW - edgeW);
+    useSpan = Math.min(natSpan, availSpan);
+    ratio = natSpan > 0 ? Math.min(1, useSpan / natSpan) : 1;
+    const yLift = ratio < 0.85 ? (1 - ratio) * 16 : 0;
+    return raw.map((sl, i) => {
+      const t = n > 1 ? (i / (n - 1) - 0.5) : 0;
+      return {
+        x: lane.cx + t * useSpan,
+        y: sl.y + yLift,
+        s: Math.min(sl.s || s0, sEff),
+        r: (sl.r || 0) * ratio * (ratio < 0.9 ? 0.68 : 0.85),
+      };
+    });
+  }
+  function pickTarget(g){
+    const maxSw = (g.bw * 0.58) / (436 * g.k);
+    const maxSh = (g.bh * 0.66) / (436 * 1.52 * g.k);
+    const s = Math.max(0.38, Math.min(PICK_T.s, maxSw, maxSh));
+    const x = g.bw < 720 ? 640 : PICK_T.x;
+    const maxY = (g.bh / g.k) - (436 * 1.52 * s) * 0.54;
+    const y = Math.min(PICK_T.y, Math.max(150, maxY));
+    return {x, y, s, r: 0, z: 10000};
   }
 
   // ---------------- per-card state ----------------
@@ -133,13 +208,14 @@ const HAND = (() => {
     const g = o.el.querySelector(".gcard");
     if(g && g.dataset.tip){ o.tipk = g.dataset.tip; g.removeAttribute("data-tip"); g.removeAttribute("data-tipm"); }   // the game shows it on press
   }
-  function setupOf(i, n){ const s = slotsFor(n)[i] || {x: 640, y: 40, s: .32, r: 0}; return {x: s.x, y: s.y, s: s.s, r: s.r, z: i + 10}; }
+  function setupOf(i, n, fitted){ const arr = fitted || fitFan(n), s = arr[i] || {x: 640, y: 40, s: .32, r: 0}; return {x: s.x, y: s.y, s: s.s, r: s.r, z: i + 10}; }
   function handList(){ return H.order.filter(u => { const o = H.cards.get(u); return o && o.st !== ST.ROW && o.st !== ST.USING && o.st !== ST.GONE && o.st !== ST.USE; }); }
   function retarget(){
     const list = handList(), n = list.length;
+    const g = geo(), fitted = fitFan(n);
     list.forEach((u, i) => {
-      const o = H.cards.get(u); let t = setupOf(i, n);
-      if(o.st === ST.PICK) t = Object.assign({}, PICK_T, {z: 10000});
+      const o = H.cards.get(u); let t = setupOf(i, n, fitted);
+      if(o.st === ST.PICK) t = pickTarget(g);
       else if(o.st === ST.SEL_T) t = Object.assign({}, H.use, {z: 10000});
       else if(o.st === ST.SEL_F) t = {x: H.ptr.x, y: H.ptr.y - 20, s: FREE_S, r: 0, z: 10000};
       else {
@@ -167,7 +243,10 @@ const HAND = (() => {
     const resized = H._resized;
     if(resized){
       H._resized = false;
+      const k = scaleOf(H.bw, H.bh);
+      B.style.setProperty("--hud-k", k.toFixed(4));
       if(H.picker && H.picker.win && typeof CSB !== "undefined") CSB.fit(H.picker.win.stage, B);
+      retarget();
       H.dirty = true;
     }
     if(!H.dirty) return false;
@@ -474,10 +553,11 @@ const HAND = (() => {
     const g = o.el.querySelector(".gcard"); if(!g) return;
     g.dataset.tip = o.tipk; g.dataset.tipm = "card"; showTip(g); g.removeAttribute("data-tip"); g.removeAttribute("data-tipm");
     TIP.pin = true;
-    const G = geo(), B = $("#board").getBoundingClientRect(), box = $("#tip");
-    const w = 436 * PICK_T.s * G.k, h = w * 1.52, bw = box.offsetWidth, bh = box.offsetHeight;
-    let x = B.left + G.X(PICK_T.x) + w / 2 + 14, y = B.top + G.Y(PICK_T.y) - h / 2;
-    if(x + bw > innerWidth - 4) x = B.left + G.X(PICK_T.x) - w / 2 - 14 - bw;
+    const G = geo(), pt = pickTarget(G), B = $("#board").getBoundingClientRect(), box = $("#tip");
+    const w = 436 * pt.s * G.k, h = w * 1.52, bw = box.offsetWidth, bh = box.offsetHeight;
+    let x = B.left + G.X(pt.x) + w / 2 + 14, y = B.top + G.Y(pt.y) - h / 2;
+    if(x + bw > innerWidth - 4) x = B.left + G.X(pt.x) - w / 2 - 14 - bw;
+    if(x < 4){ x = Math.max(4, (innerWidth - bw) / 2); y = Math.max(4, B.top + G.Y(pt.y) - h / 2 - bh - 10); }
     box.style.left = Math.max(4, x) + "px"; box.style.top = Math.max(4, Math.min(innerHeight - bh - 4, y)) + "px";
   }
   function unpinTip(){ if(TIP.pin){ TIP.pin = false; hideTip(); } }
@@ -583,9 +663,12 @@ const HAND = (() => {
   function el(uid){ const o = H.cards.get(uid); return o ? o.el.querySelector(".gcard") : null; }
   function resize(){
     const B = H._board || (H._board = $("#board"));
-    if(B){ H.bw = B.clientWidth; H.bh = B.clientHeight; H._resized = false; }
+    if(B){
+      H.bw = B.clientWidth; H.bh = B.clientHeight; H._resized = false;
+      if(H.bw && H.bh) B.style.setProperty("--hud-k", scaleOf(H.bw, H.bh).toFixed(4));
+    }
     if(H.picker && H.picker.win) CSB.fit(H.picker.win.stage, B);
-    snapAll(); kick();
+    retarget(); snapAll(); kick();
   }
 
   document.addEventListener("pointerdown", onDown, true);

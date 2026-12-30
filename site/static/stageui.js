@@ -506,9 +506,13 @@ const STAGEUI = (() => {
     E.search = add(sw, "input"); E.search.type = "search"; E.search.placeholder = "Search  ( / )";
     E.search.title = "Stage code (B4-2), enemy, chapter or content name; several words narrow it down";
     E.search.spellcheck = false;
-    E.search.oninput = () => { query = E.search.value.trim(); renderList(); };
+    E.search.oninput = () => {
+      query = E.search.value.trim();
+      if(board) board.classList.toggle("sx-msearch", Boolean(query));
+      renderList();
+    };
     E.search.onkeydown = ev => {
-      if(ev.key === "Escape" && E.search.value){ ev.preventDefault(); ev.stopPropagation(); E.search.value = ""; query = ""; renderList(); }
+      if(ev.key === "Escape" && E.search.value){ ev.preventDefault(); ev.stopPropagation(); E.search.value = ""; query = ""; if(board) board.classList.remove("sx-msearch"); renderList(); }
       else if(ev.key === "ArrowDown"){ ev.preventDefault(); move(1); E.search.blur(); }
       else if(ev.key === "Enter"){
         ev.preventDefault();
@@ -519,12 +523,45 @@ const STAGEUI = (() => {
     };
     E.groups = add(nav, "div", "sx-groups");
     E.mid = add(board, "section", "sx-mid");
+    E.midNav = add(E.mid, "div", "sx-mnav");
+    const mbModes = add(E.midNav, "button", "sx-mback-btn", "‹ Modes");
+    mbModes.type = "button";
+    mbModes.onclick = () => {
+      if(query){ query = ""; E.search.value = ""; if(board) board.classList.remove("sx-msearch"); renderList(false); }
+      setMobStep("nav");
+    };
+    E.midNavTitle = add(E.midNav, "span", "sx-mback-t", "");
     E.head = add(E.mid, "div", "sx-midhead");
     E.list = add(E.mid, "div", "sx-list");
     E.det = add(board, "aside", "sx-det");
+    E.mobFoot = add(board, "div", "sx-mfoot");
+    E.mobLbl = add(E.mobFoot, "div", "sx-mflbl", "Select a stage");
+    E.mobDetBtn = add(E.mobFoot, "button", "sx-mfdet", "Details");
+    E.mobDetBtn.type = "button";
+    E.mobDetBtn.onclick = () => { if(sel.key) setMobStep("det"); };
+    E.mobGoBtn = add(E.mobFoot, "button", "sx-mfgo primary", "Enter battle");
+    E.mobGoBtn.type = "button";
+    E.mobGoBtn.onclick = enter;
     // on the document (capture): a click re-renders the list, so the focused button can vanish and the keys then come
     // from <body>, outside the dialog
     if(!KEYS){ KEYS = true; document.addEventListener("keydown", onKey, true); }
+  }
+  function setMobStep(step){
+    if(!board) return;
+    board.dataset.mstep = step;
+    if(step !== "nav") board.classList.remove("sx-msearch");
+  }
+  function syncMobFoot(){
+    if(!E || !E.mobFoot) return;
+    const has = Boolean(sel.key);
+    E.mobLbl.textContent = has ? label(sel.key) : (sel.group === "custom" ? "Add enemies to start custom fight" : "Select a stage");
+    E.mobDetBtn.disabled = !has;
+    E.mobDetBtn.textContent = sel.group === "custom" ? "Preview" : "Details";
+    E.mobGoBtn.disabled = !has;
+    if(E.midNavTitle){
+      const G = groupOf(sel.group);
+      E.midNavTitle.textContent = query ? `Search “${query}”` : (G ? G.full : "");
+    }
   }
   function onKey(ev){
     const dlg = board && board.closest("dialog");
@@ -563,21 +600,31 @@ const STAGEUI = (() => {
     if(/^gr:/.test(at.key) && grModeFilter === "hunt") grModeFilter = "all";
     sel = {group: at.group, key: at.key}; query = "";
     render(true);
+    setMobStep("nav");
+    if(board) board.classList.remove("sx-msearch");
     if(!sel.key) E.search.focus();
   }
 
   // ---------- render ----------
   function render(scroll){ renderNav(); renderList(scroll); renderDetail(); }
   function renderNav(){
-    E.groups.innerHTML = ""; let sec = "";
+    E.groups.innerHTML = ""; let sec = "", grid = null;
     for(const G of groups()){
-      if(G.sec !== sec){ sec = G.sec; add(E.groups, "div", "sx-sec", esc(sec)); }
-      const b = add(E.groups, "button", "sx-grp" + (G.id === sel.group && !query ? " on" : ""));
+      if(G.sec !== sec){
+        sec = G.sec;
+        add(E.groups, "div", "sx-sec", esc(sec));
+        grid = add(E.groups, "div", "sx-secgrid");
+        grid.dataset.sec = sec.toLowerCase().replace(/\s+/g, "-");
+      }
+      const b = add(grid, "button", "sx-grp" + (G.id === sel.group && !query ? " on" : "") + (G.custom ? " is-custom" : ""));
       b.dataset.id = G.id; b.title = G.full + (G.sub ? " — " + G.sub : "");
       b.innerHTML = `<span class="sx-gi"${G.icon ? ` style="background-image:url('${img(G.icon)}')"` : ""}>${G.icon ? "" : G.sec === "Story" ? "S" : "◆"}</span>` +
-        `<span class="sx-gt">${esc(G.title)}${G.sub ? `<small>${esc(G.sub)}</small>` : ""}</span><span class="sx-gc">${G.count}</span>`;
-      b.onclick = () => { if(query){ query = ""; E.search.value = ""; }
-        if(sel.group !== G.id){ sel = {group: G.id, key: firstKey(G)}; log("group", G.id); } render(true); };
+        `<span class="sx-gt"><b>${esc(G.title)}</b>${G.sub ? `<small>${esc(G.sub)}</small>` : ""}</span><span class="sx-gc">${G.count}</span>`;
+      b.onclick = () => { if(query){ query = ""; E.search.value = ""; if(board) board.classList.remove("sx-msearch"); }
+        if(sel.group !== G.id){ sel = {group: G.id, key: firstKey(G)}; log("group", G.id); }
+        setMobStep("mid");
+        render(true);
+      };
     }
   }
   function firstKey(G){
@@ -921,10 +968,21 @@ const STAGEUI = (() => {
     }
     return PREV[key];
   }
+  function addMobBack(D, txt){
+    const mback = add(D, "div", "sx-mback");
+    const mbb = add(mback, "button", "sx-mback-btn", "‹ Stages");
+    mbb.type = "button";
+    mbb.onclick = () => setMobStep("mid");
+    const mbm = add(mback, "button", "sx-mback-modes", "Modes");
+    mbm.type = "button";
+    mbm.onclick = () => setMobStep("nav");
+    add(mback, "span", "sx-mback-t", txt ? esc(txt) : "");
+  }
   async function renderDetail(){
     const key = sel.key, D = E.det;
-    if(sel.group === "custom" && !key){ D.innerHTML = `<div class="sx-empty">Pick enemies in the middle.<br><small>Click a wave, then click enemies to add them (up to 5 a wave).</small></div>`; return; }
-    if(!key){ D.innerHTML = `<div class="sx-empty">Pick a stage in the list.<br><small>Search with /, move with ↑ ↓, start with Enter.</small></div>`; return; }
+    syncMobFoot();
+    if(sel.group === "custom" && !key){ D.innerHTML = ""; addMobBack(D, "Custom fight"); add(D, "div", "sx-empty", `Pick enemies in the middle.<br><small>Click a wave, then click enemies to add them (up to 5 a wave).</small>`); return; }
+    if(!key){ D.innerHTML = ""; addMobBack(D, ""); add(D, "div", "sx-empty", `Pick a stage in the list.<br><small>Search with /, move with ↑ ↓, start with Enter.</small>`); return; }
     const G = groupOf(sel.group) || groups()[0];
     let title = "", crumb = "", art = G.art, levels = null, lvRow = null, tags = [];
     let SC = null, SG = null;
@@ -947,6 +1005,7 @@ const STAGEUI = (() => {
       if(n.kind === "story_fight" && n.sub) tags.push(n.sub);
     }
     D.innerHTML = "";
+    addMobBack(D, label(key));
     const hd = add(D, "div", "sx-dhead");
     if(art) hd.style.backgroundImage = `linear-gradient(180deg,#0b0d15 0%,#0b0d1580 40%,#0b0d15f2 100%), url("${img(art)}")`;
     add(hd, "div", "sx-crumb", esc(crumb));

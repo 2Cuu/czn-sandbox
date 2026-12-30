@@ -1,7 +1,23 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const metaBuild=document.querySelector?.('meta[name="czn-build"]')?.content || '';
-let worker, next=1, started=false, pickerOpen=false, warmReg=null, warmEngine=null, warmDone=false, swBypassed=false, bootT0=0, lastPct=0, appReveal=null, revealTimer=null;
+let worker, next=1, started=false, pickerOpen=false, warmReg=null, warmEngine=null, warmDone=false, swBypassed=false, bootT0=0, lastPct=0, appReveal=null, revealTimer=null, bootLite=false;
+const LITE_KEY='czn_lite';
+function isLiteMode(){
+  try{ return localStorage.getItem(LITE_KEY)==='1'; }catch(_){ return false; }
+}
+function setLiteMode(on){
+  const v=!!on;
+  try{ localStorage.setItem(LITE_KEY, v ? '1' : '0'); }catch(_){}
+  const fb=$('modeFullBtn'), lb=$('modeLiteBtn');
+  if(fb){ fb.classList.toggle('is-on', !v); fb.setAttribute('aria-pressed', v ? 'false' : 'true'); }
+  if(lb){ lb.classList.toggle('is-on', v); lb.setAttribute('aria-pressed', v ? 'true' : 'false'); }
+  const sl3=$('stepLabel3');
+  if(sl3) sl3.textContent=v ? 'Load Lite stage & static portraits' : 'Load stage, units & field animations';
+}
+if($('modeFullBtn')) $('modeFullBtn').onclick=()=>setLiteMode(false);
+if($('modeLiteBtn')) $('modeLiteBtn').onclick=()=>setLiteMode(true);
+setLiteMode(isLiteMode());
 const waiting=new Map(), slowActions=new Set();
 const ACTION_NOTICE_MS=15000;
 const APP_READY_FALLBACK_MS=90000;
@@ -146,11 +162,11 @@ function handleAppBootProgress(phase, detail, ratio){
   resetRevealWatchdog();
   if(detail && (phase!=='motions' || ratio==null || ratio===0 || ratio>=1)) bootLog(detail);
   if(phase==='art'){
-    setStep(3,'active','renderer…');
-    setBootProgress(76,'STEP 04 / 04','Initializing WebGL & HUD',detail);
+    setStep(3,'active',bootLite ? 'stage…' : 'renderer…');
+    setBootProgress(76,'STEP 04 / 04',bootLite ? 'Initializing Lite stage & HUD' : 'Initializing WebGL & HUD',detail);
   } else if(phase==='scene'){
     setStep(3,'active','stage…');
-    setBootProgress(79,'STEP 04 / 04','Loading battle arena',detail);
+    setBootProgress(79,'STEP 04 / 04',bootLite ? 'Loading Lite stage & portraits' : 'Loading battle arena',detail);
   } else if(phase==='units'){
     setStep(3,'active','rigs…');
     setBootProgress(82,'STEP 04 / 04','Loading combatant & enemy rigs',detail);
@@ -346,7 +362,7 @@ function resetWorkerSession(reason='Worker reset'){
   stopAssetPool();
   for(let i=0;i<4;i++) setStep(i,'pending','pending');
 }
-function startAssetPool(selected, wasmP=null){
+function startAssetPool(selected, wasmP=null, lite=false){
   stopAssetPool();
   const gen=assetPoolGen;
   const p=(async()=>{
@@ -366,7 +382,7 @@ function startAssetPool(selected, wasmP=null){
           chunkFiles.push([f.name.slice(7), f.data]);
         }
       }
-      const count=2;
+      const count=lite ? 1 : 2;
       await Promise.all(Array.from({length:count}, async ()=>{
         if(gen!==assetPoolGen) return;
         const w=new Worker('asset_worker.js'+qs,{type:'module'});
@@ -493,7 +509,7 @@ window.addEventListener('message',async e=>{
     const isAssetReq=canUseAssetPool(e.data.method, reqUrl);
     if(isAssetReq){
       if(!assetPool.length && lastSelectedFiles){
-        await (assetPoolStartP || startAssetPool(lastSelectedFiles, wasmModPromise));
+        await (assetPoolStartP || startAssetPool(lastSelectedFiles, wasmModPromise, bootLite));
       }
       if(assetPool.length){
         r=await callAssetPool(e.data.method, reqUrl, e.data.body);
@@ -544,12 +560,14 @@ $('folder').onchange=async()=>{
     $('folder').value=''; return;
   }
   lastSelectedFiles=selected;
+  bootLite=isLiteMode();
+  setLiteMode(bootLite);
   started=true;
   resetBootUI();
   showLoadingMode(true);
   setStep(0,'active','starting…');
-  setBootProgress(10,'STEP 01 / 04','Starting local routing',`Selected ${selected.length} files from local folder`);
-  bootLog(`Verified manifest.ssra + chunks/ (${selected.length} files)`);
+  setBootProgress(10,'STEP 01 / 04','Starting local routing',`Selected ${selected.length} files from local folder${bootLite ? ' (Lite mode)' : ''}`);
+  bootLog(`Verified manifest.ssra + chunks/ (${selected.length} files${bootLite ? ', Lite mode: no Spine/audio' : ''})`);
   try {
     // Overlap optional SW activation, parallel WASM asset worker pool startup, and primary worker init.
     // If the service worker is bypassed (e.g. Ctrl+Shift+R hard reload, private browsing, or disabled SW),
@@ -557,8 +575,8 @@ $('folder').onchange=async()=>{
     // without blocking or reloading the page.
     connectWorker();
     const wasmP=getWasmModule().catch(()=>null);
-    const assetPoolP=startAssetPool(selected, wasmP);
-    const initP=wasmP.then(wasmMod=>call('init', wasmMod ? {files:selected, wasmMod} : {files:selected}));
+    const assetPoolP=startAssetPool(selected, wasmP, bootLite);
+    const initP=wasmP.then(wasmMod=>call('init', wasmMod ? {files:selected, wasmMod, lite:bootLite} : {files:selected, lite:bootLite}));
     let useSw=false;
     if('serviceWorker' in navigator && typeof navigator.serviceWorker.register==='function'){
       try{
@@ -593,13 +611,14 @@ $('folder').onchange=async()=>{
     if(result.status!==200)throw Error(new TextDecoder().decode(result.body));
     setStep(2,'done','ok');
     setStep(3,'active','frame…');
-    setBootProgress(72,'STEP 04 / 04','Loading battle stage','Starting WebGL renderer & scene…');
-    bootLog('Mounting battle UI frame (waiting for stage & Turn-1 animations)');
+    setBootProgress(72,'STEP 04 / 04',bootLite ? 'Loading Lite stage' : 'Loading battle stage',bootLite ? 'Starting Lite stage & HUD…' : 'Starting WebGL renderer & scene…');
+    bootLog(bootLite ? 'Mounting battle UI frame (Lite mode — static portraits, no audio)' : 'Mounting battle UI frame (waiting for stage & Turn-1 animations)');
     const old=$('lab'),fresh=document.createElement('iframe');
     const qParts=[];
     if(metaBuild) qParts.push('v='+encodeURIComponent(metaBuild));
     if(!useSw) qParts.push('nosw=1');
-    fresh.id='lab';fresh.title='CZN Sandbox';fresh.src='app.html'+(qParts.length?'?'+qParts.join('&'):'');
+    qParts.push(bootLite ? 'lite=1' : 'lite=0');
+    fresh.id='lab';fresh.title='CZN Sandbox';fresh.allow='fullscreen';fresh.allowFullscreen=true;fresh.src='app.html'+(qParts.length?'?'+qParts.join('&'):'');
     let revealed=false;
     appReveal=()=>{
       if(revealed) return;

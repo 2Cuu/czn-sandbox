@@ -287,6 +287,19 @@ function downloadReplay(btn){
   _flashBtn(btn, "Saved", 1200);
 }
 
+async function downloadReplayPng(btn){
+  if(!S || !S.replay || typeof PNGCARD === "undefined") return;
+  if(btn) btn.disabled = true;
+  try{
+    await PNGCARD.exportReplayPng(null);
+    _flashBtn(btn, "Saved ✓", 1400);
+  }catch(e){
+    if(typeof PNGCARD !== "undefined") PNGCARD.showToast("PNG export failed: " + (e && e.message || e), {error: true});
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+
 async function _writeClipboardText(text){
   if(navigator.clipboard && typeof navigator.clipboard.writeText === "function"){
     try{

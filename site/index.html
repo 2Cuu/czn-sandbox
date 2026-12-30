@@ -2,12 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="czn-build" content="0.4.2">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d11">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="czn-build" content="0.5.0">
 <title>CZN Sandbox — Browser Battle Simulator</title>
 <meta name="description" content="Unofficial, non-commercial, client-side browser battle simulator for CZN. Runs strictly locally in your browser with zero hosted game files.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=0.4.2">
+<link rel="stylesheet" href="style.css?v=0.5.0">
 </head>
 <body>
   <main id="setup">
@@ -55,6 +59,17 @@
           <p id="status" class="status-banner" role="status" aria-live="polite" hidden></p>
 
           <div class="action-stack">
+            <div class="mode-strip" role="group" aria-label="Launch mode">
+              <button type="button" class="mode-opt is-on" id="modeFullBtn" data-lite="0" aria-pressed="true">
+                <span class="mo-hd"><span class="mo-dot"></span>Full mode</span>
+                <span class="mo-sub">Animations, effects &amp; sound</span>
+              </button>
+              <button type="button" class="mode-opt" id="modeLiteBtn" data-lite="1" aria-pressed="false">
+                <span class="mo-hd"><span class="mo-dot"></span>Lite mode</span>
+                <span class="mo-sub">Static portraits · no Spine or sound</span>
+              </button>
+            </div>
+
             <div class="cta-row">
               <button class="btn-czn-primary" id="chooseBtn" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
@@ -102,7 +117,7 @@
               </div>
               <div class="kv-row">
                 <div class="kv-k">Runtime</div>
-                <div class="kv-v">100% client-side <strong>JS/WASM</strong> sandbox &amp; local <strong>WebGL</strong> renderer.</div>
+                <div class="kv-v">100% client-side <strong>JS/WASM</strong> sandbox (Full WebGL or Lite static mode).</div>
               </div>
               <div class="kv-row">
                 <div class="kv-k">Compatibility</div>
@@ -141,7 +156,7 @@
           <div class="boot-row" id="stepRow0"><span class="br-idx">01</span><span>Local routing (Service Worker)</span><span class="br-stat" id="stepStat0">pending</span></div>
           <div class="boot-row" id="stepRow1"><span class="br-idx">02</span><span>WebAssembly &amp; simulation runtime</span><span class="br-stat" id="stepStat1">pending</span></div>
           <div class="boot-row" id="stepRow2"><span class="br-idx">03</span><span>Mount gameres &amp; index catalog</span><span class="br-stat" id="stepStat2">pending</span></div>
-          <div class="boot-row" id="stepRow3"><span class="br-idx">04</span><span>Load stage, units &amp; field animations</span><span class="br-stat" id="stepStat3">pending</span></div>
+          <div class="boot-row" id="stepRow3"><span class="br-idx">04</span><span id="stepLabel3">Load stage, units &amp; field animations</span><span class="br-stat" id="stepStat3">pending</span></div>
         </div>
 
         <div class="boot-foot">
@@ -153,10 +168,10 @@
     </div>
 
     <footer class="app-footer">
-      <img class="landing-rei" src="static/rei.webp?v=0.4.2" width="144" height="140" alt="" aria-hidden="true" loading="lazy" decoding="async" fetchpriority="low">
+      <img class="landing-rei" src="static/rei.webp?v=0.5.0" width="144" height="140" alt="" aria-hidden="true" loading="lazy" decoding="async" fetchpriority="low">
       <span>Unofficial, non-commercial fan tool · 100% client-side · Not affiliated with or endorsed by the game’s owners</span>
       <span class="footer-links">
-        <span class="build-badge" title="CZN Sandbox v0.4.2 · Tested with PC Build 234">v<span id="footerBuild">0.4.2</span></span>
+        <span class="build-badge" title="CZN Sandbox v0.5.0 · Tested with PC Build 234">v<span id="footerBuild">0.5.0</span></span>
         <span class="fl-sep">·</span>
         <a href="https://github.com/2Cuu/czn-sandbox" target="_blank" rel="noopener">GitHub</a>
         <span class="fl-sep">·</span>
@@ -235,10 +250,10 @@
 
   <dialog id="reloadConfirmDlg" class="fb-dlg">
     <div class="fb-bar">
-      <h3>Change Game Folder</h3>
+      <h3>Change Game Folder / Mode</h3>
       <button id="reloadCancelBtn" type="button">Cancel</button>
     </div>
-    <p class="fb-intro">Changing the game folder reloads the page and ends the current battle. Continue?</p>
+    <p class="fb-intro">Changing the game folder or launch mode reloads the page and ends the current battle. Continue?</p>
     <div class="slow-actions" style="justify-content:flex-end">
       <button id="reloadKeepBtn" type="button">Keep battle</button>
       <button id="reloadOkBtn" class="btn-accent" type="button">Reload page</button>
@@ -246,7 +261,7 @@
   </dialog>
 
   <input type="file" id="folder" webkitdirectory multiple hidden>
-  <iframe id="lab" title="CZN Sandbox" src="about:blank"></iframe>
-  <script src="main.js?v=0.4.2"></script>
+  <iframe id="lab" title="CZN Sandbox" src="about:blank" allow="fullscreen" allowfullscreen></iframe>
+  <script src="main.js?v=0.5.0"></script>
 </body>
 </html>

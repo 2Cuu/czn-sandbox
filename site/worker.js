@@ -1,17 +1,18 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.4.2';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.4.2';
-import {LabApi} from './vm/api.mjs?v=0.4.2';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.4.2';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.4.2';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.4.2';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.4.2';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.5.0';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.5.0';
+import {LabApi} from './vm/api.mjs?v=0.5.0';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.5.0';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.5.0';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.5.0';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.5.0';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
 let labApi = null;
 let audioEng = null;
 let vmActive = false;
+let liteMode = false;
 
 const buildTag = new URL(self.location.href).searchParams.get('v') || '';
 const qv = buildTag ? '?v=' + encodeURIComponent(buildTag) : '';
@@ -77,8 +78,9 @@ async function startVmBattleFromSession(opts = null) {
   return labApi ? labApi.decorateView(raw) : raw;
 }
 
-async function init(files, wasmMod = null) {
+async function init(files, wasmMod = null, lite = false) {
   if (labApi) throw Error('Reload the page before selecting a different folder.');
+  liteMode = Boolean(lite);
   await warmup(wasmMod);
   emitProgress('mount', `Opening ${files.length} local files (read-only)…`);
   await vmBridge.init(files, emitProgress, new URL('./vm/', self.location.href).href, vmPreload || {buildTag});
@@ -89,13 +91,17 @@ async function init(files, wasmMod = null) {
   const hiddenTals = vmBridge.getHiddenDisplayTalents();
   if (hiddenTals?.size) cat.extras._hiddenDisplayTalents = hiddenTals;
   labApi = new LabApi(cat);
-  audioEng = new AudioEngine(vmBridge.archive, async () => {
-    const cacheMode = buildTag ? 'default' : 'no-store';
-    const resp = await fetch('vm/vorbis_setup.bin' + qv, {cache: cacheMode});
-    if (!resp.ok) throw new Error(`Could not load vm/vorbis_setup.bin: ${resp.status}`);
-    const comp = new Uint8Array(await resp.arrayBuffer());
-    return loadVorbisSetupTable(vmBridge.wasm.zstdDecompress(comp));
-  });
+  if (liteMode) {
+    audioEng = null;
+  } else {
+    audioEng = new AudioEngine(vmBridge.archive, async () => {
+      const cacheMode = buildTag ? 'default' : 'no-store';
+      const resp = await fetch('vm/vorbis_setup.bin' + qv, {cache: cacheMode});
+      if (!resp.ok) throw new Error(`Could not load vm/vorbis_setup.bin: ${resp.status}`);
+      const comp = new Uint8Array(await resp.arrayBuffer());
+      return loadVorbisSetupTable(vmBridge.wasm.zstdDecompress(comp));
+    });
+  }
   emitProgress('state', `Starting local Build ${vmBridge.build} battle…`);
   const vmState = await startVmBattleFromSession();
   if (vmBridge.rawStore) {
@@ -232,6 +238,7 @@ async function request(url, method = 'GET', body = '') {
   if (upper === 'GET' && path === '/api/vm/status') {
     const info = vmBridge.info();
     info.runtime = 'native-js';
+    info.lite = liteMode;
     return jsonResponse(info);
   }
 
@@ -657,14 +664,14 @@ async function drainQueues() {
   try {
     while (hiQueue.length || midQueue.length || loQueue.length) {
       const fromHi = hiQueue.length > 0;
-      const {id, type, files, wasmMod, url, method, body} = fromHi
+      const {id, type, files, wasmMod, lite, url, method, body} = fromHi
         ? hiQueue.shift()
         : (midQueue.length > 0 ? midQueue.shift() : loQueue.shift());
       try {
         const val = type === 'warmup'
           ? (await warmup(wasmMod), {ok: true})
           : type === 'init'
-            ? await init(files, wasmMod)
+            ? await init(files, wasmMod, lite)
             : await request(url, method, body);
         send(id, val);
       } catch (e) {

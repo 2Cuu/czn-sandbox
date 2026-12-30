@@ -208,12 +208,26 @@ const CSB = (() => {
       .then(() => uiText(ctx.keys));
     return {stage, W, H, ready, find: name => (ctx.byName[name] || [])[0] || null, all: name => ctx.byName[name] || []};
   }
-  // scale a stage onto a board element: design height 720 = board height, centred horizontally
-  // Groups named "left" / "right" stick to the board's edges, "fit" covers it (the 1280-wide frame is centred; at 16:9
-  // nothing moves). UNK-112: side-anchoring uses standard Cocos layout conventions.
-  function fit(stage, board){
-    const bw = board.clientWidth, bh = board.clientHeight, k = bh / 720, ex = (bw / k - 1280) / 2;
-    stage.style.transform = `translate(${((bw - 1280 * k) / 2).toFixed(1)}px,0) scale(${k.toFixed(5)})`;
+  // Responsive design scale: exact bh/720 on standard wide screens, smoothly clamped on narrow / half-screen /
+  // vertical viewports so left Ego skills, center AP/hand, and right End Turn never collide.
+  function hudScale(bw, bh){
+    const w = Math.max(1, bw || 0), h = Math.max(1, bh || 0);
+    const kH = h / 720;
+    const kW = w / 1060;
+    if(kW >= kH) return kH;
+    const floor = w < 520 ? Math.max(0.38, w / 940) : Math.max(0.46, w / 1060);
+    return Math.min(kH, Math.max(floor, kW));
+  }
+  // scale a stage onto a board element: design height 720 scaled by hudScale(bw, bh), centred horizontally
+  // and anchored to the bottom edge for bottom HUDs so widgets stay glued to the bottom on tall/narrow boards.
+  function fit(stage, board, opts){
+    const bw = board.clientWidth, bh = board.clientHeight;
+    if(!bw || !bh) return;
+    const k = hudScale(bw, bh), ex = (bw / k - 1280) / 2;
+    const isBottom = opts && opts.anchor === "bottom" ? true : !(opts && opts.anchor === "center") && /game_hud_bottom/.test(stage.dataset.csb || "");
+    const ty = isBottom ? (bh - 720 * k) : ((bh - 720 * k) / 2);
+    stage.style.transform = `translate(${((bw - 1280 * k) / 2).toFixed(1)}px,${ty.toFixed(1)}px) scale(${k.toFixed(5)})`;
+    board.style.setProperty("--hud-k", k.toFixed(4));
     // side groups: the game's csbs name them "left"/"right" or "LEFT"/"RIGHT" (game_hud_bottom); they hug the board edges
     for(const el of stage.querySelectorAll('[data-name="left" i],[data-name="right" i]'))
       el.style.translate = `${(el.dataset.name.toLowerCase() === "left" ? -ex : ex).toFixed(1)}px 0`;
@@ -223,5 +237,5 @@ const CSB = (() => {
     if(!el) return; const p = el.dataset[state] || el.dataset.normal; paint(el, p, null);
     el.style.pointerEvents = state === "disabled" ? "none" : "auto"; el.classList.toggle("dis", state === "disabled");
   }
-  return {load, build, text, fit, paint, setButton, setPercent, richText, imgUrl, font, fontOf};
+  return {load, build, text, fit, hudScale, paint, setButton, setPercent, richText, imgUrl, font, fontOf};
 })();

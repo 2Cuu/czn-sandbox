@@ -43,11 +43,13 @@ function linkGlProgram(gl, vsSrc, fsSrc, label, attribBindings){
     if(fs) gl.deleteShader(fs);
   }
 }
-const GPU_TEX_EXTS = (() => {
+let _gpuTexExts = null;
+function gpuTexExts(){
+  if(_gpuTexExts !== null) return _gpuTexExts;
   try {
     const c = document.createElement("canvas");
     const gl = c.getContext("webgl2", {alpha:true}) || c.getContext("webgl", {alpha:true}) || c.getContext("experimental-webgl");
-    if (!gl) return "";
+    if (!gl) return (_gpuTexExts = "");
     const ex = [];
     if (gl.getExtension("WEBGL_compressed_texture_astc")) ex.push("astc");
     if (gl.getExtension("WEBGL_compressed_texture_etc")) ex.push("etc");
@@ -55,14 +57,17 @@ const GPU_TEX_EXTS = (() => {
     if (gl.getExtension("WEBGL_compressed_texture_s3tc")) ex.push("s3tc");
     const lose = gl.getExtension("WEBGL_lose_context");
     if (lose) try { lose.loseContext(); } catch (_) {}
-    return ex.join(",");
-  } catch (_) { return ""; }
-})();
-const imgRaw = p => p ? (p.endsWith(".sct")
-  ? (GPU_TEX_EXTS
-      ? `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=gpu&ext=${GPU_TEX_EXTS}`
-      : `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=rgba`)
-  : img(p)) : "";
+    return (_gpuTexExts = ex.join(","));
+  } catch (_) { return (_gpuTexExts = ""); }
+}
+const imgRaw = p => {
+  if(!p) return "";
+  if(!p.endsWith(".sct")) return img(p);
+  const exts = gpuTexExts();
+  return exts
+    ? `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=gpu&ext=${exts}`
+    : `api/art/img?path=${encodeURIComponent(p)}&b=${ART.build||0}&f=rgba`;
+};
 
 const _td = new TextDecoder("utf-8");
 function clearDocs(){
@@ -147,7 +152,7 @@ class SpineView {
     const gl = canvas.getContext("webgl2", glOpts) || canvas.getContext("webgl", glOpts) || canvas.getContext("experimental-webgl", glOpts);
     if(!gl) throw new Error("WebGL is not available");
     this.isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
-    if(GPU_TEX_EXTS){
+    if(gpuTexExts()){
       try { gl.getExtension("WEBGL_compressed_texture_astc"); } catch (_) {}
       try { gl.getExtension("WEBGL_compressed_texture_etc"); } catch (_) {}
       try { gl.getExtension("EXT_texture_compression_bptc"); } catch (_) {}
@@ -208,7 +213,7 @@ void main(){ float a = texture2D(u_texture, v_texCoords).a * v_light.a; gl_FragC
     const epoch = this.gpuEpoch, assetEpoch = this.assetEpoch;
     try{
       // Spine's texture restorable list intentionally excludes released ImageBitmaps; other resources stay registered.
-      if(GPU_TEX_EXTS){
+      if(gpuTexExts()){
         try{ this.gl.getExtension('WEBGL_compressed_texture_astc'); }catch(_){}
         try{ this.gl.getExtension('WEBGL_compressed_texture_etc'); }catch(_){}
         try{ this.gl.getExtension('EXT_texture_compression_bptc'); }catch(_){}

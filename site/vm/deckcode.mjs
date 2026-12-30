@@ -2,9 +2,9 @@
 // Uses exact fflate 0.8.2 DEFLATE encoder (so exported codes are byte-identical to the game client)
 // plus a compact RFC 1951 raw INFLATE decoder with preset dictionary support.
 
-import { lst } from './catalog.mjs?v=0.4.2';
-import { DESIRE_TALENTS, desireCard, desireDefault } from './describe.mjs?v=0.4.2';
-import { FAINT_CAP, ownCardBases } from './setup_spec.mjs?v=0.4.2';
+import { lst } from './catalog.mjs?v=0.5.0';
+import { DESIRE_TALENTS, desireCard, desireDefault } from './describe.mjs?v=0.5.0';
+import { FAINT_CAP, ownCardBases } from './setup_spec.mjs?v=0.5.0';
 
 const ENC = new TextEncoder();
 const DEC_STRICT = new TextDecoder('utf-8', { fatal: true });

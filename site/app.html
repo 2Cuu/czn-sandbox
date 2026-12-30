@@ -1,35 +1,38 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.4.2">
+<meta name="czn-build" content="0.5.0">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d11">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.4.2"></script><script src="relay.js?v=0.4.2"></script>
+<script src="browser-setup.js?v=0.5.0"></script><script src="relay.js?v=0.5.0"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.4.2"></script>
-<script src="static/fx.js?v=0.4.2"></script>
-<script src="static/audio.js?v=0.4.2"></script>
-<script src="static/csbui.js?v=0.4.2"></script>
-<script src="static/hand.js?v=0.4.2"></script>
-<script src="static/linkfx.js?v=0.4.2"></script>
-<script src="static/ghud.js?v=0.4.2"></script>
-<script src="static/bxui.js?v=0.4.2"></script>
-<script src="static/teamui.js?v=0.4.2"></script>
-<script src="static/pieceui.js?v=0.4.2"></script>
-<script src="static/potui.js?v=0.4.2"></script>
-<script src="static/deckui.js?v=0.4.2"></script>
-<script src="static/pickui.js?v=0.4.2"></script>
-<script src="static/mobhud.js?v=0.4.2"></script>
-<script src="static/stageui.js?v=0.4.2"></script>
-<script src="static/compare.js?v=0.4.2"></script>
-<script src="static/labui.js?v=0.4.2"></script>
-<script src="static/stage_gl.js?v=0.4.2"></script>
-<script src="static/stage_scene.js?v=0.4.2"></script>
+<script src="static/postfx.js?v=0.5.0"></script>
+<script src="static/fx.js?v=0.5.0"></script>
+<script src="static/audio.js?v=0.5.0"></script>
+<script src="static/csbui.js?v=0.5.0"></script>
+<script src="static/hand.js?v=0.5.0"></script>
+<script src="static/linkfx.js?v=0.5.0"></script>
+<script src="static/ghud.js?v=0.5.0"></script>
+<script src="static/bxui.js?v=0.5.0"></script>
+<script src="static/teamui.js?v=0.5.0"></script>
+<script src="static/pieceui.js?v=0.5.0"></script>
+<script src="static/potui.js?v=0.5.0"></script>
+<script src="static/deckui.js?v=0.5.0"></script>
+<script src="static/pickui.js?v=0.5.0"></script>
+<script src="static/mobhud.js?v=0.5.0"></script>
+<script src="static/stageui.js?v=0.5.0"></script>
+<script src="static/compare.js?v=0.5.0"></script>
+<script src="static/labui.js?v=0.5.0"></script>
+<script src="static/stage_gl.js?v=0.5.0"></script>
+<script src="static/stage_lite.js?v=0.5.0"></script>
+<script src="static/stage_scene.js?v=0.5.0"></script>
+<script src="static/pngcard.js?v=0.5.0"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.4.2">
+<link rel="stylesheet" href="static/app.css?v=0.5.0">
 </head>
 <body>
 <div id="app">
@@ -42,18 +45,22 @@
     <span class="hsep" aria-hidden="true"></span>
     <label class="hdr-chk" title="Enemies never die and never act; damage is totalled"><input id="dummy" type="checkbox"><span>Dummy</span></label>
     <label class="hdr-spd" title="Animation speed (also changes the speed of a battle animation that is playing; Instant skips them)"><span>Speed</span><select id="speedSel" onchange="setSpeed(this.value)"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="3">3×</option><option value="instant">Instant</option></select></label>
-    <button class="primary" onclick="newBattle()" title="Start or restart the battle with your current team & stage">New battle</button>
-    <button onclick="undo()" title="Undo last action (Ctrl+Z)">Undo</button>
-    <button onclick="redo()" title="Redo undone action (Ctrl+Y / Ctrl+Shift+Z)">Redo</button>
+    <button class="primary hdr-new" onclick="newBattle()" title="Start or restart the battle with your current team & stage">New battle</button>
+    <button class="hdr-undo" onclick="undo()" title="Undo last action (Ctrl+Z)">Undo</button>
+    <button class="hdr-redo" onclick="redo()" title="Redo undone action (Ctrl+Y / Ctrl+Shift+Z)">Redo</button>
     <button id="rerollEgoBtn" onclick="act({type:'ep_reroll'})" title="Shuffle unused Ego &amp; Partner skills into the 3 visible slots (used skills stay used)">Reroll Ego</button>
     <span id="err" class="h-err" onclick="this.textContent=''" title="Click to dismiss"></span>
     <div class="hdr-right">
-      <button id="sidebtn" class="is-open" onclick="toggleSide()" title="Hide or show the side panel (\)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="10" y1="2.5" x2="10" y2="13.5"/></svg><span class="sbl">Panel</span></button>
+      <button id="liteBadge" class="hdr-lite" hidden onclick="window.parent.postMessage({kind:'czn-change-folder'}, location.origin)" title="Lite mode (static portraits, no Spine animations or sound) — click to reload and change launch mode"><span class="ldot" aria-hidden="true"></span><span>Lite</span></button>
+      <button id="sidebtn" class="is-open" onclick="toggleSide()" title="Hide or show the side panel (\)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="10" y1="2.5" x2="10" y2="13.5"/></svg><span class="sbl">Panel</span></button>
+      <button id="fsBtn" class="hdr-fs" type="button" hidden onclick="toggleFullscreen()" title="Toggle fullscreen (hides browser bars)" aria-label="Toggle fullscreen" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+      <button id="mobMoreBtn" class="hdr-more" type="button" onclick="toggleMobMenu(event)" title="More options (Dummy, Sound, Feedback, Folder)" aria-label="More options" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>
       <button id="feedbackBtn" onclick="openFeedback()" title="Report a bug, send suggestions, or contact via Discord, Email, or GitHub"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.5L3 14.2V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></svg><span>Feedback</span></button>
       <button id="gamebtn" onclick="window.parent.postMessage({kind:'czn-change-folder'}, location.origin)" title="Change game folder"><span class="dot"></span><span>Game folder</span></button>
       <a class="hdr-gh" href="https://github.com/2Cuu/czn-sandbox" target="_blank" rel="noopener" title="CZN Sandbox on GitHub" aria-label="GitHub repository"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
     </div>
   </header>
+  <div id="mobMenu" hidden></div>
 
   <div id="tip"></div>
   <section id="board"><div id="cutin"></div>
@@ -190,11 +197,12 @@
           <select id="crit" style="flex:1"><option value="random">Random (normal)</option><option value="expected">Expected crit (weighted)</option><option value="never">Never crit</option><option value="always">Always crit</option></select>
         </div>
         <div class="lab-grid" style="margin-top:5px">
-          <label class="lab-chk" title="Unit ground shadows on the battlefield (off saves GPU memory and fill rate)"><input id="shadowOpt" type="checkbox" checked onchange="setShadowsOpt(this.checked)"><span>Shadows</span></label>
+          <label id="shadowOptLbl" class="lab-chk" title="Unit ground shadows on the battlefield (off saves GPU memory and fill rate)"><input id="shadowOpt" type="checkbox" checked onchange="setShadowsOpt(this.checked)"><span>Shadows</span></label>
           <label class="lab-chk" title="Hit Stress and Mental Breakdowns, as in every game battle (off = the game's stress-off stages)"><input id="stress" type="checkbox" checked><span>Stress</span></label>
           <label class="lab-chk" title="Monster rage: from the stage's rage turn (normal 5 / elite 7 / boss 10) enemy damage x1.1, then x1.25 more every turn"><input id="rage" type="checkbox"><span>Enemy rage</span></label>
           <label class="lab-chk" title="Stages with their own team in the game (Trials, story fights): play that preset team with its cards, gear and buffs instead of yours"><input id="preset" type="checkbox"><span>Preset team</span></label>
         </div>
+        <div id="liteModeNote" class="lab-lite-note" hidden>Lite mode active (static portraits · no sound). Reload to switch.</div>
         <div class="labset" style="margin-top:5px;margin-bottom:0">
           <label class="lab-chk" style="flex:0 0 auto" title="Off: every new battle gets a random seed (shown here so you can replay it)"><input id="fixseed" type="checkbox"><span>Fixed seed</span></label>
           <input id="seed" type="number" value="1" title="Seed of the current battle" style="flex:1;min-width:90px">
@@ -304,7 +312,8 @@
             <div class="lab-rep-acts">
               <button type="button" onclick="copyReplay(this)" title="Copy current battle Replay JSON">Copy</button>
               <button type="button" onclick="downloadReplay(this)" title="Download current battle Replay JSON as a .json file">Download .json</button>
-              <button type="button" onclick="openReplayIO('import')" title="View, paste, or open a Replay JSON file">Import / View…</button>
+              <button type="button" class="io-png" onclick="downloadReplayPng(this)" title="Export current battle Replay as a visual PNG card with embedded replay data">Card .png</button>
+              <button type="button" onclick="openReplayIO('import')" title="View, paste, or open a Replay JSON or PNG card">Import / View…</button>
             </div>
           </div>
         </div>
@@ -331,7 +340,7 @@
   <div class="pick-btns"><button id="pickCancelBtn" onclick="pickCancel()">Cancel</button> <button class="primary" id="pickOk" onclick="pickConfirm()">Confirm</button></div></div>
   <div class="opts" id="pickOpts"></div></dialog>
 <dialog id="bld"><div class="bar" style="display:flex;justify-content:space-between;align-items:center">
-  <h3 id="bldTitle" style="margin:0">Deck</h3><div><button onclick="openCode()" title="Copy or load an in-game Deck Code or cznmetadecks.com code">Deck Code…</button> <button id="bldResetBtn" onclick="bldReset()" title="Reset this combatant's deck back to their base cards (2 clicks)">Base deck</button> <button class="primary" onclick="bld.close()">Done</button></div></div>
+  <h3 id="bldTitle" style="margin:0">Deck</h3><div><button onclick="openCode()" title="Copy or load an in-game Deck Code, cznmetadecks.com code, or visual Deck PNG Card">Deck Code / PNG…</button> <button id="bldResetBtn" onclick="bldReset()" title="Reset this combatant's deck back to their base cards (2 clicks)">Base deck</button> <button class="primary" onclick="bld.close()">Done</button></div></div>
   <div id="bldBody"><div id="deckBoard" class="sx bx">Loading…</div></div></dialog>
 <dialog id="stageDlg"><div class="bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
   <h3 style="margin:0">Stage select</h3><div style="display:flex;gap:8px;align-items:center">
@@ -1161,6 +1170,10 @@ function updateAimPointer(clientX, clientY, isDrag = false){
 }
 function aimStartPoint(bw, bh){
   const ownerUid = sel && sel.owner;
+  if(STAGE.lite && ownerUid){
+    const ub = unitBox(ownerUid);
+    if(ub && isFinite(ub.cx)) return {x: ub.cx, y: ub.top + ub.h * 0.45};
+  }
   const a = ownerUid && STAGE.units[ownerUid];
   if(ART.ok && a && a !== "loading" && a.skel && a.visible !== false && !a.dead){
     const b = a.skel.findBone("target_line") || a.skel.findBone("target");
@@ -1186,7 +1199,7 @@ function aimHasStartedPrim(fx){
   return !!(fx && fx.alive && fx.prims && fx.prims.some(p => p.started && !p.done));
 }
 function syncAimSpineFx(ego, lockedUid, bw, bh, k){
-  if(!ART.ok || typeof FX === "undefined" || !FX.Effect){ clearAimSpineFx(); return; }
+  if(!ART.ok || STAGE.lite || typeof FX === "undefined" || !FX.Effect){ clearAimSpineFx(); return; }
   // 1. Reticle on #cardfx (CFX.view, screen y-up px, rendered above all cards via z = 1e4 + z0)
   const cv = typeof cardFxView === "function" ? cardFxView() : null;
   const mk = lockedUid ? `t:${ego}:${lockedUid}` : `i:${ego}`;
@@ -1804,7 +1817,7 @@ function deckSignature(){
   ]);
 }
 function boostCardMotion(c){
-  if(!ART.ok || !c || !c.owner || typeof FX === "undefined" || !FX.preload) return;
+  if(!ART.ok || STAGE.lite || !c || !c.owner || typeof FX === "undefined" || !FX.preload) return;
   const a = liveUnit(c.owner);
   if(!a || !a.dir) return;
   const mot = (c.art && c.art.motion) || (c.category === "CARD_ATK" ? "attack" : "buff");
@@ -2102,7 +2115,7 @@ async function preloadDeckMotions(current, background = false, opts = {}){
 let DECK_WARM = null;
 function warmChangedDeck(){
   const gen = STAGE.gen;
-  if(!ART.ok || !ART.scene || STAGE.loadingDeck) return;
+  if(!ART.ok || STAGE.lite || !ART.scene || STAGE.loadingDeck) return;
   if(!DECK_WARM || DECK_WARM.gen !== gen) DECK_WARM = {gen, version:0, running:false};
   const job = DECK_WARM; job.version++;
   if(job.running) return;
@@ -2216,7 +2229,7 @@ function playActorOutcome(a, kind, instant, force){
   }
 }
 function playPartyOutcome(kind, instant){
-  if(kind !== "win" && kind !== "lose") return;
+  if(STAGE.lite || (kind !== "win" && kind !== "lose")) return;
   STAGE.holder = null;
   for(const a of partyActors()){
     if(!a || a.removed || !a.dir) continue;
@@ -2629,7 +2642,7 @@ function stopAuraEffect(a, aura){
   if(typeof FX !== "undefined" && FX.stopEffectById) FX.stopEffectById(a, aura, 500);
 }
 function syncUnitSystemFx(){
-  if(!ART.ok || !STAGE.view || typeof S === "undefined" || !S) return;
+  if(!ART.ok || STAGE.lite || !STAGE.view || typeof S === "undefined" || !S) return;
   const want = new Map(), wantAura = new Map();
   const addWant = (a, sfx) => { if(a && sfx && sfx.play_type === "LOOP_TYPE_LOOPING"){ if(!want.has(a)) want.set(a, new Map()); want.get(a).set(sfx.id || sfx.effect_name, sfx); } };
   const addAura = (a, aura) => { if(a && aura){ if(!wantAura.has(a)) wantAura.set(a, new Set()); wantAura.get(a).add(aura); } };
@@ -2687,6 +2700,7 @@ function skipDirect(a){
   if(o && o.dir && !o.dead && !o.down && STAGE.holder !== o){ o.busy = false; idleOf(o); }
 }
 function die(uid){
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined"){ STAGE_LITE.die(uid); return; }
   PENDING_KILL.delete(uid);
   vhudMarkKill(uid);
   if(uid === "party"){ playPartyOutcome("lose", false); return; }
@@ -2737,7 +2751,7 @@ function showVolley(v, part){
       const acc = part ? ((v._acc = v._acc || {})[k] = (v._acc[k] || {})) : null;
       float(d.target, amt, (d.crit ? "crit " : "") + (d.target === "party" ? "pt" : ""), 0,
             {ego: d.target !== "party" && d.attacker ? egoOf(d.attacker) : null, acc});
-      if((!part || part.i === 0) && d.blocked > 0){
+      if((!part || part.i === 0) && d.blocked > 0 && !litePulse(d.target, "sl-shield", 220)){
         const broken = d.shield_after === 0;
         if(d.target === "party"){
           const fxName = broken ? "system_break_shield_player" : "system_hit_shield_player";
@@ -2748,11 +2762,15 @@ function showVolley(v, part){
           if(m && !m.dead && m.visible !== false && !ignSh) spawnSystemEffect(m, broken ? "system_break_shield_enemy" : "system_hit_shield_enemy", {bone:broken ? "root" : "target", unique:true});
         }
       }
-      if(d.amount > 0 || d.blocked > 0){
+      if((d.amount > 0 || d.blocked > 0) && !litePulse(d.target, "sl-hit", 200)){
         if(d.target === "party") partyActors().forEach(a => hitReact(a)); else hitReact(liveUnit(d.target));
       }
     } else if(e.kind === "kill" && last) die(d.target);
   });
+}
+function litePulse(uid, cls, ms){
+  if(!STAGE.lite || typeof STAGE_LITE === "undefined") return false;
+  STAGE_LITE.pulse(uid, cls, ms); return true;
 }
 function showEvents(evts, meta){
   const seenBurst = new Set();
@@ -2763,27 +2781,31 @@ function showEvents(evts, meta){
       const who = d.target || "party", amt = typeof d.amount === "number" ? d.amount : +((e.text.match(/\+(\d+)/) || [])[1] || 0);
       if(amt > 0){
         float(who, "+" + amt, "heal", 0);
-        (who === "party" ? partyActors() : [liveUnit(who)]).filter(Boolean).forEach(a => {
-          const bk = a.uid + ":heal"; if(!seenBurst.has(bk)){ seenBurst.add(bk); presetFx(a, "system_eff_heal"); }
-        });
+        if(!litePulse(who, "sl-heal", 280)){
+          (who === "party" ? partyActors() : [liveUnit(who)]).filter(Boolean).forEach(a => {
+            const bk = a.uid + ":heal"; if(!seenBurst.has(bk)){ seenBurst.add(bk); presetFx(a, "system_eff_heal"); }
+          });
+        }
       }
     }
     else if(e.kind === "shield"){   // BS #716: shield > 0 triggers system_buff_shield (skip defense/strong_defense cards; cap card party to 2)
       const who = d.target || "party", amt = typeof d.amount === "number" ? d.amount : +((e.text.match(/\+(\d+)/) || [])[1] || 0);
       if(amt > 0){
         float(who === "party" ? "party" : who, "+" + amt, "sh", 0);
-        const skipDef = d.from_card && meta && /^(strong_)?defense$/.test(meta.motion || "");
-        if(!skipDef){
-          if(who === "party"){
-            const vis = partyActors().filter(a => !a.dead && a.visible !== false && !a.ccHidden);
-            const list = d.from_card ? vis.slice(0, 2) : vis;
-            list.forEach(a => { const bk = a.uid + ":shield"; if(!seenBurst.has(bk)){ seenBurst.add(bk); spawnSystemEffect(a, "system_buff_shield", {bone:"root"}); } });
-          } else {
-            const m = liveUnit(who);
-            const ignSh = !!(m && m.dir && m.dir.srmd && m.dir.srmd.ignore_common_shield_effect);
-            if(m && !m.dead && m.visible !== false && !ignSh){
-              const bk = m.uid + ":shield", strong = !!(meta && meta.motion && /defense.*_s_|_s_.*defense/.test(meta.motion));
-              if(!seenBurst.has(bk)){ seenBurst.add(bk); spawnSystemEffect(m, strong ? "system_buff_enemy_shield_strong" : "system_buff_enemy_shield", {bone:"root"}); }
+        if(!litePulse(who, "sl-shield", 280)){
+          const skipDef = d.from_card && meta && /^(strong_)?defense$/.test(meta.motion || "");
+          if(!skipDef){
+            if(who === "party"){
+              const vis = partyActors().filter(a => !a.dead && a.visible !== false && !a.ccHidden);
+              const list = d.from_card ? vis.slice(0, 2) : vis;
+              list.forEach(a => { const bk = a.uid + ":shield"; if(!seenBurst.has(bk)){ seenBurst.add(bk); spawnSystemEffect(a, "system_buff_shield", {bone:"root"}); } });
+            } else {
+              const m = liveUnit(who);
+              const ignSh = !!(m && m.dir && m.dir.srmd && m.dir.srmd.ignore_common_shield_effect);
+              if(m && !m.dead && m.visible !== false && !ignSh){
+                const bk = m.uid + ":shield", strong = !!(meta && meta.motion && /defense.*_s_|_s_.*defense/.test(meta.motion));
+                if(!seenBurst.has(bk)){ seenBurst.add(bk); spawnSystemEffect(m, strong ? "system_buff_enemy_shield_strong" : "system_buff_enemy_shield", {bone:"root"}); }
+              }
             }
           }
         }
@@ -3218,6 +3240,7 @@ function stopDirecting(){
   LOCK.anim = 0; EXCL.n = 0;
   $("#board").classList.remove("slideout", "hudoff", "cutting");
   document.querySelectorAll("#board > .float, #board > .htrail").forEach(f => f.remove());
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined") STAGE_LITE.stop();
   dropCardActor(); drawCardFace(0);
   updateLock();
 }
@@ -3265,6 +3288,7 @@ function animate(entries, prev){
   for(let k = 0; k < acts.length; k++) if(acts[k].after){ acts.splice(k + 1, 0, ...acts[k].after); delete acts[k].after; }
   for(const a of acts) if(a.kind === "trig") fxlog("TRIGGER act", a.head.data.by, a.head.data.motion, a.head.data.eff, "events", a.events.length);
   if(!ART.ok){ return; }
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined"){ STAGE_LITE.animate(acts, artOf); return; }
   // U64 / EV-151: the game never locks input while the player's own cards play -- each USE_CARD is queued and its
   // motion runs in turn (playActionToken). Input waits only when the game must: an enemy's move, a turn or wave
   // change, the end of the battle. Those batches hold the lock until they have played; a card play does not
@@ -3305,7 +3329,7 @@ async function updateHeld(){
   // hand cards move themselves (hand.js); the held copy is only for ego skills
   if(sel.ego){ h.innerHTML = cardHtml(sel, true) + `<div class="tal">${esc(tal)}</div>`; h.classList.add("on"); placeHeld(); }
   else { h.classList.remove("on"); h.innerHTML = ""; }
-  if(!ART.ok) return;
+  if(!ART.ok || STAGE.lite) return;
   const held = sel, art = held.art || {}, mart = ART.scene && ART.scene.members[held.owner];
   if(STAGE.cardFor != null && STAGE.cardFor !== held.uid){ dropCardActor(); drawCardFace(0); }
   if(typeof boostCardMotion === "function") boostCardMotion(held);
@@ -3351,6 +3375,10 @@ async function updateHeld(){
   } else if(STAGE.cardActor) drawCardFace(0);
 }
 function updateHolder(){
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined"){
+    STAGE_LITE.setHolder(sel && (sel.ego || !cardHasNoMotion(sel)) ? sel.owner : null);
+    return;
+  }
   const rawHold = (sel && (sel.ego || !cardHasNoMotion(sel))) ? liveUnit(sel.owner) : null;
   const hold = (rawHold && !rawHold.collapsed && !rawHold.outcome) ? rawHold : null;
   const old = STAGE.holder;
@@ -3520,6 +3548,7 @@ function drawOverlay(dt){
 const CFX = {view:null, fx:[], clear:false};
 const EXH = {cur:[]};
 function cardFxView(){
+  if(STAGE.lite) return null;
   if(!CFX.view && ART.ok){ try{ CFX.view = new SpineView($("#cardfx"), {antialias:false, stencil:false}); }catch(e){ console.error(e); CFX.view = false; } }
   return CFX.view || null;
 }
@@ -3717,6 +3746,7 @@ async function playCardCfx(el, name){
 // fan rotation and scale every frame; stopped (its own fade) when the card stops glowing or leaves the hand.
 const GLOW = {view:null, fx:new Map(), why:new Map(), fading:new Set(), clear:false, name:"card_glow_line_a"};
 function glowView(){
+  if(STAGE.lite) return null;
   if(!GLOW.view && ART.ok){
     try{
       GLOW.view = new SpineView($("#cardglow"), {antialias:false, stencil:false});
@@ -3733,6 +3763,11 @@ function glowBox(uid){
   return null;
 }
 function syncGlow(s){
+  if(STAGE.lite){
+    const want = new Set((s && s.hand ? s.hand : []).filter(h => h.outline && h.outline.length).map(h => String(h.uid)));
+    for(const el of document.querySelectorAll("#hand .gcard[data-uid]")) el.classList.toggle("has-outline", want.has(el.dataset.uid));
+    return;
+  }
   const v = glowView(); if(!v || !s || !s.hand) return;
   const want = new Map(s.hand.filter(h => h.outline && h.outline.length).map(h => [h.uid, h.outline]));
   for(const [uid, fx] of GLOW.fx){
@@ -3787,7 +3822,7 @@ function showExhibit(d){
   }
   if(!d.view){ fxlog("EXHIBIT skipped: no card view", d.card, d.card_id); return; }
   EXH.cur.forEach(x => x.remove()); EXH.cur = [];
-  const B = $("#board"), bw = B.clientWidth, bh = B.clientHeight, k = bh / 720;
+  const B = $("#board"), bw = B.clientWidth, bh = B.clientHeight, k = (typeof CSB !== "undefined" && CSB.hudScale) ? CSB.hudScale(bw, bh) : (bh / 720);
   const w = 416 * 0.46 * k, h = w * 1.52;     // the 416x630 card at 0.46 (our card frame is 1:1.52)
   const div = document.createElement("div"); div.className = "ex";
   div.style.setProperty("--hw", w.toFixed(1) + "px");
@@ -4758,17 +4793,46 @@ async function ioPasteInto(taEl, msgEl){
   _ioSetMsg(msgEl, "Clipboard access blocked — press Ctrl+V to paste.");
   return false;
 }
-function ioPickFile(accept, onText){
+function ioPickFile(accept, onFile){
   const inp = document.createElement("input");
-  inp.type = "file"; inp.accept = accept || ".json,.txt,application/json,text/plain";
-  inp.onchange = async () => { const f = inp.files && inp.files[0]; if(f && onText) await onText(await f.text(), f.name); };
+  inp.type = "file"; inp.accept = accept || ".png,.json,.txt,image/png,application/json,text/plain";
+  inp.onchange = async () => { const f = inp.files && inp.files[0]; if(f && onFile) await onFile(f); };
   inp.click();
 }
 let _ioDropHandler = null;
+async function _ioHandleFile(f){
+  if(!f) return;
+  const msg = $("#ioMsg");
+  if((f.type === "image/png" || /\.png$/i.test(f.name || "")) && typeof PNGCARD !== "undefined"){
+    try{
+      _ioSetMsg(msg, "Reading PNG card metadata…");
+      const replace = Boolean($("#savedTeamsReplace") && $("#savedTeamsReplace").checked);
+      const res = await PNGCARD.importFile(f, {replace});
+      if(res && res.cancelled){
+        _ioSetMsg(msg, "Import cancelled.", "var(--mut)");
+        return;
+      }
+      if(res && res.ok && ioDlg.open){
+        if(res.type === "saved-teams") openSavedTeamsIO();
+        else if(res.type === "fragments") openFragIO();
+        else if(res.type === "deck") openCode();
+        _ioSetMsg($("#ioMsg"), `Imported ${res.type} from ${f.name}.`, "#87e0a8");
+      }
+    }catch(e){ _ioSetMsg(msg, "Could not read PNG card: " + (e && e.message || e), "#ff8080"); }
+    return;
+  }
+  const inp = $("#setupText");
+  if(inp) inp.value = await f.text();
+  if(_ioDropHandler) await _ioDropHandler();
+}
 (function wireIoDrop(){
   const d = $("#ioDlg");
   if(!d || d._dropBound) return;
   d._dropBound = true;
+  d.addEventListener("close", () => {
+    const m = $("#ioMsg");
+    if(m && m._prevUrl){ URL.revokeObjectURL(m._prevUrl); m._prevUrl = null; }
+  });
   d.addEventListener("dragover", ev => { if(_ioDropHandler){ ev.preventDefault(); d.classList.add("is-drop"); } });
   d.addEventListener("dragleave", ev => { if(ev.target === d) d.classList.remove("is-drop"); });
   d.addEventListener("drop", async ev => {
@@ -4776,10 +4840,7 @@ let _ioDropHandler = null;
     if(!_ioDropHandler) return;
     ev.preventDefault();
     const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-    if(!f) return;
-    const inp = $("#setupText");
-    if(inp) inp.value = await f.text();
-    await _ioDropHandler();
+    if(f) await _ioHandleFile(f);
   });
 })();
 function _ioFlash(btn, label = "Copied ✓", ms = 1400){
@@ -4815,14 +4876,17 @@ function _ioShow({title, topHtml = "", exports = [], imp = null}){
     + `<div class="io-rd">${esc(ex.desc)}</div></div>`
     + `<div class="io-racts"><button type="button" data-iocop="${idx}">${esc(ex.copyLabel || "Copy")}</button>`
     + (ex.onDownload ? `<button type="button" data-iodl="${idx}">${esc(ex.dlLabel || ".json")}</button>` : "")
+    + (ex.onPng ? `<button type="button" class="io-png" data-iopng="${idx}" title="Export visual PNG card with embedded machine-readable data">${esc(ex.pngLabel || "Card .png")}</button>` : "")
     + `</div></div>`
   ).join("")}</div></div>` : "";
   const impHtml = imp ? `<div class="io-sec"><div class="io-shd">Import</div>
     <div class="io-inrow"><textarea id="setupText" class="io-in" rows="1" spellcheck="false" placeholder="${esc(imp.placeholder || "Paste code or JSON…")}"></textarea>
     <button type="button" class="primary" id="ioApplyBtn">${esc(imp.btnLabel || "Load")}</button></div>
-    <div class="io-subacts"><button type="button" id="ioPasteBtn">Paste</button><button type="button" id="ioFileBtn">Open file…</button><span class="io-hint">${esc(imp.hint || "Or drop a file here")}</span></div></div>` : "";
+    <div class="io-subacts"><button type="button" id="ioPasteBtn">Paste</button><button type="button" id="ioFileBtn">Open file…</button><span class="io-hint">${esc(imp.hint || "Drop a PNG card or file anywhere")}</span></div></div>` : "";
   body.innerHTML = (topHtml || "") + expHtml + impHtml;
-  _ioSetMsg($("#ioMsg"), "");
+  const msgEl = $("#ioMsg");
+  if(msgEl && msgEl._prevUrl){ URL.revokeObjectURL(msgEl._prevUrl); msgEl._prevUrl = null; }
+  _ioSetMsg(msgEl, "");
   _ioDropHandler = imp ? imp.onApply : null;
 
   exports.forEach((ex, idx) => {
@@ -4830,13 +4894,21 @@ function _ioShow({title, topHtml = "", exports = [], imp = null}){
     if(cb) cb.onclick = async () => { cb.disabled = true; try{ await ex.onCopy(cb); } finally{ cb.disabled = false; } };
     const db = body.querySelector(`[data-iodl="${idx}"]`);
     if(db && ex.onDownload) db.onclick = async () => { db.disabled = true; try{ await ex.onDownload(db); } finally{ db.disabled = false; } };
+    const pb = body.querySelector(`[data-iopng="${idx}"]`);
+    if(pb && ex.onPng) pb.onclick = async () => {
+      pb.disabled = true;
+      const orig = pb.textContent; pb.textContent = "Rendering…";
+      try{ await ex.onPng(pb); }
+      catch(e){ _ioSetMsg($("#ioMsg"), "PNG export failed: " + (e && e.message || e), "#ff8080"); }
+      finally{ pb.disabled = false; if(pb.textContent === "Rendering…") pb.textContent = orig; }
+    };
   });
   if(imp){
     const ta = $("#setupText"), ap = $("#ioApplyBtn");
     ap.onclick = () => imp.onApply();
     ta.addEventListener("keydown", ev => { if(ev.key === "Enter" && !ev.shiftKey){ ev.preventDefault(); imp.onApply(); } });
     $("#ioPasteBtn").onclick = () => ioPasteInto(ta, $("#ioMsg"));
-    $("#ioFileBtn").onclick = () => ioPickFile(".json,.txt,application/json,text/plain", async t => { ta.value = t; await imp.onApply(); });
+    $("#ioFileBtn").onclick = () => ioPickFile(".png,.json,.txt,image/png,application/json,text/plain", _ioHandleFile);
   }
   if(!ioDlg.open) ioDlg.showModal();
 }
@@ -4859,6 +4931,7 @@ function openSetupIO(){
         dlLabel: ".json",
         onCopy: async btn => { await _ioCopyAction(btn, await setupEncode(setupNow())); },
         onDownload: btn => { ioDownloadText(JSON.stringify(setupNow(), null, 1), `czn-setup-${stamp}.json`); _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded setup .json.", "#87e0a8"); },
+        onPng: async btn => { await PNGCARD.exportSetupPng($("#ioMsg")); _ioFlash(btn, "Saved ✓"); },
       },
       {
         title: "cznmetadecks.com", badge: "1.…",
@@ -5046,13 +5119,14 @@ function openFragIO(){
       },
       {
         title: "Fragment JSON", badge: "JSON",
-        desc: `${frags.length}/6 slots for ${nm} · readable data file`,
+        desc: `${frags.length}/6 slots for ${nm} · readable data file or visual PNG card`,
         dlLabel: ".json",
         onCopy: async btn => { await _ioCopyAction(btn, jsonText()); },
         onDownload: btn => {
           ioDownloadText(jsonText(), `czn-fragments-${_slugOf(nm)}-${new Date().toISOString().slice(0, 10)}.json`);
           _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded fragments .json.", "#87e0a8");
         },
+        onPng: async btn => { await PNGCARD.exportFragmentsPng(GEAR.i, $("#ioMsg")); _ioFlash(btn, "Saved ✓"); },
       },
     ],
     imp: {
@@ -5141,6 +5215,12 @@ function openSavedTeamsIO(){
           ioDownloadText(jsonText(), `czn-saved-teams-${stamp}.json`);
           _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), `Downloaded ${cur.length} saved team${cur.length === 1 ? "" : "s"} (.json).`, "#87e0a8");
         },
+        onPng: async btn => {
+          const cur = TEAMUI.loadPresets ? TEAMUI.loadPresets() : [];
+          if(!cur.length){ _ioSetMsg($("#ioMsg"), "No saved teams to export yet.", "#ffcf7a"); return; }
+          await PNGCARD.exportSavedTeamsPng(cur, $("#ioMsg"));
+          _ioFlash(btn, "Saved ✓");
+        },
       },
     ],
     imp: {
@@ -5184,6 +5264,7 @@ function openReplayIO(){
         dlLabel: ".json",
         onCopy: async btn => { await _ioCopyAction(btn, raw); },
         onDownload: btn => { downloadReplay(); _ioFlash(btn, "Saved ✓"); _ioSetMsg($("#ioMsg"), "Downloaded replay .json.", "#87e0a8"); },
+        onPng: async btn => { await PNGCARD.exportReplayPng($("#ioMsg")); _ioFlash(btn, "Saved ✓"); },
       },
     ],
     imp: {
@@ -5523,8 +5604,86 @@ function setShadowsOpt(on){
   lsSet("czn_shadow", on ? "1" : "0");
   if(typeof STAGE !== "undefined" && STAGE.view && STAGE.view.setShadowsEnabled) STAGE.view.setShadowsEnabled(on);
 }
+function fsTargetDoc(){
+  try{ if(window.parent && window.parent !== window && window.parent.document) return window.parent.document; }catch(_){}
+  return document;
+}
+function canFullscreen(){
+  const d = fsTargetDoc(), el = d?.documentElement;
+  return Boolean(el && !(d.fullscreenEnabled === false && d.webkitFullscreenEnabled === false) && (el.requestFullscreen || el.webkitRequestFullscreen));
+}
+function isFullscreen(){
+  const d = fsTargetDoc();
+  return Boolean(d?.fullscreenElement || d?.webkitFullscreenElement || document.fullscreenElement || document.webkitFullscreenElement);
+}
+function syncFullscreenUI(){
+  const btn = document.getElementById("fsBtn"); if(!btn) return;
+  const sup = canFullscreen(); btn.hidden = !sup; if(!sup) return;
+  const on = isFullscreen();
+  btn.classList.toggle("is-on", on);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.title = on ? "Exit fullscreen" : "Enter fullscreen (hides browser bars)";
+  btn.setAttribute("aria-label", on ? "Exit fullscreen" : "Enter fullscreen");
+  const path = on ? "M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" : "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10";
+  btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+}
+function toggleFullscreen(){
+  if(!canFullscreen()) return;
+  const d = fsTargetDoc();
+  try{
+    if(isFullscreen()){
+      const doc = (d.fullscreenElement || d.webkitFullscreenElement) ? d : document;
+      const ex = doc.exitFullscreen || doc.webkitExitFullscreen;
+      if(ex) Promise.resolve(ex.call(doc)).catch(() => {});
+    } else {
+      const el = d.documentElement || document.documentElement;
+      if(el.requestFullscreen){
+        try{ Promise.resolve(el.requestFullscreen({navigationUI: "hide"})).catch(() => { try{ el.requestFullscreen(); }catch(_){} }); }
+        catch(_){ Promise.resolve(el.requestFullscreen()).catch(() => {}); }
+      } else if(el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    }
+  }catch(_){}
+}
+(function wireFullscreenEvents(){
+  const onFs = () => {
+    syncFullscreenUI();
+    window.dispatchEvent(new Event("resize"));
+    if(typeof STAGE_LITE !== "undefined" && STAGE?.lite) STAGE_LITE.layout(true);
+  };
+  for(const doc of new Set([document, fsTargetDoc()])) for(const ev of ["fullscreenchange", "webkitfullscreenchange"]) doc.addEventListener(ev, onFs);
+})();
+function closeMobMenu(){
+  const m = document.getElementById("mobMenu"), b = document.getElementById("mobMoreBtn");
+  if(m) m.hidden = true; if(b) b.setAttribute("aria-expanded", "false");
+}
+function toggleMobMenu(ev){
+  ev?.stopPropagation();
+  const m = document.getElementById("mobMenu"), b = document.getElementById("mobMoreBtn");
+  if(!m || !b) return;
+  if(!m.hidden){ closeMobMenu(); return; }
+  m.innerHTML = `<label class="mm-row mm-chk"><input type="checkbox" id="mmDummy" ${$("#dummy")?.checked ? "checked" : ""}><span>Dummy mode</span><small>immortal enemies</small></label>`
+    + (canFullscreen() ? `<button type="button" class="mm-row" data-mm="fs"><span>${isFullscreen() ? "Exit fullscreen" : "Enter fullscreen"}</span></button>` : "")
+    + (document.getElementById("sndbtn") ? `<button type="button" class="mm-row" data-mm="snd"><span>Game sound &amp; music…</span></button>` : "")
+    + (typeof STAGE !== "undefined" && STAGE.lite ? `<div class="mm-note"><span class="ldot"></span>Lite mode active (no Spine / sound)</div>` : "")
+    + `<button type="button" class="mm-row" data-mm="fb"><span>Feedback &amp; Bug Report</span></button>`
+    + `<button type="button" class="mm-row" data-mm="dir"><span>Change Game Folder / Mode</span></button>`
+    + `<a class="mm-row" href="https://github.com/2Cuu/czn-sandbox" target="_blank" rel="noopener"><span>GitHub Repository ↗</span></a>`;
+  const md = m.querySelector("#mmDummy");
+  if(md) md.onchange = () => { const d = $("#dummy"); if(d){ d.checked = md.checked; d.dispatchEvent(new Event("change", {bubbles: true})); } };
+  const acts = {fs: toggleFullscreen, snd: () => document.getElementById("sndbtn")?.click(), fb: openFeedback, dir: () => window.parent.postMessage({kind: "czn-change-folder"}, location.origin)};
+  m.querySelectorAll("button[data-mm]").forEach(btn => { btn.onclick = () => { closeMobMenu(); acts[btn.dataset.mm]?.(); }; });
+  m.querySelectorAll("a.mm-row").forEach(a => { a.onclick = closeMobMenu; });
+  m.style.top = (b.getBoundingClientRect().bottom + 6) + "px";
+  m.hidden = false; b.setAttribute("aria-expanded", "true");
+}
+document.addEventListener("pointerdown", ev => {
+  const m = document.getElementById("mobMenu"), b = document.getElementById("mobMoreBtn");
+  if(m && !m.hidden && !m.contains(ev.target) && !b?.contains(ev.target)) closeMobMenu();
+});
 setTimeout(() => {
   const sh = document.getElementById("shadowOpt"); if(sh) sh.checked = lsGet("czn_shadow") !== "0";
+  if(typeof STAGE_LITE !== "undefined") STAGE_LITE.syncModeUI();
+  syncFullscreenUI();
 });
 const BLD = {i:0, info:null, pool:{}};   // pool: Add-card lists per character (was missing: Add card threw and showed nothing, U66)
 async function openBuilder(i){
@@ -5616,8 +5775,8 @@ function openCode(){
     title: `Deck Code — ${nm}`,
     exports: [
       {
-        title: "In-game Deck Code", badge: "Official", dlLabel: ".txt",
-        desc: `${liveN} cards for ${nm}` + (omit.length ? ` · omits ${omit.join(", ")}` : ""),
+        title: "In-game Deck Code & Card", badge: "Official", dlLabel: ".txt",
+        desc: `${liveN} cards for ${nm}` + (omit.length ? ` · code omits ${omit.join(", ")} (Card .png keeps all)` : ""),
         onCopy: async btn => {
           try{ const o = await _fetchIngameDeckCode(team[BLD.i]); await _ioCopyAction(btn, o.code || "", omit.length ? `Copied in-game Deck Code (omits ${omit.join(", ")}).` : "Copied in-game Deck Code."); }
           catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
@@ -5626,6 +5785,7 @@ function openCode(){
           try{ const o = await _fetchIngameDeckCode(team[BLD.i]); dlTxt(o.code || "", `czn-deck-${slug}-${stamp}.txt`, btn); }
           catch(e){ _ioSetMsg($("#ioMsg"), "Export failed: " + (e.message || e), "#ff8080"); }
         },
+        onPng: async btn => { await PNGCARD.exportDeckPng(BLD.i, $("#ioMsg")); _ioFlash(btn, "Saved ✓"); },
       },
       {
         title: "cznmetadecks — This deck", badge: "1.…", dlLabel: ".txt",
@@ -5759,35 +5919,37 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
 function showTab(t){ const b = document.querySelector(`.tabs button[data-t="${t}"]`); if(b) b.onclick(); }
 
 (function initSideResizer(){
-  const handle = $("#sideResizer"); if(!handle) return;
-  const savedW = Number(lsGet("czn.sideW") || 0);
-  if(savedW >= 350 && savedW <= 640) document.documentElement.style.setProperty("--side-w", savedW + "px");
+  const handle = $("#sideResizer"), root = document.documentElement; if(!handle) return;
+  const cfgs = [
+    {key: "czn.sideW", prop: "--side-w", min: 320, max: 640, unit: "px"},
+    {key: "czn.boardH", prop: "--board-h", min: 34, max: 78, unit: "%"},
+  ];
+  for(const c of cfgs){ const v = Number(lsGet(c.key) || 0); if(v >= c.min && v <= c.max) root.style.setProperty(c.prop, v + c.unit); }
+  const isStacked = () => window.innerWidth <= 720 || (window.innerWidth <= 980 && window.innerHeight >= 680);
   handle.addEventListener("dblclick", () => {
-    lsDel("czn.sideW");
-    document.documentElement.style.removeProperty("--side-w");
+    const c = cfgs[isStacked() ? 1 : 0];
+    lsDel(c.key); root.style.removeProperty(c.prop);
     window.dispatchEvent(new Event("resize"));
   });
   handle.addEventListener("pointerdown", ev => {
     ev.preventDefault();
+    const stacked = isStacked(), c = cfgs[stacked ? 1 : 0];
+    const hdrH = document.querySelector("#app > header")?.getBoundingClientRect().height || 48;
     handle.classList.add("drag");
-    document.body.classList.add("resizing-side");
+    document.body.classList.add(stacked ? "resizing-side-v" : "resizing-side");
     const onMove = e => {
-      const w = Math.round(Math.max(350, Math.min(640, window.innerWidth - e.clientX)));
-      document.documentElement.style.setProperty("--side-w", w + "px");
+      const raw = stacked ? ((e.clientY - hdrH) / Math.max(200, window.innerHeight - hdrH)) * 100 : (window.innerWidth - e.clientX);
+      root.style.setProperty(c.prop, Math.round(Math.max(c.min, Math.min(c.max, raw))) + c.unit);
     };
     const onUp = () => {
       handle.classList.remove("drag");
-      document.body.classList.remove("resizing-side");
-      const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--side-w"), 10);
-      if(cur >= 350 && cur <= 640) lsSet("czn.sideW", String(cur));
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      document.body.classList.remove("resizing-side", "resizing-side-v");
+      const cur = parseInt(getComputedStyle(root).getPropertyValue(c.prop), 10);
+      if(cur >= c.min && cur <= c.max) lsSet(c.key, String(cur));
+      for(const t of ["pointermove", "pointerup", "pointercancel"]) window.removeEventListener(t, t === "pointermove" ? onMove : onUp);
       window.dispatchEvent(new Event("resize"));
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    for(const t of ["pointermove", "pointerup", "pointercancel"]) window.addEventListener(t, t === "pointermove" ? onMove : onUp);
   });
 })();
 
@@ -5995,11 +6157,12 @@ function bootNotify(phase, detail, ratio){
   if(!_bootRevealed && typeof SND !== "undefined" && SND.setBgmHold) SND.setBgmHold(true);
   let bootOk = false;
   try {
-    if(typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.4.2"), import("./rigby-adapter.mjs?v=0.4.2")]);
+    const bootLite = typeof STAGE_LITE !== "undefined" && STAGE_LITE.isEnabled();
+    if(!bootLite && typeof spine === "undefined"){
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.5.0"), import("./rigby-adapter.mjs?v=0.5.0")]);
       graphics.installGraphics(); adapter.install();
     }
-    bootNotify("art", "Initializing WebGL renderer & HUD…");
+    bootNotify("art", bootLite ? "Initializing Lite stage & HUD…" : "Initializing WebGL renderer & HUD…");
     let saved = null;
     try{ const t = localStorage.getItem(SETUP_KEY); if(t) saved = setupNormalize(JSON.parse(t)); }catch(_){ saved = null; }
     const suP = getSetup(), artP = initArt(), stP = fetch("api/state").catch(() => null);
@@ -6043,7 +6206,7 @@ function bootNotify(phase, detail, ratio){
     if(saved) setupApply(saved);
     if(ART.ok){
       STAGE.earlyScene = {sig: st.scene_sig || null, p: fetch("api/art/scene").then(async r => { const j = await r.json().catch(() => null); if(!r.ok && !j) throw new Error(`HTTP ${r.status}`); return j; })};
-      STAGE.earlyDm = {p: fetch("api/art/deck-motions").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load deck animation list")))};
+      if(!STAGE.lite) STAGE.earlyDm = {p: fetch("api/art/deck-motions").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load deck animation list")))};
     }
     const deferBanner = !!(st && st.result && hasIntroMotion(st) && ART.ok && !INSTANT());
     render(st, false);

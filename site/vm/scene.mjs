@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.4.2';
+import { lst, num } from './catalog.mjs?v=0.5.0';
 import {
   battleRow,
   challengeSource,
@@ -17,8 +17,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.4.2';
-import { storyStages } from './roster.mjs?v=0.4.2';
+} from './stages.mjs?v=0.5.0';
+import { storyStages } from './roster.mjs?v=0.5.0';
 
 const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',
@@ -423,6 +423,7 @@ export function memberArt(cat, charId) {
     model, scale: scaleOf(cat, mid), id: mid, char_id: cid,
     rarity: base.rarity || '',
     ready: firstScsp(readyRow.startsWith('model/') ? readyRow : null, `model/${mid}_battle_ready`),
+    portrait: have(`face/character/portrait_character_crop_${cid}.sct`) || have(`face/character/portrait_character_crop_${mid}.sct`),
     face: have(`face/character/face_character_${mid}.sct`) || have(`face/character/face_character_${cid}.sct`),
     wide: have(`face/character/face_character_wide_${mid}.sct`),
     popup: have(`face/character/face_character_popup_${mid}.sct`),
@@ -477,6 +478,7 @@ function modelArt(cat, mid, grade = '') {
     model: cat.exists(model + '.scsp') ? model : null,
     scale: scaleOf(cat, mid), id: mid,
     face: cat.exists(face) ? face : null,
+    portrait: cat.exists(`face/mob/portrait_boss_crop_${mid}.sct`) ? `face/mob/portrait_boss_crop_${mid}.sct` : null,
     grade,
     ...settingOf(cat, mid),
     half_death_act: md.half_death_act === 'YES',

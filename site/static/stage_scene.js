@@ -2,7 +2,7 @@
 // Extracted from site/app.html so versioned static assets can be cached immutable by sw.js.
 
 // ---------------- the stage ----------------
-const STAGE = { view:null, over:null, face:null, cam:{x:-650, y:-500, w:1300, h:730}, units:{}, center:[0,0], field:null,
+const STAGE = { view:null, over:null, face:null, lite:false, _loopStarted:false, cam:{x:-650, y:-500, w:1300, h:730}, units:{}, center:[0,0], field:null,
                 busy:0, ready:null, readyFor:null, cardActor:null, cardFor:null, last:performance.now(),
                 _stageEl:null, _boardEl:null, _stageDlg:null, _dialogs:null,
                 warmedMotions:new Map(), warmedDeath:new Map(), warmedEpoch:-1, warmedOverEpoch:-1, dmPending:null, dmCache:null, earlyScene:null, earlyDm:null, sceneSig:null, deckSig:null, bgPreloadP:null, sceneBuilt:false, builtArt:false, cardFxWarmed:false,
@@ -23,23 +23,62 @@ async function initArt(){
   try{
     const st = await (await fetch("api/art/status")).json();
     if(!st.ok) throw new Error(st.error || "game art unavailable");
-    if(typeof spine === "undefined") throw new Error("WebGL animation runtime did not load");
     ART.build = st.build;
     STAGE._stageEl = $("#stage"); STAGE._boardEl = $("#board"); STAGE._stageDlg = document.getElementById("stageDlg");
-    STAGE.view = new SpineView(STAGE._stageEl, {antialias:false, stencil:true});
-    STAGE.over = new SpineView($("#overlay"), {antialias:false, stencil:false});
-    STAGE.face = new SpineView($("#cardface"), {antialias:true, stencil:true});
-    if(typeof PFX !== "undefined" && PFX.attachStage) PFX.attachStage(STAGE.view);
-    ART.ok = true;
-    FX.data("model_data/public_preset.srmd").then(d => { PRESET = d; if(typeof syncUnitSystemFx === "function") syncUnitSystemFx(); });
-    initEndTurnArt();
+    const wantLite = typeof STAGE_LITE !== "undefined" && STAGE_LITE.isEnabled();
+    if(wantLite){
+      STAGE.lite = true;
+      STAGE.view = null; STAGE.over = null; STAGE.face = null;
+      ART.ok = true;
+      STAGE_LITE.mount();
+      initEndTurnArt(true);
+    } else {
+      if(typeof spine === "undefined") throw new Error("WebGL animation runtime did not load");
+      STAGE.lite = false;
+      STAGE.view = new SpineView(STAGE._stageEl, {antialias:false, stencil:true});
+      STAGE.over = new SpineView($("#overlay"), {antialias:false, stencil:false});
+      STAGE.face = new SpineView($("#cardface"), {antialias:true, stencil:true});
+      if(typeof PFX !== "undefined" && PFX.attachStage) PFX.attachStage(STAGE.view);
+      ART.ok = true;
+      if(typeof STAGE_LITE !== "undefined") STAGE_LITE.syncModeUI();
+      FX.data("model_data/public_preset.srmd").then(d => { PRESET = d; if(typeof syncUnitSystemFx === "function") syncUnitSystemFx(); });
+      initEndTurnArt(false);
+    }
   }catch(e){ $("#artmsg").style.display = "block"; $("#artmsg").textContent = "Game art off: " + e.message + " — the lab works without it."; }
   if(typeof HAND !== "undefined" && HAND.setExternalLoop) HAND.setExternalLoop(true);
-  requestAnimationFrame(frame);
+  if(!STAGE._loopStarted){ STAGE._loopStarted = true; requestAnimationFrame(frame); }
 }
 
 async function buildScene(){
   if(!ART.ok) return;
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined"){
+    const gen = STAGE.gen = (STAGE.gen || 0) + 1;
+    const current = () => gen === STAGE.gen;
+    try{
+      const curSig = (typeof S !== "undefined" && S && S.scene_sig) || null;
+      let scene;
+      if(curSig && ART.scene && STAGE.sceneSig === curSig && STAGE.sceneBuilt){
+        scene = ART.scene;
+      } else if(STAGE.earlyScene && (!curSig || STAGE.earlyScene.sig === curSig)){
+        const p = STAGE.earlyScene.p; STAGE.earlyScene = null;
+        scene = await p;
+      } else {
+        STAGE.earlyScene = null;
+        const sr = await fetch("api/art/scene");
+        scene = await sr.json().catch(() => null);
+        if(!sr.ok && !scene) throw new Error(`HTTP ${sr.status}`);
+      }
+      if(!current()) return;
+      if(!scene || !scene.members) throw new Error((scene && (scene.error || scene.detail)) || "no scene data");
+      ART.scene = scene; STAGE.field = scene.field || null; STAGE.sceneSig = curSig;
+      STAGE.bgPreloadP = Promise.resolve();
+      await STAGE_LITE.sync(scene, S, true);
+      if(!current()) return;
+      STAGE.sceneBuilt = true; STAGE.builtArt = ART.ok;
+    }catch(e){ if(current()){ console.error(e); $("#artmsg").style.display = "block"; $("#artmsg").textContent = "Art error: " + e.message; } }
+    finally { if(current()){ STAGE.loadingDeck = false; $("#loading").textContent = ""; updateLock(); } }
+    return;
+  }
   const gen = STAGE.gen = (STAGE.gen || 0) + 1;   // a newer build (new battle / undo) supersedes this one
   const fastTry = typeof likelySameScene === "function" && likelySameScene();
   if(!fastTry){ STAGE.loadingDeck = true; updateLock(); }
@@ -442,6 +481,7 @@ async function swapMonsterModel(uid, d){
 }
 async function syncUnits(first){
   if(!ART.ok || !ART.scene || !S) return;
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined") return STAGE_LITE.sync(ART.scene, S, !!first);
   const scene = ART.scene, gen = STAGE.gen, stale = () => ART.scene !== scene || STAGE.gen !== gen;   // a rebuild started meanwhile
   const v = STAGE.view, f = STAGE.field || {}, tones = f.tones || {};
   const want = new Set(), jobs = [], loaded = [];
@@ -554,6 +594,9 @@ async function syncUnits(first){
 
 function stageCssSize(){
   if(STAGE.view) return STAGE.view.cssSize();
+  if(typeof HAND !== "undefined" && HAND.state && HAND.state.bw > 0 && HAND.state.bh > 0) return [HAND.state.bw, HAND.state.bh];
+  const b = STAGE._boardEl || (STAGE._boardEl = $("#board"));
+  if(b && b.clientWidth > 0 && b.clientHeight > 0) return [b.clientWidth, b.clientHeight];
   const c = STAGE._stageEl || (STAGE._stageEl = $("#stage"));
   return c ? [c.clientWidth, c.clientHeight] : [1280, 720];
 }
@@ -577,6 +620,7 @@ function toScreen(x, y){
   return [(x - cam.x) / cam.w * sw, (1 - (y - cam.y) / cam.h) * sh];
 }
 function unitBox(uid){
+  if(STAGE.lite && typeof STAGE_LITE !== "undefined") return STAGE_LITE.unitBox(uid);
   const a = STAGE.units[uid], [sw, sh] = stageCssSize();
   if(a && a !== "loading"){
     const cam = STAGE.cam, px = sw / cam.w, py = sh / cam.h;
@@ -607,8 +651,16 @@ function unitBox(uid){
 
 // ---------------- End Turn button: the game's button art + effect/turn_end_button (on / off / off_to_on / on_to_off) ----------------
 const ET = {view:null, a:null, on:null};
-async function initEndTurnArt(){
+async function initEndTurnArt(liteOnly = false){
   const b = $("#endturn"), u = n => img(`img/${n}.sct`);
+  b.classList.remove("fx");
+  if(liteOnly || STAGE.lite){
+    ET.view = null; ET.a = null; ET.on = null;
+    b.innerHTML = `<img class="bt" src="${u("btn_turn_over_touch")}"><img class="btd" src="${u("btn_turn_over_touch_dis")}">`
+                + `<img class="btp" src="${u("btn_turn_over_touch_p")}">`;
+    b.classList.add("art");
+    return;
+  }
   b.innerHTML = `<img class="bt" src="${u("btn_turn_over_touch")}"><img class="btd" src="${u("btn_turn_over_touch_dis")}">`
               + `<img class="btp" src="${u("btn_turn_over_touch_p")}"><canvas id="etfx"></canvas>`;
   b.classList.add("art");
@@ -655,7 +707,7 @@ function frame(now){
       drawCardFx(0);
       if(typeof LINKFX !== "undefined") LINKFX.draw(0);
       drawGlow(0);
-    } else if(!modalOpen && !ART.ok && sel && sel.needs_target && typeof drawAim === "function"){
+    } else if(!modalOpen && (!ART.ok || STAGE.lite) && sel && sel.needs_target && typeof drawAim === "function"){
       drawAim(0);
     }
     requestAnimationFrame(frame);
@@ -665,7 +717,10 @@ function frame(now){
   const dt = FX.step(dt0 * (INSTANT() ? 1 : SPEED()));   // game clock: slow motion, timers, effects, camera shakes (B7 speed)
   // The stage picker covers the battlefield; keep the game clock moving but do not redraw its GPU canvases.
   if(stageDlgOpen){ requestAnimationFrame(frame); return; }
-  if(ART.ok && STAGE.view){
+  if(STAGE.lite){
+    if(typeof STAGE_LITE !== "undefined") STAGE_LITE.tick();
+    if(typeof LINKFX !== "undefined") LINKFX.draw(dt);
+  } else if(ART.ok && STAGE.view){
     layoutCamera();
     const pfxStaged = typeof PFX !== "undefined" && PFX.beginStage && PFX.beginStage(STAGE.view);
     try { STAGE.view.draw(FX.camApply(STAGE.cam), dt, STAGE.cam); }

@@ -8,6 +8,19 @@
 //  * stage music: wave / boss_mode_stage_component.bgm_map_base, looped the way the game loops it (B216, EV-370).
 // Browsers start sound only after a click or key press. Settings (on / volumes / voice language) are kept in this browser.
 const SND = (() => {
+  // Lite mode skips all audio: zero listeners, zero AudioContext, zero bank/vorbis fetches, no sound button.
+  const isLiteBoot = () => {
+    try{
+      const p = new URLSearchParams(location.search).get("lite");
+      if(p === "1") return true;
+      if(p === "0") return false;
+      return localStorage.getItem("czn_lite") === "1";
+    }catch(_){ return false; }
+  };
+  if(isLiteBoot()){
+    const noop = () => null, noopAsync = () => Promise.resolve(null);
+    return {disabled:true, load:noopAsync, setBgmHold:noop, syncPhase:noop, command:noop, action:noop, effect:noop, play:noopAsync, syncSpeed:noop, stopBattleSfx:noop};
+  }
   const KEY = "czn.audio";
   let cfg = {on:false, master:.35, music:.55, sfx:.45, voice:.5, lang:"", bgm:"", v:3};   // bgm: "" stage music | "off" | an event path
   try{
