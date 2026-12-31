@@ -118,6 +118,106 @@ export class SSRAArchive {
     this._pathIndex = pathIndex;
     this._meta = count === fileCount ? meta : meta.slice(0, count * META_STRIDE);
     this.entries = makeEntriesView(this._pathIndex, this._meta);
+    this._spanCache = null;
+    this.slowIo = false;
+  }
+
+  _lookupSpan(file, lo, hi) {
+    const list = this._spanCache && this._spanCache.get(file);
+    if (!list) return null;
+    let a = 0, b = list.length - 1;
+    while (a <= b) {
+      const mid = (a + b) >>> 1;
+      const s = list[mid];
+      if (lo < s.lo) b = mid - 1;
+      else if (lo >= s.hi) a = mid + 1;
+      else return hi <= s.hi ? s.u8.subarray(lo - s.lo, hi - s.lo) : null;
+    }
+    return null;
+  }
+
+  async detectSlowIo(sampleMs = 0) {
+    if (this.slowIo) return true;
+    if (sampleMs < 40) return false;
+    let probeFile = null;
+    for (const spans of this.streams.values()) {
+      for (const sp of spans) {
+        if (sp.file && sp.file.size >= 64) { probeFile = sp.file; break; }
+      }
+      if (probeFile) break;
+    }
+    if (!probeFile) return false;
+    const t0 = performance.now();
+    await probeFile.slice(0, 16).arrayBuffer();
+    if (performance.now() - t0 >= 40) {
+      this.slowIo = true;
+      return true;
+    }
+    return false;
+  }
+
+  async warmSpans(specs, { maxGap = 262144, concurrency = 12 } = {}) {
+    if (!Array.isArray(specs) || !specs.length) return;
+    const byFile = new Map();
+    const meta = this._meta;
+    for (const [path, idx] of this._pathIndex) {
+      let matched = false;
+      for (let i = 0; i < specs.length; i++) {
+        const [pfx, suf] = specs[i];
+        if (pfx && !path.startsWith(pfx)) continue;
+        if (suf && !path.endsWith(suf)) continue;
+        matched = true;
+        break;
+      }
+      if (!matched) continue;
+      const b = idx * META_STRIDE;
+      if ((meta[b + 5] & 2) !== 0) continue;
+      const group = meta[b + 4];
+      if (!this.streams.has(group)) continue;
+      const offset = meta[b + 1] * 0x100000000 + meta[b];
+      const want = (meta[b + 5] & 1) !== 0 ? meta[b + 2] : meta[b + 3];
+      if (want <= 0) continue;
+      for (const [file, lo, hi] of this._spanSlices(group, offset, offset + want, path)) {
+        if (this._spanCache && this._lookupSpan(file, lo, hi)) continue;
+        let arr = byFile.get(file);
+        if (!arr) { arr = []; byFile.set(file, arr); }
+        arr.push([lo, hi]);
+      }
+    }
+    const jobs = [];
+    for (const [file, ranges] of byFile) {
+      if (!ranges.length) continue;
+      ranges.sort((a, b) => a[0] - b[0]);
+      let cLo = ranges[0][0], cHi = ranges[0][1];
+      for (let i = 1; i < ranges.length; i++) {
+        const [lo, hi] = ranges[i];
+        if (lo - cHi <= maxGap) {
+          if (hi > cHi) cHi = hi;
+        } else {
+          jobs.push([file, cLo, cHi]);
+          cLo = lo; cHi = hi;
+        }
+      }
+      jobs.push([file, cLo, cHi]);
+    }
+    if (!jobs.length) return;
+    if (!this._spanCache) this._spanCache = new Map();
+    let nextIdx = 0;
+    const nWorkers = Math.min(Math.max(1, concurrency), jobs.length);
+    await Promise.all(Array.from({ length: nWorkers }, async () => {
+      while (nextIdx < jobs.length) {
+        const [file, lo, hi] = jobs[nextIdx++];
+        const u8 = new Uint8Array(await file.slice(lo, hi).arrayBuffer());
+        let list = this._spanCache.get(file);
+        if (!list) { list = []; this._spanCache.set(file, list); }
+        list.push({ lo, hi, u8 });
+        if (list.length > 1 && list[list.length - 2].lo > lo) list.sort((a, b) => a.lo - b.lo);
+      }
+    }));
+  }
+
+  clearSpanCache() {
+    this._spanCache = null;
   }
 
   _parseGroups(u8, dv, at) {
@@ -254,7 +354,8 @@ export class SSRAArchive {
     const parts = [];
     let total = 0;
     for (const [file, lo, hi] of this._spanSlices(group, absStart, absEnd, path)) {
-      const buf = new Uint8Array(await file.slice(lo, hi).arrayBuffer());
+      const hit = this._spanCache ? this._lookupSpan(file, lo, hi) : null;
+      const buf = hit || new Uint8Array(await file.slice(lo, hi).arrayBuffer());
       parts.push(buf);
       total += buf.length;
     }
@@ -282,13 +383,15 @@ export class SSRAArchive {
     const parts = [];
     let total = 0;
     for (const [file, lo, hi] of this._spanSlices(group, offset, offset + want, path)) {
-      let buf;
-      if (typeof file.readSliceSync === "function") {
-        buf = file.readSliceSync(lo, hi);
-      } else if (this._frs) {
-        buf = new Uint8Array(this._frs.readAsArrayBuffer(file.slice(lo, hi)));
-      } else {
-        throw new Error("Synchronous SSRA read unavailable (no FileReaderSync or file.readSliceSync)");
+      let buf = this._spanCache ? this._lookupSpan(file, lo, hi) : null;
+      if (!buf) {
+        if (typeof file.readSliceSync === "function") {
+          buf = file.readSliceSync(lo, hi);
+        } else if (this._frs) {
+          buf = new Uint8Array(this._frs.readAsArrayBuffer(file.slice(lo, hi)));
+        } else {
+          throw new Error("Synchronous SSRA read unavailable (no FileReaderSync or file.readSliceSync)");
+        }
       }
       parts.push(buf);
       total += buf.length;

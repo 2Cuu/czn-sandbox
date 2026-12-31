@@ -23,6 +23,7 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
@@ -49,6 +50,7 @@ main#setup {
   flex-direction: column;
   background: var(--bg);
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 main#setup[hidden] { display: none; }
 

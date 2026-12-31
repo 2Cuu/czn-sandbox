@@ -317,7 +317,7 @@ const STAGEUI = (() => {
     d.querySelector(".kwd-done").onclick = () => d.close();
     if(!d.open) d.showModal();
     paint(false);
-    qInp.focus({preventScroll: true});
+    BX.autoFocus(qInp);
   }
   function cuEditor(box, w, wi){
     const m = CU.meta, base = cuKey({waves: CU.waves.map(x => x.map(tokId)), lv: CU.lv, bg: CU.bg});
@@ -602,7 +602,7 @@ const STAGEUI = (() => {
     render(true);
     setMobStep("nav");
     if(board) board.classList.remove("sx-msearch");
-    if(!sel.key) E.search.focus();
+    if(!sel.key) BX.autoFocus(E.search);
   }
 
   // ---------- render ----------

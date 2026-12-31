@@ -604,7 +604,7 @@ const TEAMUI = (() => {
     };
     d.querySelector(".tmgr-ssel").onchange = ev => { MGR.sort = ev.target.value; paintCards(); };
     for(const gb of d.querySelectorAll("[data-mg]")) gb.onclick = () => { MGR.grp = gb.dataset.mg; renderTeamsDlg(false); };
-    if(focusSearch && !MGR.addOpen) qInp.focus({preventScroll: true});
+    if(focusSearch && !MGR.addOpen) BX.autoFocus(qInp);
   }
   function render(){
     const host = document.getElementById("slots"); if(!host || !team || !META) return;
@@ -622,9 +622,10 @@ const TEAMUI = (() => {
     const tip = document.getElementById("tip");
     if(tip && dl.contains(tip)) document.body.appendChild(tip);
     const hasMatch = Boolean(opts.matchLabel && items.some(it => it.offClass));
+    const coarse = BX.isCoarse();
     dl.innerHTML = `<div class="tph"><b>${esc(title)}</b><input class="tpf" placeholder="Filter by name, class, rarity…">`
       + (hasMatch ? `<label class="tpmatch"><input type="checkbox" checked><span>${esc(opts.matchLabel)}</span></label>` : "")
-      + `<button class="tpc">Close</button></div><div class="tpg"></div>`;
+      + `<button class="tpc"${coarse ? " autofocus" : ""}>Close</button></div><div class="tpg"></div>`;
     const g = dl.querySelector(".tpg"), f = dl.querySelector(".tpf"), mcb = dl.querySelector(".tpmatch input");
     g.innerHTML = items.map(it => `<button class="tpi${it.id === cur ? " on" : ""}${it.used ? " used" : ""}${it.offClass ? " offcls" : ""}" data-id="${esc(it.id)}" data-off="${it.offClass ? "1" : ""}" data-n="${esc((it.name + " " + (it.sub || "")).toLowerCase())}" title="${esc(it.name)}${it.offClass ? " (different class — passive inactive)" : ""}${it.used ? " (in slot " + it.used + " — swaps)" : ""}">
       ${it.face ? `<span class="tpface" style="background-image:url('${img(it.face)}')${it.face2 ? `, url('${img(it.face2)}')` : ""}"></span>` : `<span class="tpface none">—</span>`}
@@ -649,7 +650,7 @@ const TEAMUI = (() => {
     };
     if(mcb) mcb.onchange = applyFilter;
     applyFilter();
-    dl.showModal(); f.focus();
+    dl.showModal(); BX.autoFocus(f);
   }
   const miniIcons = c => `<span class="tpic">${c.ego_title ? `<i style="background-image:url('${img(`img/icon_${c.ego_title}.sct`)}')"></i>` : ""}${c.cls_icon ? `<i style="background-image:url('${img(`img/${c.cls_icon}.sct`)}')"></i>` : ""}</span>`;
   function pickChar(i){

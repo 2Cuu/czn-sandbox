@@ -11,7 +11,7 @@
  *   Narja (`1052`), Fei (`30048`), Tipera (`1049`), and any other `CONDITION_USER` card.
  */
 
-import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.5.0";
+import { collectKeyProbeCandidates, deriveKey, isAlias, makeRowFactory, parseKV, parseTable, RawPlpckStore } from "./plpck.mjs?v=0.5.1";
 
 const dec = new TextDecoder();
 
@@ -447,12 +447,15 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
   const dbPaths = typeof archive.listPrefix === "function"
     ? archive.listPrefix("db/", ".db")
     : [...archive.entries.keys()].filter((p) => p.startsWith("db/") && p.endsWith(".db"));
+  let probeMs = 0;
   if (!masterKey) {
     // Prefer the smallest db/*.db >= 128 KB (matching deriveKey's 128 KB sample) to avoid
     // reading 23.8 MB text.db twice on boot; validate with full parseTable() so a partial key never passes.
     const dbCandidates = collectKeyProbeCandidates(archive, dbPaths, "text/en/text.db");
     for (const [p] of dbCandidates) {
+      const pt0 = typeof performance !== "undefined" ? performance.now() : 0;
       const raw = await archive.read(p);
+      if (pt0 && !probeMs) probeMs = performance.now() - pt0;
       if (isAlias(raw)) continue;
       try {
         const k = deriveKey(raw);
@@ -470,6 +473,21 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
     if (!masterKey) {
       throw new Error("Could not read local DB tables — verify this is an unmodified CZN gameres folder.");
     }
+  }
+
+  // On slow per-slice storage (e.g. Android Chrome SAF content:// URIs, ~250ms per File.slice()),
+  // coalesce contiguous metadata/DB spans in parallel (~3.5s) instead of hundreds of serial reads (~4+ min).
+  // Fast desktop/Node storage (<40ms probe) skips this completely with zero extra reads or memory.
+  let _isSlowIo = false;
+  if (!shared?.rawStore && typeof archive.detectSlowIo === "function" && await archive.detectSlowIo(probeMs)) {
+    _isSlowIo = true;
+    emitProgress("gamecore_db", "Optimizing local archive reads for mobile storage…");
+    await archive.warmSpans([
+      ["db/", ".db"],
+      ["enact/", ".sract"],
+      ["enact/", ".setting"],
+      ["model_setting/", ""],
+    ]);
   }
 
   const rawStore = shared?.rawStore || new RawPlpckStore(archive, masterKey, { maxRawTables: 512 });
@@ -569,6 +587,7 @@ export async function loadAllDbTables(archive, emitProgress = () => {}, shared =
       }
     }
   }
+  if (_isSlowIo) emitProgress("slow_io", "");
   return { tablesMap, textMap, loadTableSync, totalTableCount: topNames.length, masterKey, rawStore };
 }
 

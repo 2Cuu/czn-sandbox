@@ -5,17 +5,50 @@
 //           Card editor when a card is clicked (versions, Neutral/Divine/Partner Epiphanies, season extras, Dupe/Remove)
 "use strict";
 const DECKUI = (() => {
-  let host = null, selIdx = null, mode = null, engOpen = -1, supOpen = null, supQ = "";
+  let host = null, selIdx = null, mode = null, engOpen = -1, supOpen = null, supQ = "", editDlg = null;
   const log = (...a) => console.info("[deck]", ...a);
   const member = () => team[BLD.i];
+  const isMobPopup = () => window.innerWidth <= 720;
   const chkOk = () => BLD.chk && !BLD.chk.error ? BLD.chk : null;
   const vOf = i => { const chk = chkOk(), e = (member().cards || [])[i]; if(!chk || !e) return null;
     return e.removed ? (chk.removed || []).find(x => x.index === i) : chk.cards.find(x => x.index === i); };
 
+  function rescueTipFrom(el){
+    const tip = document.getElementById("tip");
+    if(tip && el && el.contains(tip)){
+      const bld = document.getElementById("bld");
+      (bld && bld.open ? bld : document.body).appendChild(tip);
+    }
+  }
+  function closeEditDlg(){
+    if(editDlg && editDlg.open) editDlg.close();
+  }
+  function ensureEditDlg(){
+    if(editDlg) return editDlg;
+    editDlg = document.getElementById("dkEditDlg");
+    if(!editDlg){
+      editDlg = document.createElement("dialog");
+      editDlg.id = "dkEditDlg";
+      editDlg.className = "bx";
+      document.body.appendChild(editDlg);
+      editDlg.addEventListener("click", ev => { if(ev.target === editDlg) editDlg.close(); });
+      editDlg.addEventListener("close", () => {
+        rescueTipFrom(editDlg);
+        editDlg.innerHTML = "";
+        if(selIdx != null || (mode && mode.kind === "unique")){
+          selIdx = null; mode = null; engOpen = -1; supOpen = null; supQ = "";
+          if(host && BLD.info && host.querySelector(".sx-mid")) render();
+        }
+      });
+    }
+    return editDlg;
+  }
+
   async function open(board, current = () => true){
     selIdx = null; mode = null; engOpen = -1; supOpen = null; supQ = "";
+    closeEditDlg();
     host = board; board.className = "sx bx"; board.innerHTML = `<div class="sx-nav bx-navcol"></div><div class="sx-mid"></div><div class="sx-det"></div>`;
-    BX.clearOnClose(board, () => { if(host === board) host = null; });
+    BX.clearOnClose(board, () => { closeEditDlg(); if(host === board) host = null; });
     await Promise.all([BX.ensureGearMeta(member().char_id, () => current() && String(member().char_id) === String(team[BLD.i]?.char_id)), SEA.load()]);
     if(current()) render();
   }
@@ -68,7 +101,7 @@ const DECKUI = (() => {
     const keep = (el.querySelector(".dk-grid") || {}).scrollTop || 0;
     el.innerHTML = head + `<div class="sx-list dk-grid">${cells}${tiles}</div>`;
     el.querySelector(".dk-grid").scrollTop = keep;
-    for(const c of el.querySelectorAll(".dk-cell")) c.onclick = () => { const i = +c.dataset.i; selIdx = selIdx === i ? null : i; mode = null; engOpen = -1; supOpen = null; supQ = ""; log("select card", selIdx); render(); };
+    for(const c of el.querySelectorAll(".dk-cell")) c.onclick = () => { const i = +c.dataset.i; selIdx = isMobPopup() ? i : (selIdx === i ? null : i); mode = null; engOpen = -1; supOpen = null; supQ = ""; log("select card", selIdx); render(); };
     for(const bt of el.querySelectorAll("[data-cact]")) bt.onclick = ev => { ev.stopPropagation();
       const i = +bt.closest(".dk-cell").dataset.i, a = bt.dataset.cact; log("card button", a, i);
       if(a === "dup"){ if(selIdx != null && selIdx > i) selIdx++; bldSet(c => c.splice(i + 1, 0, Object.assign(structuredClone(c[i]), {dup: true}))); }
@@ -92,17 +125,41 @@ const DECKUI = (() => {
       return `<button class="sx-chip ${cur === v ? "on" : ""}" data-season="${v}" title="${esc(nm ? (desc ? nm + ": " + desc : nm) : desc)}">${t}</button>`; }).join("")}</div>`;
   }
 
+  function paintEditDlg(){
+    const hasEdit = (mode && mode.kind === "unique") || selIdx != null;
+    if(!isMobPopup() || !hasEdit){ closeEditDlg(); return false; }
+    const d = ensureEditDlg();
+    const nextKey = mode && mode.kind === "unique" ? "unique" : `card:${selIdx}`;
+    const keep = d.dataset.view === nextKey ? d.scrollTop : 0;
+    d.dataset.view = nextKey;
+    const v = selIdx != null ? vOf(selIdx) : null;
+    const title = mode && mode.kind === "unique" ? "Restore Own Card" : ((v && v.name) || "Edit Card");
+    rescueTipFrom(d);
+    d.innerHTML = `<div class="bar"><h3 class="dke-title">${esc(title)}</h3><button type="button" class="primary dke-done">Done</button></div><div class="bx-body"></div>`;
+    const body = d.querySelector(".bx-body");
+    if(mode && mode.kind === "unique") paintUnique(body);
+    else paintCard(body);
+    if(selIdx == null && !(mode && mode.kind === "unique")){ closeEditDlg(); return false; }
+    d.querySelector(".dke-done").onclick = () => d.close();
+    const tip = document.getElementById("tip");
+    if(tip) d.appendChild(tip);
+    if(!d.open) d.showModal();
+    d.scrollTop = keep;
+    return true;
+  }
+
   // ---------- right (no tabs: Overview by default, Card editor when selected) ----------
   function paintDet(){
+    const inPopup = paintEditDlg();
     const el = part(".sx-det");
     const keep = (el.querySelector(".bx-body") || {}).scrollTop || 0;
     const prevKey = el.dataset.view || "";
-    const nextKey = mode && mode.kind === "unique" ? "unique" : (selIdx != null ? `card:${selIdx}` : "overview");
+    const nextKey = inPopup ? "overview" : (mode && mode.kind === "unique" ? "unique" : (selIdx != null ? `card:${selIdx}` : "overview"));
     el.dataset.view = nextKey;
     el.innerHTML = `<div class="bx-body"></div>`;
     const body = el.querySelector(".bx-body");
-    if(mode && mode.kind === "unique") paintUnique(body);
-    else if(selIdx != null) paintCard(body);
+    if(!inPopup && mode && mode.kind === "unique") paintUnique(body);
+    else if(!inPopup && selIdx != null) paintCard(body);
     else paintOverview(body);
     if(prevKey === nextKey) body.scrollTop = keep;
   }
@@ -233,9 +290,10 @@ const DECKUI = (() => {
       engOpen = opening ? k : -1;
       render();
       if(opening){
-        const openPk = host && host.querySelector(`.sea-pick[data-pk="${k}"]`);
+        const root = (editDlg && editDlg.open) ? editDlg : host;
+        const openPk = root && root.querySelector(`.sea-pick[data-pk="${k}"]`);
         const q = openPk && openPk.querySelector(".bx-q");
-        if(q) q.focus({preventScroll: true});
+        BX.autoFocus(q);
         if(openPk && openPk.scrollIntoView) openPk.scrollIntoView({block: "nearest"});
       }
     };

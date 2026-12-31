@@ -83,7 +83,7 @@ const PICKUI = (() => {
     E.filt = !all.some(x => !(x.why || []).length) || (cur && (cur.why || []).length) ? "all" : "game";
     log("open", k, e.id, all.length, "listed");
     paintEpi();
-    setTimeout(() => { const q = d.querySelector(".pk-q"); if(q) q.focus(); }, 30);
+    setTimeout(() => { BX.autoFocus(d.querySelector(".pk-q")); }, 30);
   }
   function lists(){
     const all = (E.o && E.o[E.k]) || [], ok = all.filter(x => !(x.why || []).length), out = all.filter(x => (x.why || []).length);
@@ -221,7 +221,7 @@ const PICKUI = (() => {
   async function pool(){
     poolShell();
     const m = team[BLD.i], d = $("#poolDlg"), cid = String(m.char_id);
-    if(!d.open){ d.showModal(); P.hov = null; P.cat = ""; P.cost = ""; P.varSel = Object.create(null); P.poolPage = 0; setTimeout(() => $("#poolQ").focus(), 30); }
+    if(!d.open){ d.showModal(); P.hov = null; P.cat = ""; P.cost = ""; P.varSel = Object.create(null); P.poolPage = 0; setTimeout(() => BX.autoFocus($("#poolQ")), 30); }
     if(!BLD.pool[cid]){
       poolMessage("Loading…");
       let pending = P.poolPending.get(cid);

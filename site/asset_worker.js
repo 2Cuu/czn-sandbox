@@ -11,9 +11,9 @@
 //   - /api/art/font               (.ttf/.otf/.fnt)
 // Handles 100% of binary/asset endpoints in parallel across the worker pool.
 
-import {SSRAArchive} from './vm/ssra.mjs?v=0.5.0';
-import {parsePlist} from './vm/plist.mjs?v=0.5.0';
-import {parseCsb} from './vm/csb.mjs?v=0.5.0';
+import {SSRAArchive} from './vm/ssra.mjs?v=0.5.1';
+import {parsePlist} from './vm/plist.mjs?v=0.5.1';
+import {parseCsb} from './vm/csb.mjs?v=0.5.1';
 
 const SCT2_SIG = 844383059; // "SCT2" LE
 const CTEX_MAGIC = 0x58455443; // "CTEX" LE
@@ -365,6 +365,21 @@ self.onmessage = async ({ data }) => {
       archive = new SSRAArchive({ manifestBytes, chunkFiles: cfList, zstdDecompress });
       dataTag = `"ssra-${archive.build || 0}"`;
       self.postMessage({ id, value: { ok: true, build: archive.build } });
+      return;
+    }
+    if (type === 'warm_slow_io') {
+      if (archive && typeof archive.warmSpans === 'function') {
+        const specs = [
+          ['wnd/', '.csb'],
+          ['notice/', '.sct'],
+          ['tp_skill/', '.sct'],
+          ['rarity/', '.sct'],
+        ];
+        if (data.lite) specs.push(['img/', '.sct']);
+        else specs.push(['model_data/', '.srmd'], ['model_data/', '.srcs']);
+        await archive.warmSpans(specs, { concurrency: data.lite ? 12 : 6 });
+      }
+      if (id) self.postMessage({ id, value: { ok: true } });
       return;
     }
     if (type === 'request') {

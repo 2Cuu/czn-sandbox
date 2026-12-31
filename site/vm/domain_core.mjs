@@ -1,7 +1,7 @@
 // Pre-battle stat calculation and domain helpers (combatants, keywords,
 // monster groups, equipment, partners, memory fragments, potentials).
 
-import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.5.0';
+import { lst, num, intNum, jsRound, gameRound, cmpStr, round4, stripGlossary } from './catalog.mjs?v=0.5.1';
 
 const _td = new TextDecoder('utf-8');
 
@@ -370,9 +370,10 @@ function enactDirs(cat) {
 }
 
 function loadEnactJson(cat, path) {
+  if (!path.endsWith('.sract')) return cat.json(path);
   const bytes = cat.raw(path);
   if (!bytes) return null;
-  if (path.endsWith('.sract') && bytes.length >= 2 &&
+  if (bytes.length >= 2 &&
       !((bytes[0] === 0xFF && bytes[1] === 0xFE) || (bytes[0] === 0xFE && bytes[1] === 0xFF))) {
     // Fast pre-filter before JSON.parse: only parse files that can contain battle/encounter actions
     const txt = _td.decode(bytes);

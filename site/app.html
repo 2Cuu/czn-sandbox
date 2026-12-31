@@ -1,38 +1,38 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.5.0">
+<meta name="czn-build" content="0.5.1">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d11">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.5.0"></script><script src="relay.js?v=0.5.0"></script>
+<script src="browser-setup.js?v=0.5.1"></script><script src="relay.js?v=0.5.1"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.5.0"></script>
-<script src="static/fx.js?v=0.5.0"></script>
-<script src="static/audio.js?v=0.5.0"></script>
-<script src="static/csbui.js?v=0.5.0"></script>
-<script src="static/hand.js?v=0.5.0"></script>
-<script src="static/linkfx.js?v=0.5.0"></script>
-<script src="static/ghud.js?v=0.5.0"></script>
-<script src="static/bxui.js?v=0.5.0"></script>
-<script src="static/teamui.js?v=0.5.0"></script>
-<script src="static/pieceui.js?v=0.5.0"></script>
-<script src="static/potui.js?v=0.5.0"></script>
-<script src="static/deckui.js?v=0.5.0"></script>
-<script src="static/pickui.js?v=0.5.0"></script>
-<script src="static/mobhud.js?v=0.5.0"></script>
-<script src="static/stageui.js?v=0.5.0"></script>
-<script src="static/compare.js?v=0.5.0"></script>
-<script src="static/labui.js?v=0.5.0"></script>
-<script src="static/stage_gl.js?v=0.5.0"></script>
-<script src="static/stage_lite.js?v=0.5.0"></script>
-<script src="static/stage_scene.js?v=0.5.0"></script>
-<script src="static/pngcard.js?v=0.5.0"></script>
+<script src="static/postfx.js?v=0.5.1"></script>
+<script src="static/fx.js?v=0.5.1"></script>
+<script src="static/audio.js?v=0.5.1"></script>
+<script src="static/csbui.js?v=0.5.1"></script>
+<script src="static/hand.js?v=0.5.1"></script>
+<script src="static/linkfx.js?v=0.5.1"></script>
+<script src="static/ghud.js?v=0.5.1"></script>
+<script src="static/bxui.js?v=0.5.1"></script>
+<script src="static/teamui.js?v=0.5.1"></script>
+<script src="static/pieceui.js?v=0.5.1"></script>
+<script src="static/potui.js?v=0.5.1"></script>
+<script src="static/deckui.js?v=0.5.1"></script>
+<script src="static/pickui.js?v=0.5.1"></script>
+<script src="static/mobhud.js?v=0.5.1"></script>
+<script src="static/stageui.js?v=0.5.1"></script>
+<script src="static/compare.js?v=0.5.1"></script>
+<script src="static/labui.js?v=0.5.1"></script>
+<script src="static/stage_gl.js?v=0.5.1"></script>
+<script src="static/stage_lite.js?v=0.5.1"></script>
+<script src="static/stage_scene.js?v=0.5.1"></script>
+<script src="static/pngcard.js?v=0.5.1"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.5.0">
+<link rel="stylesheet" href="static/app.css?v=0.5.1">
 </head>
 <body>
 <div id="app">
@@ -4613,8 +4613,10 @@ const PILE_NOTE = {draw: "Sorted by cost and name: the order you will draw in st
   removed: "Taken out of the battle by an effect."};
 async function showPile(k){
   PILE.k = k;
-  const d = $("#pileDlg"); if(!d.open){ d.appendChild($("#tip")); d.showModal(); }
-  const seq = ++PILE.seq; $("#pileCards").innerHTML = `<span class="mut">Loading…</span>`; paintPileTabs();
+  const d = $("#pileDlg"), seq = ++PILE.seq;
+  $("#pileCards").innerHTML = `<span class="mut">Loading…</span>`;
+  paintPileTabs();
+  if(!d.open){ d.appendChild($("#tip")); d.showModal(); }
   const j = await api("api/pile/" + k); if(!j || seq !== PILE.seq) return;
   PILE.cards = j.cards || []; paintPile();
 }
@@ -5922,34 +5924,65 @@ function showTab(t){ const b = document.querySelector(`.tabs button[data-t="${t}
   const handle = $("#sideResizer"), root = document.documentElement; if(!handle) return;
   const cfgs = [
     {key: "czn.sideW", prop: "--side-w", min: 320, max: 640, unit: "px"},
-    {key: "czn.boardH", prop: "--board-h", min: 34, max: 78, unit: "%"},
+    {key: "czn.boardH", prop: "--board-h", min: 20, max: 78, unit: "%"},
   ];
   for(const c of cfgs){ const v = Number(lsGet(c.key) || 0); if(v >= c.min && v <= c.max) root.style.setProperty(c.prop, v + c.unit); }
   const isStacked = () => window.innerWidth <= 720 || (window.innerWidth <= 980 && window.innerHeight >= 680);
-  handle.addEventListener("dblclick", () => {
+  const resetCur = () => {
     const c = cfgs[isStacked() ? 1 : 0];
     lsDel(c.key); root.style.removeProperty(c.prop);
     window.dispatchEvent(new Event("resize"));
-  });
+  };
+  handle.addEventListener("dblclick", resetCur);
+  let lastTap = 0, activePid = null;
   handle.addEventListener("pointerdown", ev => {
-    ev.preventDefault();
+    if(activePid != null) return;
+    if(ev.pointerType === "mouse") ev.preventDefault();
     const stacked = isStacked(), c = cfgs[stacked ? 1 : 0];
+    const pid = activePid = ev.pointerId, startX = ev.clientX, startY = ev.clientY;
+    let moved = false, done = false;
+    const appEl = document.getElementById("app");
+    const appH = appEl?.getBoundingClientRect().height || window.innerHeight;
     const hdrH = document.querySelector("#app > header")?.getBoundingClientRect().height || 48;
+    const grabOffY = stacked ? (ev.clientY - handle.getBoundingClientRect().top) : 0;
+    try { handle.setPointerCapture(pid); } catch(_) {}
     handle.classList.add("drag");
     document.body.classList.add(stacked ? "resizing-side-v" : "resizing-side");
     const onMove = e => {
-      const raw = stacked ? ((e.clientY - hdrH) / Math.max(200, window.innerHeight - hdrH)) * 100 : (window.innerWidth - e.clientX);
+      if(e.pointerId !== pid) return;
+      if(!moved && Math.hypot(e.clientX - startX, e.clientY - startY) >= 4) moved = true;
+      const raw = stacked
+        ? ((e.clientY - grabOffY - hdrH) / Math.max(240, appH)) * 100
+        : (window.innerWidth - e.clientX);
       root.style.setProperty(c.prop, Math.round(Math.max(c.min, Math.min(c.max, raw))) + c.unit);
     };
-    const onUp = () => {
+    const finish = e => {
+      if(done) return;
+      if(e && e.pointerId != null && e.pointerId !== pid) return;
+      done = true; activePid = null;
+      try { if(handle.hasPointerCapture(pid)) handle.releasePointerCapture(pid); } catch(_) {}
       handle.classList.remove("drag");
       document.body.classList.remove("resizing-side", "resizing-side-v");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("blur", finish);
+      handle.removeEventListener("lostpointercapture", finish);
+      if(!moved && e && e.type === "pointerup" && e.pointerType !== "mouse"){
+        const now = performance.now();
+        if(now - lastTap < 340){ lastTap = 0; resetCur(); return; }
+        lastTap = now;
+        return;
+      }
       const cur = parseInt(getComputedStyle(root).getPropertyValue(c.prop), 10);
       if(cur >= c.min && cur <= c.max) lsSet(c.key, String(cur));
-      for(const t of ["pointermove", "pointerup", "pointercancel"]) window.removeEventListener(t, t === "pointermove" ? onMove : onUp);
       window.dispatchEvent(new Event("resize"));
     };
-    for(const t of ["pointermove", "pointerup", "pointercancel"]) window.addEventListener(t, t === "pointermove" ? onMove : onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("blur", finish);
+    handle.addEventListener("lostpointercapture", finish);
   });
 })();
 
@@ -6159,7 +6192,7 @@ function bootNotify(phase, detail, ratio){
   try {
     const bootLite = typeof STAGE_LITE !== "undefined" && STAGE_LITE.isEnabled();
     if(!bootLite && typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.5.0"), import("./rigby-adapter.mjs?v=0.5.0")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.5.1"), import("./rigby-adapter.mjs?v=0.5.1")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", bootLite ? "Initializing Lite stage & HUD…" : "Initializing WebGL renderer & HUD…");
@@ -6180,7 +6213,6 @@ function bootNotify(phase, detail, ratio){
     if(saved && saved.node) META_NODE_IDS.add(saved.node);
     stageLabel();
     $("#seed").value = c.seed; $("#crit").value = c.crit_mode; $("#dummy").checked = c.dummy; $("#stress").checked = c.stress !== false; $("#rage").checked = !!c.rage; $("#preset").checked = !!c.preset;
-    const metaP = ensureMeta();
     const waitBootWarm = async () => {
       const tasks = [];
       if(STAGE.bgPreloadP) tasks.push(Promise.race([STAGE.bgPreloadP.catch(() => {}), new Promise(r => setTimeout(r, 45000))]));
@@ -6189,6 +6221,7 @@ function bootNotify(phase, detail, ratio){
     };
     bootNotify("scene", "Loading battle arena & stage assets…");
     if(saved && !same){
+      const metaP = ensureMeta();
       if(saved.node && !isNodeKnown(saved.node)) await metaP;
       setupApply(saved);
       await newBattle(true, {deferIntro: true});
@@ -6208,6 +6241,7 @@ function bootNotify(phase, detail, ratio){
       STAGE.earlyScene = {sig: st.scene_sig || null, p: fetch("api/art/scene").then(async r => { const j = await r.json().catch(() => null); if(!r.ok && !j) throw new Error(`HTTP ${r.status}`); return j; })};
       if(!STAGE.lite) STAGE.earlyDm = {p: fetch("api/art/deck-motions").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load deck animation list")))};
     }
+    const metaP = ensureMeta();
     const deferBanner = !!(st && st.result && hasIntroMotion(st) && ART.ok && !INSTANT());
     render(st, false);
     if(deferBanner){ bannerTok++; const bn = $("#banner"); bn.className = ""; bn.innerHTML = ""; }

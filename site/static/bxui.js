@@ -9,6 +9,8 @@ const BX = (() => {
   const RARN = {common: "Common", uncommon: "Uncommon", rare: "Rare", unique: "Unique", legend: "Legendary"};
   const RAR_ORD = ["unique", "legend", "rare", "uncommon", "common"];
 
+  const isCoarse = () => Boolean(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+  const autoFocus = el => { if(el && !isCoarse()) el.focus({preventScroll: true}); };
   const charOf = m => (META && META.chars || []).find(c => c.id === String(m.char_id)) || {};
   const label = (sec, m) => { try{ return sec === "deck" ? epiLabel(m) : sec === "gear" ? gearLabel(m) : potLabel(m); } catch(e){ return ""; } };
   const portrait = id => img(`face/character/portrait_character_crop_${id}.sct`);
@@ -304,7 +306,7 @@ const BX = (() => {
       ev.stopPropagation(); EQ.engOpen = !EQ.engOpen; renderEquipPopup(false);
       if(EQ.engOpen){
         const el = d.querySelector(".bx-engl"), q = el && el.querySelector(".bx-q");
-        if(q) q.focus({preventScroll: true});
+        autoFocus(q);
         if(el && el.scrollIntoView) el.scrollIntoView({block: "nearest"});
       }
     };
@@ -421,7 +423,7 @@ const BX = (() => {
     const pSel = host.querySelector(".eq-psel");
     if(pSel) pSel.onchange = () => { EQ.planet = pSel.value; renderEquipPopup(false); };
     for(const rb of host.querySelectorAll("[data-er]")) rb.onclick = () => { EQ.rar = rb.dataset.er; renderEquipPopup(false); };
-    if(focusSearch) qInp.focus({preventScroll: true});
+    if(focusSearch) autoFocus(qInp);
   }
 
   function paintMutationPicker(host, m, focusSearch){
@@ -477,7 +479,7 @@ const BX = (() => {
         if(rows.length === 1){ ev.preventDefault(); rows[0].click(); }
       }
     };
-    if(focusSearch) qi.focus({preventScroll: true});
+    if(focusSearch) autoFocus(qi);
   }
 
   function eqExtrasHtml(cur, it, m){
@@ -584,14 +586,14 @@ const BX = (() => {
         const f = opts.find(y => y.kind === k) || {};
         listEl.innerHTML = `<div class="sea-empty">No matches in ${esc(f.type || k)} · <button class="sea-showall" type="button">show ${pool.length} in All</button></div>`;
         const sa = listEl.querySelector(".sea-showall");
-        if(sa) sa.onclick = ev => { ev.stopPropagation(); k = box.dataset.k = "all"; render(); inp.focus({preventScroll: true}); };
+        if(sa) sa.onclick = ev => { ev.stopPropagation(); k = box.dataset.k = "all"; render(); autoFocus(inp); };
       } else if(fitOnly && terms.length && indexed.some(({hay}) => terms.every(t => hay.includes(t)))){
         listEl.innerHTML = `<div class="sea-empty">No fitting matches · <button class="sea-showall" type="button">include off-type</button></div>`;
         const sa = listEl.querySelector(".sea-showall");
-        if(sa) sa.onclick = ev => { ev.stopPropagation(); fitOnly = false; if(fitCb) fitCb.checked = false; render(); inp.focus({preventScroll: true}); };
+        if(sa) sa.onclick = ev => { ev.stopPropagation(); fitOnly = false; if(fitCb) fitCb.checked = false; render(); autoFocus(inp); };
       } else listEl.innerHTML = `<div class="bx-empty">nothing matches</div>`;
       for(const b of tabsEl.querySelectorAll(".sea-tab[data-k]")) b.onclick = ev => {
-        ev.stopPropagation(); k = box.dataset.k = b.dataset.k; render(); inp.focus({preventScroll: true});
+        ev.stopPropagation(); k = box.dataset.k = b.dataset.k; render(); autoFocus(inp);
       };
       for(const b of listEl.querySelectorAll("[data-pick]")) b.onclick = ev => { ev.stopPropagation(); o.onPick(b.dataset.pick); };
     };
@@ -605,7 +607,7 @@ const BX = (() => {
       else if(ev.key === "ArrowUp" && items.length){ ev.preventDefault(); hi = hi <= 0 ? items.length - 1 : hi - 1; syncHi(); }
       else if(ev.key === "Enter"){ const target = (hi >= 0 && items[hi]) || (items.length === 1 ? items[0] : null); if(target){ ev.preventDefault(); ev.stopPropagation(); o.onPick(target.dataset.pick); } }
     };
-    if(fitCb) fitCb.onchange = () => { fitOnly = fitCb.checked; render(); inp.focus({preventScroll: true}); };
+    if(fitCb) fitCb.onchange = () => { fitOnly = fitCb.checked; render(); autoFocus(inp); };
   }
 
   function clearOnClose(board, onClose){
@@ -619,7 +621,7 @@ const BX = (() => {
       if(onClose) onClose();
     });
   }
-  return {nav, wireNav, pips, charOf, engPick, clearOnClose, statLabel, statsBlockHtml, ensureGearMeta, equipSplitHtml, openGearPopup};
+  return {nav, wireNav, pips, charOf, engPick, clearOnClose, statLabel, statsBlockHtml, ensureGearMeta, equipSplitHtml, openGearPopup, autoFocus, isCoarse};
 })();
 
 // Old-season extras meta (Persona engravings, Desire keywords, gear engravings, Forbidden pairs), /api/seasons/meta

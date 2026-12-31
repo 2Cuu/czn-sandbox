@@ -146,6 +146,8 @@ function handleWorkerProgress(phase, detail){
   } else if(phase==='state'){
     setStep(2,'active','state…');
     setBootProgress(66,'STEP 03 / 04','Preparing battle engine',detail);
+  } else if(phase==='slow_io'){
+    warmAssetPoolSlowIo();
   } else if(phase==='init_done'){
     setStep(2,'done','ok');
     setBootProgress(70,'STEP 04 / 04','Loading battle stage',detail);
@@ -352,6 +354,17 @@ function stopAssetPool(){
 }
 function clearRevealTimer(){
   if(revealTimer){ clearTimeout(revealTimer); revealTimer=null; }
+}
+function warmAssetPoolSlowIo(){
+  const gen=assetPoolGen;
+  const run=()=>{
+    if(gen!==assetPoolGen || !assetPool.length) return;
+    for(const slot of assetPool){
+      try{ slot.w.postMessage({id:0, type:'warm_slow_io', lite:bootLite}); }catch(_){}
+    }
+  };
+  if(assetPoolStartP) assetPoolStartP.then(run, ()=>{});
+  else run();
 }
 function resetWorkerSession(reason='Worker reset'){
   if(worker){ try{ worker.terminate(); }catch(_){} worker=null; }

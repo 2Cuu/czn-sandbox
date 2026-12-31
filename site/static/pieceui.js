@@ -1,13 +1,13 @@
 // Memory Fragments screen: 3-column PC-first view (bxui.js):
 //   left    team switcher, Equipment + Mutation icons, Build nav, unified Battle Start stats
 //   middle  six fragment slots, Recommended / Keep sets / Advanced / Enter stats toolbar, Set bonuses
-//   right   Overview when no slot is picked; Slot Editor when a slot is clicked (Set Picker popup, Rarity, +0–+5 level chips, Main stat, Substats & roll tuner)
+//   right   Slot Editor for the selected slot (Set Picker popup, Rarity, +0–+5 level chips, Main stat, Substats & roll tuner)
 // Build rules only warn. The data rules stay in index.html (fragAdd / fragDel / fragUps / rollTotals / fragRolls /
 // mainVal / gearPreset / gearClear, D029 / B14 / U80).
 "use strict";
 const PIECEUI = (() => {
   const RAR = r => String(r || "legend").toLowerCase().replace(/^rarity_/, "");
-  let host = null, sel = 0, subSel = 0, txt = {}, lastStats = null, recNote = "", setQ = "", setKind = "";
+  let host = null, sel = 1, subSel = 0, txt = {}, lastStats = null, recNote = "", setQ = "", setKind = "";
   let presetR = "legend", keepSets = true;
   let clearArmed = false, clearArmTimer = 0;
   function disarmClear(){
@@ -138,7 +138,8 @@ const PIECEUI = (() => {
   const recs = () => { const st = F().setting || {}; return {sets: new Set((st.sets || []).flat()), subs: st.subs || [], mains: st.mains || {}}; };
 
   async function open(board){
-    sel = 0; subSel = 0; lastStats = null; recNote = ""; setQ = "";
+    const firstSlot = ((member().fragments || []).map(f => f && +f.slot).filter(k => k >= 1 && k <= 6).sort((a, b) => a - b)[0]) || 1;
+    sel = firstSlot; subSel = 0; lastStats = null; recNote = ""; setQ = "";
     disarmClear();
     resetAdvManual();
     resetImp();
@@ -150,7 +151,7 @@ const PIECEUI = (() => {
       "ui_piece_category_5", "ui_piece_category_6", "ui_piece_reinforce_option", "ui_piece_making_set", "ui_stat"]); } catch(e){ txt = {}; }
     if(host === board) render();
   }
-  function pick(k){ if(sel === k) sel = 0; else { sel = k; subSel = 0; } log("select slot", sel); render(); }
+  function pick(k){ if(sel !== k){ sel = k; subSel = 0; } log("select slot", sel); render(); }
   function setCounts(){ const cnt = {}; (member().fragments || []).forEach(f => { if(f.set) cnt[f.set] = (cnt[f.set] || 0) + 1; }); return cnt; }
 
   const SHORT_STAT = {
@@ -600,7 +601,7 @@ const PIECEUI = (() => {
         return;
       }
       disarmClear();
-      sel = 0; recNote = ""; impResult = null; delete member().fragments; gearChanged();
+      sel = 1; recNote = ""; impResult = null; delete member().fragments; gearChanged();
     };
     wireAdv(el);
     wireImp(el);
@@ -609,21 +610,10 @@ const PIECEUI = (() => {
   // ---------- right ----------
   function paintDet(){
     const el = part(".sx-det"), keep = (el.querySelector(".bx-body") || {}).scrollTop || 0, was = el.dataset.sel;
+    if(!(sel >= 1 && sel <= 6)) sel = 1;
     el.dataset.sel = sel;
-    if(!sel) paintStats(el); else paintEditor(el);
+    paintEditor(el);
     const b = el.querySelector(".bx-body"); if(b && was === String(sel)) b.scrollTop = keep;
-  }
-  function paintStats(el){
-    const s = lastStats;
-    const notes = s ? (s.notes || []).filter(n => !/Memory Fragments /.test(n)) : [];
-    const unsup = s ? (s.unsupported || []) : [];
-    const shRow = s && s.def_shield != null ? `<div class="bx-blk"><div class="sx-k">Derived</div><div class="bx-navstats"><span><small>Shield / Heal DEF</small><b>${esc(String(+(Number(s.def_shield) || 0).toFixed(1)))}</b></span></div></div>` : "";
-    const notesBlk = notes.length || unsup.length
-      ? `<div class="bx-blk"><div class="sx-k">Active stat effects</div>${notes.map(n => `<div class="bx-warn">${esc(n)}</div>`).join("")}${unsup.map(u => `<div class="bx-warn">not simulated: ${esc(u)}</div>`).join("")}</div>`
-      : "";
-    el.innerHTML = `<div class="bx-body"><div class="dk-ovhd"><b>Overview</b><span class="mut">Click a fragment slot to edit</span></div>
-      ${s ? `${shRow}${notesBlk}<div class="bx-note">Full Battle Start stats are shown on the left. Set bonuses and equipment effects activate in battle.</div>` : `<div class="bx-empty">…</div>`}
-      </div>`;
   }
   function openSetPopup(){
     const Fm = F(), m = member(), cur = fragOf(m, sel), R = recs(), cnt = setCounts();
@@ -708,7 +698,7 @@ const PIECEUI = (() => {
         renderPop(false);
       };
       for(const b of d.querySelectorAll("[data-set]")) b.onclick = () => applySet(b.dataset.set);
-      if(focus) qi.focus({preventScroll: true});
+      if(focus) BX.autoFocus(qi);
     };
     if(!d.open) d.showModal();
     renderPop(true);
@@ -716,14 +706,13 @@ const PIECEUI = (() => {
 
   function paintEditor(el){
     const m = member(), Fm = F(), f = fragOf(m, sel), R = recs(), cnt = setCounts();
-    const head = (sub, title, tags) => `<div class="sx-dhead pc-dh"><div class="sx-crumb"><span>${ROMAN[sel - 1]} · ${esc(slotName(sel))}</span><button type="button" class="pc-statback" data-act="back-stats" title="Return to Overview">‹ Overview</button></div><div class="sx-dtitle">${title}</div><div class="sx-dtags">${tags}</div>${sub}</div>`;
+    const head = (sub, title, tags) => `<div class="sx-dhead pc-dh"><div class="sx-crumb"><span>${ROMAN[sel - 1]} · ${esc(slotName(sel))}</span></div><div class="sx-dtitle">${title}</div><div class="sx-dtags">${tags}</div>${sub}</div>`;
     if(!f){
       el.innerHTML = head("", "Empty slot", `<em>main stat: ${Fm.mains[sel].map(o => esc(o.label)).join(" / ")}</em>`)
         + `<div class="bx-body"><div class="bx-acts"><button data-act="add" class="bx-pri">Add fragment</button><button data-act="pick-set">Choose set…</button></div>
           <div class="bx-note">Add a fragment or pick a set directly to equip this slot.</div></div>`;
       el.querySelector('[data-act="add"]').onclick = () => fragAdd(sel);
       el.querySelector('[data-act="pick-set"]').onclick = () => openSetPopup();
-      const bs0 = el.querySelector('[data-act="back-stats"]'); if(bs0) bs0.onclick = () => { sel = 0; render(); };
       return;
     }
     const S = setOf(f.set) || {name: f.set, tiers: []}, r = RAR(f.rarity), mx = maxLv(f.rarity);
@@ -760,7 +749,6 @@ const PIECEUI = (() => {
     for(const r2 of el.querySelectorAll(".pc-sub[data-j]")) r2.onclick = () => { subSel = +r2.dataset.j; render(); };
     el.querySelector('[data-act="pick-set"]').onclick = () => openSetPopup();
     el.querySelector('[data-act="del"]').onclick = () => fragDel(sel);
-    const bs = el.querySelector('[data-act="back-stats"]'); if(bs) bs.onclick = () => { sel = 0; render(); };
     paintTuner(el.querySelector(".pc-tune"), f, subs[subSel], u);
   }
   // the selected substat's total (input + −/+ + slider over the totals the game's roll values make, U80) and rolls
@@ -816,7 +804,7 @@ const PIECEUI = (() => {
     (member().fragments || []).forEach(fragRolls);
     paintNav(); paintMid(); paintDet();
   }
-  function stats(s){ lastStats = s; if(host && host.querySelector(".bx-navcol")) paintNav(); if(host && host.querySelector(".sx-det") && !sel) paintDet(); }
+  function stats(s){ lastStats = s; if(host && host.querySelector(".bx-navcol")) paintNav(); }
   function setRecNote(s, prof){
     recNote = s || "";
     if(prof && prof.auto_summary) advAutoSummary = prof.auto_summary;
