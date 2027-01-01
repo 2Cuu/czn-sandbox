@@ -8,9 +8,9 @@
  * stay 100% data-driven and automatically track future game patches.
  */
 
-import { round2 } from "./catalog.mjs?v=0.5.1";
-import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.5.1";
-import { fastClone } from "./vm.mjs?v=0.5.1";
+import { round2 } from "./catalog.mjs?v=0.5.2";
+import { DEFAULT_LIMIT_BREAK_TOOLTIP_CS_CHANGES } from "./describe.mjs?v=0.5.2";
+import { fastClone } from "./vm.mjs?v=0.5.2";
 
 const _hasOwn = Object.prototype.hasOwnProperty;
 
@@ -676,6 +676,7 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
         const isCoeff = isDmg || Boolean(ToolTip.checkCoeffWithPctEffs(eff));
         const isHlFlat = !isCoeff && HL_FLAT_EFFS.has(eff);
         const vt1 = String(srow.eff_value_type_1 || "VALUE_COMMON").toUpperCase();
+        const isCommonVt = vt1 === "VALUE_COMMON" || vt1 === "" || vt1 === "NONE" || vt1 === "VALUE_NONE";
 
         if (isCoeff) {
           const hasPrimaryTotalTag = rawDesc.includes(`#result_damage_${i}#`)
@@ -684,7 +685,6 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
           const hasParenTotalTag = rawDesc.includes(`#n_result_damage_${i}#`);
           const hasCoeffTag = rawDesc.includes(`#result_coeff_ev_${i}#`)
             || rawDesc.includes(`#result_coeff_pct_off_ev_${i}#`);
-          const isCommonVt = vt1 === "VALUE_COMMON" || vt1 === "" || vt1 === "NONE" || vt1 === "VALUE_NONE";
           if (!hasPrimaryTotalTag && !hasParenTotalTag && !hasCoeffTag && !isCommonVt) continue;
 
           const isPerUnit = hasCoeffTag && !hasPrimaryTotalTag;
@@ -723,7 +723,10 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
               dmgSkills.push({ i, sid, srow, isPerUnit, coeffVal, dbEv, base0, val0 });
             }
           }
-        } else if (isHlFlat) {
+        } else if (isHlFlat && (isCommonVt
+          || rawDesc.includes(`#result_heal_${i}#`)
+          || rawDesc.includes(`#result_coeff_ev_${i}#`)
+          || rawDesc.includes(`#result_coeff_pct_off_ev_${i}#`))) {
           const base0 = Number(ToolTip.calcValue(sid, undefined, undefined));
           if (Number.isFinite(base0)) {
             const res0 = ToolTip.getValueByTarget({
@@ -743,7 +746,7 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
               liveVals[srow.id] = val0;
             }
           }
-        } else if (vt1 === "VALUE_COMMON" || vt1 === "" || vt1 === "NONE") {
+        } else if (isCommonVt || isHlFlat) {
           const v0 = Number(srow.eff_value ?? 0);
           const rtVal = Number(rt?.resultValues?.ev?.[i]);
           if (Number.isFinite(v0) && v0 !== 0 && Number.isFinite(rtVal) && Math.abs(rtVal - v0) > 1e-6) {
@@ -823,10 +826,18 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
     if (byTarget) viewObj.live_effs_by_target = byTarget;
   };
 
+  const runCard = (viewObj, vmCard, isEgo) => {
+    try {
+      enrichOne(viewObj, vmCard, isEgo);
+    } catch (err) {
+      if (useCow && cowSess.dirty.length) cowSess.rollbackTo(0);
+      bridge._recordWarning?.("live_card_numbers", `${vmCard.res_id || viewObj.card_id || "?"}: ${err?.message || err}`);
+    }
+  };
   for (const hv of handViews || []) {
     if (!hv || hv.uid == null) continue;
     const vmCard = b.cardMap?.[Number(hv.uid)];
-    if (vmCard) enrichOne(hv, vmCard, false);
+    if (vmCard) runCard(hv, vmCard, false);
   }
   const epDeck = Array.isArray(b.ep_skill_deck) ? b.ep_skill_deck : [];
   for (const es of epSlotViews || []) {
@@ -834,10 +845,11 @@ export function enrichLiveCardNumbersNative(bridge, handViews, epSlotViews, monV
     const entry = es.slot === 3 ? b.temp_ep_skill_slot : epDeck[es.slot];
     const vmCard = entry?.skill || entry?.card || b.cardMap?.[entry?.card_id] || b.cardMap?.[entry?.id]
       || Object.values(b.cardMap || {}).find((c) => c && c.ep_skill && String(c.res_id) === String(es.card_id));
-    if (vmCard) enrichOne(es, vmCard, true);
+    if (vmCard) runCard(es, vmCard, true);
   }
   } finally {
     if (useCow) {
+      if (cowSess.dirty.length) cowSess.rollbackTo(0);
       b.skillMap = origSkillMap;
       ctx.activeCow = null;
     }

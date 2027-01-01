@@ -1,11 +1,11 @@
 'use strict';
-import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.5.1';
-import {Catalog, round2} from './vm/catalog.mjs?v=0.5.1';
-import {LabApi} from './vm/api.mjs?v=0.5.1';
-import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.5.1';
-import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.5.1';
-import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.5.1';
-import {substatRankRolls} from './vm/setup_spec.mjs?v=0.5.1';
+import {GamecoreBridge} from './vm/gamecore_bridge.mjs?v=0.5.2';
+import {Catalog, round2} from './vm/catalog.mjs?v=0.5.2';
+import {LabApi} from './vm/api.mjs?v=0.5.2';
+import {AudioEngine, loadVorbisSetupTable} from './vm/audio.mjs?v=0.5.2';
+import {modelId, startModel, phaseModels, modelSetting} from './vm/scene.mjs?v=0.5.2';
+import {stageFor, T_BOSS, T_WAVE} from './vm/stages.mjs?v=0.5.2';
+import {substatRankRolls} from './vm/setup_spec.mjs?v=0.5.2';
 
 let warmPromise = null, vmPreload = null, initialState = null;
 const vmBridge = new GamecoreBridge();
@@ -78,7 +78,7 @@ async function startVmBattleFromSession(opts = null) {
   return labApi ? labApi.decorateView(raw) : raw;
 }
 
-async function init(files, wasmMod = null, lite = false) {
+async function init(files, wasmMod = null, lite = false, initialConfig = null) {
   if (labApi) throw Error('Reload the page before selecting a different folder.');
   liteMode = Boolean(lite);
   await warmup(wasmMod);
@@ -103,7 +103,21 @@ async function init(files, wasmMod = null, lite = false) {
     });
   }
   emitProgress('state', `Starting local Build ${vmBridge.build} battle…`);
-  const vmState = await startVmBattleFromSession();
+  let vmState;
+  if (initialConfig && typeof initialConfig === 'object' && Array.isArray(initialConfig.team) && initialConfig.team.length) {
+    const defCfg = structuredClone(labApi.config);
+    try {
+      labApi.setConfig(initialConfig);
+      vmState = await startVmBattleFromSession();
+    } catch (err) {
+      console.warn('[worker] saved setup fallback to default:', err);
+      labApi.config = defCfg;
+      labApi.error = null;
+      vmState = await startVmBattleFromSession();
+    }
+  } else {
+    vmState = await startVmBattleFromSession();
+  }
   if (vmBridge.rawStore) {
     vmBridge.rawStore.clearTables();
     vmBridge.rawStore.setMaxRawTables(16);
@@ -169,7 +183,7 @@ function prepareCompareBase(req) {
   return {critMode, infiniteHp, actions, baseOverride, baseSpec, activeStartPicks};
 }
 
-async function getCompareBaseline(baseSpec, actions, critMode, infiniteHp) {
+async function getCompareBaseline(baseSpec, actions, critMode, infiniteHp, checkCancel = null) {
   const baseSpecKey = JSON.stringify(baseSpec);
   const cacheKey = `${critMode}|${infiniteHp ? 1 : 0}|${baseSpecKey}|${JSON.stringify(actions)}`;
   const hit = compareBaseCache.get(cacheKey);
@@ -178,7 +192,7 @@ async function getCompareBaseline(baseSpec, actions, critMode, infiniteHp) {
     compareBaseCache.set(cacheKey, hit);
     return {base: hit.base, baseHints: hit.baseHints, baseSpecKey};
   }
-  const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true});
+  const base = await vmBridge.replaySummary(baseSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, collectHints: true, checkCancel});
   const baseHints = base.hints || null;
   delete base.hints;
   compareBaseCache.set(cacheKey, {base, baseHints});
@@ -231,7 +245,7 @@ function parseQuery(urlStr) {
   }
 }
 
-async function request(url, method = 'GET', body = '') {
+async function request(url, method = 'GET', body = '', checkCancel = null) {
   const upper = (method || 'GET').toUpperCase();
   const {path, params} = parseQuery(url);
 
@@ -392,10 +406,11 @@ async function request(url, method = 'GET', body = '') {
         const varOverride = req.variant_config && typeof req.variant_config === 'object' ? req.variant_config : {};
         const varSpec = labApi.extractSpec(varOverride, null, {commit: false});
         applyStartPicks(varSpec, activeStartPicks);
-        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp);
+        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp, checkCancel);
+        if (checkCancel) await checkCancel();
         const variant = JSON.stringify(varSpec) === baseSpecKey
           ? base
-          : await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
+          : await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints, checkCancel});
         if (variant !== base) delete variant.hints;
         return jsonResponse({
           source: 'vm', crit_mode: critMode, infinite_hp: infiniteHp, actions_count: actions.length,
@@ -403,6 +418,7 @@ async function request(url, method = 'GET', body = '') {
           ...buildCompareOutcome(base, variant),
         });
       } catch (e) {
+        if (e?.name === 'AbortError') return jsonResponse({error: 'cancelled'}, 499);
         console.warn('[gamecore_bridge] /api/compare_rotation error:', e);
         return jsonResponse({detail: String(e?.message || e)}, 500);
       }
@@ -421,10 +437,11 @@ async function request(url, method = 'GET', body = '') {
       }
       try {
         const {critMode, infiniteHp, actions, baseSpec, activeStartPicks} = prepareCompareBase(req);
-        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp);
+        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp, checkCancel);
         const specResCache = new Map([[baseSpecKey, base]]);
         const results = [];
         for (let i = 0; i < rawVariants.length; i++) {
+          if (checkCancel) await checkCancel();
           const item = rawVariants[i] && typeof rawVariants[i] === 'object' ? rawVariants[i] : {};
           const varOverride = item.variant_config && typeof item.variant_config === 'object' ? item.variant_config : {};
           const varSpec = labApi.extractSpec(varOverride, null, {commit: false});
@@ -432,7 +449,7 @@ async function request(url, method = 'GET', body = '') {
           const specKey = JSON.stringify(varSpec);
           let variant = specResCache.get(specKey);
           if (!variant) {
-            variant = await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
+            variant = await vmBridge.replaySummary(varSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints, checkCancel});
             delete variant.hints;
             specResCache.set(specKey, variant);
           }
@@ -447,6 +464,7 @@ async function request(url, method = 'GET', body = '') {
           baseline: base, results,
         });
       } catch (e) {
+        if (e?.name === 'AbortError') return jsonResponse({error: 'cancelled'}, 499);
         console.warn('[gamecore_bridge] /api/compare_rotation/batch error:', e);
         return jsonResponse({detail: String(e?.message || e)}, 500);
       }
@@ -463,7 +481,7 @@ async function request(url, method = 'GET', body = '') {
           return jsonResponse({detail: `invalid slot_index ${req.slot_index}`, error: `invalid slot_index ${req.slot_index}`}, 400);
         }
         const memName = baseSpec.members?.[slotIndex]?.name || `Slot ${slotIndex + 1}`;
-        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp);
+        const {base, baseHints, baseSpecKey} = await getCompareBaseline(baseSpec, actions, critMode, infiniteHp, checkCancel);
         const bTot = Number(base.total_damage || 0);
         const baseInexact = Boolean(base.orig_total > 0 && base.alignment && base.alignment.mode !== 'exact');
         const rarity = ['common', 'uncommon', 'rare', 'legend'].includes(req.rarity) ? req.rarity : 'legend';
@@ -472,12 +490,13 @@ async function request(url, method = 'GET', body = '') {
         const inexactRolls = [];
         const specResCache = new Map([[baseSpecKey, {dmg: bTot, inexact: baseInexact}]]);
         for (const rDef of rolls) {
+          if (checkCancel) await checkCancel();
           const vSpec = labApi.extractSpec(baseOverride, {slot_index: slotIndex, kind: rDef.kind, value: rDef.value}, {commit: false});
           applyStartPicks(vSpec, activeStartPicks);
           const specKey = JSON.stringify(vSpec);
           let cached = specResCache.get(specKey);
           if (cached === undefined) {
-            const res = await vmBridge.replaySummary(vSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints});
+            const res = await vmBridge.replaySummary(vSpec, actions, {crit_mode: critMode, infinite_hp: infiniteHp, baselineHints: baseHints, checkCancel});
             delete res.hints;
             cached = {
               dmg: Number(res.total_damage || 0),
@@ -499,6 +518,7 @@ async function request(url, method = 'GET', body = '') {
           baseline_damage: bTot, baseline_inexact: baseInexact, inexact_rolls: inexactRolls, ranked,
         });
       } catch (e) {
+        if (e?.name === 'AbortError') return jsonResponse({error: 'cancelled'}, 499);
         console.warn('[gamecore_bridge] /api/compare_rotation/substats error:', e);
         return jsonResponse({detail: String(e?.message || e)}, 500);
       }
@@ -524,8 +544,9 @@ async function request(url, method = 'GET', body = '') {
       try {
         const data = body ? JSON.parse(body) : {};
         const items = Array.isArray(data?.items) ? data.items : [];
-        return jsonResponse(await vmBridge.previewBatch(items));
+        return jsonResponse(await vmBridge.previewBatch(items, {checkCancel}));
       } catch (e) {
+        if (e?.name === 'AbortError') return jsonResponse({error: 'cancelled'}, 499);
         return jsonResponse({results: {}, error: String(e?.message || e)}, 500);
       }
     }
@@ -639,7 +660,12 @@ async function request(url, method = 'GET', body = '') {
 }
 
 const hiQueue = [], midQueue = [], loQueue = [];
-let draining = false;
+const cancelledIds = new Set();
+let draining = false, activeReqId = 0;
+function hasPendingOrActive(targetId) {
+  if (activeReqId === targetId) return true;
+  return hiQueue.some(m => m.id === targetId) || midQueue.some(m => m.id === targetId) || loQueue.some(m => m.id === targetId);
+}
 function queuePriority(msg) {
   if (msg.type === 'warmup' || msg.type === 'init') return 0;
   const u = msg.type === 'request' ? (msg.url || '') : '';
@@ -657,6 +683,18 @@ const yieldTask = (() => {
   }
   return () => new Promise(r => setTimeout(r, 0));
 })();
+const makeCancelCheck = (reqId) => {
+  let lastYield = performance.now();
+  return async () => {
+    if (cancelledIds.has(reqId)) throw new DOMException('Cancelled', 'AbortError');
+    const now = performance.now();
+    if (now - lastYield >= 25) {
+      lastYield = now;
+      await yieldTask();
+      if (cancelledIds.has(reqId)) throw new DOMException('Cancelled', 'AbortError');
+    }
+  };
+};
 
 async function drainQueues() {
   if (draining) return;
@@ -664,19 +702,28 @@ async function drainQueues() {
   try {
     while (hiQueue.length || midQueue.length || loQueue.length) {
       const fromHi = hiQueue.length > 0;
-      const {id, type, files, wasmMod, lite, url, method, body} = fromHi
+      const {id, type, files, wasmMod, lite, initialConfig, url, method, body} = fromHi
         ? hiQueue.shift()
         : (midQueue.length > 0 ? midQueue.shift() : loQueue.shift());
+      if (type === 'request' && cancelledIds.has(id)) {
+        cancelledIds.delete(id);
+        send(id, jsonResponse({error: 'cancelled'}, 499));
+        continue;
+      }
+      activeReqId = id;
       try {
         const val = type === 'warmup'
           ? (await warmup(wasmMod), {ok: true})
           : type === 'init'
-            ? await init(files, wasmMod, lite)
-            : await request(url, method, body);
+            ? await init(files, wasmMod, lite, initialConfig)
+            : await request(url, method, body, makeCancelCheck(id));
         send(id, val);
       } catch (e) {
         console.error('[worker]', type, url || '', e);
         send(id, null, String(e?.message || e));
+      } finally {
+        if (activeReqId === id) activeReqId = 0;
+        cancelledIds.delete(id);
       }
       if (!fromHi && (midQueue.length || loQueue.length)) {
         await yieldTask();
@@ -688,6 +735,10 @@ async function drainQueues() {
   }
 }
 onmessage = ({data}) => {
+  if (data?.type === 'cancel') {
+    if (data.targetId != null && hasPendingOrActive(data.targetId)) cancelledIds.add(data.targetId);
+    return;
+  }
   const pri = queuePriority(data);
   (pri === 0 ? hiQueue : pri === 1 ? midQueue : loQueue).push(data);
   drainQueues();

@@ -101,6 +101,7 @@ const GHUD = (() => {
       const center = at(st, ["bottom", "CENTER"]), host2 = document.getElementById("ghudc");
       if(center && host2){
         const st2 = document.createElement("div"); st2.className = st.className; st2.style.cssText = st.style.cssText;
+        if(st.dataset.csb) st2.dataset.csb = st.dataset.csb;
         const bot = center.parentElement, b2 = document.createElement("div");
         b2.className = bot.className; b2.style.cssText = bot.style.cssText; b2.dataset.name = "bottom";
         st2.appendChild(b2); b2.appendChild(center); host2.innerHTML = ""; host2.appendChild(st2); G.stage2 = st2;

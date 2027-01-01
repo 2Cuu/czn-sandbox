@@ -714,11 +714,13 @@ function frame(now){
     return;
   }
   const dt0 = Math.min(0.05, gap / 1000); STAGE.last = now;
-  const dt = FX.step(dt0 * (INSTANT() ? 1 : SPEED()));   // game clock: slow motion, timers, effects, camera shakes (B7 speed)
+  const scaledDt = dt0 * (INSTANT() ? 1 : SPEED());
+  const dt = STAGE.lite ? scaledDt : FX.step(scaledDt);   // game clock: slow motion, timers, effects, camera shakes (B7 speed)
   // The stage picker covers the battlefield; keep the game clock moving but do not redraw its GPU canvases.
   if(stageDlgOpen){ requestAnimationFrame(frame); return; }
+  let liteMoved = false;
   if(STAGE.lite){
-    if(typeof STAGE_LITE !== "undefined") STAGE_LITE.tick();
+    if(typeof STAGE_LITE !== "undefined") liteMoved = !!STAGE_LITE.tick();
     if(typeof LINKFX !== "undefined") LINKFX.draw(dt);
   } else if(ART.ok && STAGE.view){
     layoutCamera();
@@ -727,12 +729,12 @@ function frame(now){
     finally { if(pfxStaged) PFX.endStage(STAGE.view); }
     drawOverlay(dt);
     drawCardFace(dt);
-    drawEndTurn(dt0 * (INSTANT() ? 1 : SPEED()));
+    drawEndTurn(scaledDt);
     drawCardFx(dt);
     if(typeof LINKFX !== "undefined") LINKFX.draw(dt);   // B110 Linked card lines (shared #cardglow or 2D fallback)
     drawGlow(dt);
   }
   if(typeof drawAim === "function") drawAim(dt0);
-  placeHud();
+  if(!STAGE.lite || liteMoved || typeof HUD_METRICS_DIRTY === "undefined" || HUD_METRICS_DIRTY) placeHud();
   requestAnimationFrame(frame);
 }

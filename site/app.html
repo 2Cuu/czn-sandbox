@@ -1,38 +1,38 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta name="czn-build" content="0.5.1">
+<meta name="czn-build" content="0.5.2">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%230b0d11'/%3E%3Crect x='4.5' y='4.5' width='15' height='15' rx='2' stroke='%23f0f2f6' stroke-width='1.7'/%3E%3Cline x1='7' y1='17' x2='17' y2='7' stroke='%23f2741f' stroke-width='2'/%3E%3C/svg%3E">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d11">
 <!-- U170 (D037): the page may only load from the app itself: nothing from the internet, ever -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' czn: blob: data: 'unsafe-inline' 'unsafe-eval'">
-<script src="browser-setup.js?v=0.5.1"></script><script src="relay.js?v=0.5.1"></script>
+<script src="browser-setup.js?v=0.5.2"></script><script src="relay.js?v=0.5.2"></script>
 <title>CZN Sandbox</title>
-<script src="static/postfx.js?v=0.5.1"></script>
-<script src="static/fx.js?v=0.5.1"></script>
-<script src="static/audio.js?v=0.5.1"></script>
-<script src="static/csbui.js?v=0.5.1"></script>
-<script src="static/hand.js?v=0.5.1"></script>
-<script src="static/linkfx.js?v=0.5.1"></script>
-<script src="static/ghud.js?v=0.5.1"></script>
-<script src="static/bxui.js?v=0.5.1"></script>
-<script src="static/teamui.js?v=0.5.1"></script>
-<script src="static/pieceui.js?v=0.5.1"></script>
-<script src="static/potui.js?v=0.5.1"></script>
-<script src="static/deckui.js?v=0.5.1"></script>
-<script src="static/pickui.js?v=0.5.1"></script>
-<script src="static/mobhud.js?v=0.5.1"></script>
-<script src="static/stageui.js?v=0.5.1"></script>
-<script src="static/compare.js?v=0.5.1"></script>
-<script src="static/labui.js?v=0.5.1"></script>
-<script src="static/stage_gl.js?v=0.5.1"></script>
-<script src="static/stage_lite.js?v=0.5.1"></script>
-<script src="static/stage_scene.js?v=0.5.1"></script>
-<script src="static/pngcard.js?v=0.5.1"></script>
+<script src="static/postfx.js?v=0.5.2"></script>
+<script src="static/fx.js?v=0.5.2"></script>
+<script src="static/audio.js?v=0.5.2"></script>
+<script src="static/csbui.js?v=0.5.2"></script>
+<script src="static/hand.js?v=0.5.2"></script>
+<script src="static/linkfx.js?v=0.5.2"></script>
+<script src="static/ghud.js?v=0.5.2"></script>
+<script src="static/bxui.js?v=0.5.2"></script>
+<script src="static/teamui.js?v=0.5.2"></script>
+<script src="static/pieceui.js?v=0.5.2"></script>
+<script src="static/potui.js?v=0.5.2"></script>
+<script src="static/deckui.js?v=0.5.2"></script>
+<script src="static/pickui.js?v=0.5.2"></script>
+<script src="static/mobhud.js?v=0.5.2"></script>
+<script src="static/stageui.js?v=0.5.2"></script>
+<script src="static/compare.js?v=0.5.2"></script>
+<script src="static/labui.js?v=0.5.2"></script>
+<script src="static/stage_gl.js?v=0.5.2"></script>
+<script src="static/stage_lite.js?v=0.5.2"></script>
+<script src="static/stage_scene.js?v=0.5.2"></script>
+<script src="static/pngcard.js?v=0.5.2"></script>
 <script>if (!new URLSearchParams(location.search).has("setup")) { CSB.font(); }</script>
-<link rel="stylesheet" href="static/app.css?v=0.5.1">
+<link rel="stylesheet" href="static/app.css?v=0.5.2">
 </head>
 <body>
 <div id="app">
@@ -5475,26 +5475,35 @@ async function gearProfile(){
   }catch(_){ return null; }
 }
 async function gearPreset(){
-  const m = team[GEAR.i], rarity = $("#gearPresetR").value;
+  const m = team[GEAR.i]; if(!m) return;
+  const openSeq = GEAR.openSeq, opSeq = (GEAR.opSeq = (GEAR.opSeq || 0) + 1);
+  const current = () => openSeq === GEAR.openSeq && opSeq === GEAR.opSeq && gearDlg.open && team[GEAR.i] === m;
+  const rarity = $("#gearPresetR").value;
   const keepSets = !!($("#gearKeepSets") && $("#gearKeepSets").checked);
   const opts = PIECEUI.getAdvOpts ? PIECEUI.getAdvOpts() : {roll_quality: 100, target_cri: null, manual: null};
   const body = Object.assign({}, m, {
     char_id: String(m.char_id), team, slot: GEAR.i, rarity, keep_sets: keepSets,
     roll_quality: opts.roll_quality, target_cri: opts.target_cri, manual: opts.manual,
   });
-  const r = await fetch("api/gear/recommend", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
-  if(!r.ok){ $("#gearWarn").textContent = "Could not optimize fragments: " + (await r.text()); return; }
-  const j = await r.json();
-  if(!(j.fragments && j.fragments.length)){ $("#gearWarn").textContent = "Could not generate recommended fragments."; return; }
-  $("#gearWarn").textContent = "";
-  const p = j.profile || {};
-  const prefix = p.mode === "manual" ? "Optimized (manual)" : (p.mode === "support" ? "Optimized (support)" : "Optimized for deck");
-  const qTag = (p.roll_quality != null && p.roll_quality < 100) ? ` · ${p.roll_quality}% rolls` : "";
-  const cTag = p.target_cri != null ? ` · ~${p.target_cri}% CR target` : "";
-  const note = p.summary ? `${prefix}: ${p.summary}${cTag}${qTag}${p.sets_kept ? " (sets kept)" : ""}` : "";
-  if(PIECEUI.setRecNote) PIECEUI.setRecNote(note, p);
-  console.info("[piece] recommend", rarity, j.fragments.length, "pieces", p.mode || "auto", `q=${p.roll_quality ?? 100}%`, p.summary || "");
-  m.fragments = j.fragments; gearChanged();
+  try{
+    const r = await fetch("api/gear/recommend", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    if(!current()) return;
+    if(!r.ok){ const txt = await r.text(); if(current()) $("#gearWarn").textContent = "Could not optimize fragments: " + txt; return; }
+    const j = await r.json();
+    if(!current()) return;
+    if(!(j.fragments && j.fragments.length)){ $("#gearWarn").textContent = "Could not generate recommended fragments."; return; }
+    $("#gearWarn").textContent = "";
+    const p = j.profile || {};
+    const prefix = p.mode === "manual" ? "Optimized (manual)" : (p.mode === "support" ? "Optimized (support)" : "Optimized for deck");
+    const qTag = (p.roll_quality != null && p.roll_quality < 100) ? ` · ${p.roll_quality}% rolls` : "";
+    const cTag = p.target_cri != null ? ` · ~${p.target_cri}% CR target` : "";
+    const note = p.summary ? `${prefix}: ${p.summary}${cTag}${qTag}${p.sets_kept ? " (sets kept)" : ""}` : "";
+    if(PIECEUI.setRecNote) PIECEUI.setRecNote(note, p);
+    console.info("[piece] recommend", rarity, j.fragments.length, "pieces", p.mode || "auto", `q=${p.roll_quality ?? 100}%`, p.summary || "");
+    m.fragments = j.fragments; gearChanged();
+  }catch(e){
+    if(current()) $("#gearWarn").textContent = "Could not optimize fragments: " + (e && e.message || e);
+  }
 }
 async function gearSheet(){
   const m = team[GEAR.i]; if(!m) return null;
@@ -5505,32 +5514,53 @@ async function gearSheet(){
   }catch(_){ return null; }
 }
 async function gearFit(){
-  const m = team[GEAR.i], rarity = $("#gearPresetR").value;
+  const m = team[GEAR.i]; if(!m) return;
+  const openSeq = GEAR.openSeq, opSeq = (GEAR.opSeq = (GEAR.opSeq || 0) + 1);
+  const current = () => openSeq === GEAR.openSeq && opSeq === GEAR.opSeq && gearDlg.open && team[GEAR.i] === m;
+  const rarity = $("#gearPresetR").value;
   const pay = PIECEUI.getImpPayload ? PIECEUI.getImpPayload() : {sets: null, targets: {}};
   const body = Object.assign({}, m, {char_id: String(m.char_id), rarity, sets: pay.sets, targets: pay.targets});
-  const r = await fetch("api/gear/fit", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
-  if(!r.ok){
-    const msg = "Could not match stats: " + (await r.text());
+  try{
+    const r = await fetch("api/gear/fit", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    if(!current()) return;
+    if(!r.ok){
+      const msg = "Could not match stats: " + (await r.text());
+      if(!current()) return;
+      $("#gearWarn").textContent = msg;
+      if(PIECEUI.setImpResult){ PIECEUI.setImpResult({error: msg}); paintGear(); }
+      return;
+    }
+    const j = await r.json();
+    if(!current()) return;
+    if(!(j.fragments && j.fragments.length)){ $("#gearWarn").textContent = "Could not generate fragments."; return; }
+    $("#gearWarn").textContent = j.exact ? "" : "Closest legal build applied (some stats unreachable).";
+    if(PIECEUI.setImpResult) PIECEUI.setImpResult(j);
+    if(PIECEUI.setRecNote) PIECEUI.setRecNote(j.summary || "");
+    console.info("[piece] fit", rarity, j.exact ? "exact" : `approx(${(j.mismatches||[]).length})`, j.summary || "");
+    m.fragments = j.fragments; gearChanged();
+  }catch(e){
+    if(!current()) return;
+    const msg = "Could not match stats: " + (e && e.message || e);
     $("#gearWarn").textContent = msg;
     if(PIECEUI.setImpResult){ PIECEUI.setImpResult({error: msg}); paintGear(); }
-    return;
   }
-  const j = await r.json();
-  if(!(j.fragments && j.fragments.length)){ $("#gearWarn").textContent = "Could not generate fragments."; return; }
-  $("#gearWarn").textContent = j.exact ? "" : "Closest legal build applied (some stats unreachable).";
-  if(PIECEUI.setImpResult) PIECEUI.setImpResult(j);
-  if(PIECEUI.setRecNote) PIECEUI.setRecNote(j.summary || "");
-  console.info("[piece] fit", rarity, j.exact ? "exact" : `approx(${(j.mismatches||[]).length})`, j.summary || "");
-  m.fragments = j.fragments; gearChanged();
 }
 async function gearStats(quiet){
-  const m = team[GEAR.i], seq = (GEAR.seq = (GEAR.seq || 0) + 1);
+  const m = team[GEAR.i]; if(!m) return;
+  const openSeq = GEAR.openSeq, seq = (GEAR.seq = (GEAR.seq || 0) + 1);
+  const current = () => seq === GEAR.seq && openSeq === GEAR.openSeq && gearDlg.open && team[GEAR.i] === m;
   const body = Object.assign({}, m, {char_id: String(m.char_id), team, slot: GEAR.i});
-  const r = await fetch("api/gear/stats", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
-  if(seq !== GEAR.seq) return;
-  if(!r.ok){ $("#gearWarn").textContent = "stats failed: " + (await r.text()); return; }
-  const s = await r.json(); PIECEUI.stats(s);
-  if(!quiet) console.info("[piece] stats", JSON.stringify({atk: s.atk, def: s.def, hp: s.hp, crit: s.crit, cd: s.crit_dmg, notes: (s.notes || []).length}));
+  try{
+    const r = await fetch("api/gear/stats", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    if(!current()) return;
+    if(!r.ok){ const txt = await r.text(); if(current()) $("#gearWarn").textContent = "stats failed: " + txt; return; }
+    const s = await r.json();
+    if(!current()) return;
+    PIECEUI.stats(s);
+    if(!quiet) console.info("[piece] stats", JSON.stringify({atk: s.atk, def: s.def, hp: s.hp, crit: s.crit, cd: s.crit_dmg, notes: (s.notes || []).length}));
+  }catch(e){
+    if(current()) $("#gearWarn").textContent = "stats failed: " + (e && e.message || e);
+  }
 }
 // ---- B16 potential tree (U51, EV-112, D030): team spec `potential` {node_num: bought level}; the server checks
 // the game's rules (one level at a time, ascension per level, 1_0 open, other nodes need col_(b-1) or (col-1)_b)
@@ -6192,7 +6222,7 @@ function bootNotify(phase, detail, ratio){
   try {
     const bootLite = typeof STAGE_LITE !== "undefined" && STAGE_LITE.isEnabled();
     if(!bootLite && typeof spine === "undefined"){
-      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.5.1"), import("./rigby-adapter.mjs?v=0.5.1")]);
+      const [graphics, adapter] = await Promise.all([import("./independent-webgl.mjs?v=0.5.2"), import("./rigby-adapter.mjs?v=0.5.2")]);
       graphics.installGraphics(); adapter.install();
     }
     bootNotify("art", bootLite ? "Initializing Lite stage & HUD…" : "Initializing WebGL renderer & HUD…");
@@ -6206,11 +6236,35 @@ function bootNotify(phase, detail, ratio){
     const [, stR] = await Promise.all([artP, stP]);
     const st = (stR && stR.ok && await stR.json().catch(() => null)) || await api("api/state");
     if(!st){ bootNotify("error", ($("#err") && $("#err").textContent) || "Could not load initial battle state."); return; }
-    const c = st.replay.config, same = !saved || (JSON.stringify(c.team) === JSON.stringify(saved.team) && c.node === saved.node);
+    const canonCfg = v => {
+      if(Array.isArray(v)) return v.map(canonCfg);
+      if(v && typeof v === "object"){
+        const out = {};
+        for(const k of Object.keys(v).sort()){
+          const x = v[k];
+          if(x === undefined) continue;
+          if(k === "notes" && (!x || (Array.isArray(x) && !x.length))) continue;
+          if(k === "corruption" && (!x || String(x).toLowerCase() === "none")) continue;
+          out[k] = canonCfg(x);
+        }
+        return out;
+      }
+      return v;
+    };
+    const c = st.replay.config, same = !saved || (
+      JSON.stringify(canonCfg(c.team)) === JSON.stringify(canonCfg(saved.team))
+      && (!saved.node || c.node === saved.node)
+      && (saved.seed == null || !isFinite(+saved.seed) || +c.seed === +saved.seed)
+      && (!saved.crit_mode || c.crit_mode === saved.crit_mode)
+      && (saved.dummy == null || !!c.dummy === !!saved.dummy)
+      && (saved.stress == null || (c.stress !== false) === (saved.stress !== false))
+      && (saved.rage == null || !!c.rage === !!saved.rage)
+      && (saved.preset == null || !!c.preset === !!saved.preset)
+      && (saved.immortal == null || !!c.immortal === !!saved.immortal)
+    );
     $("#fixseed").checked = !!lsGet("czn.fixseed");
     team = JSON.parse(JSON.stringify(c.team));
     setNodeValue(c.node);
-    if(saved && saved.node) META_NODE_IDS.add(saved.node);
     stageLabel();
     $("#seed").value = c.seed; $("#crit").value = c.crit_mode; $("#dummy").checked = c.dummy; $("#stress").checked = c.stress !== false; $("#rage").checked = !!c.rage; $("#preset").checked = !!c.preset;
     const waitBootWarm = async () => {

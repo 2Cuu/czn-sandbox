@@ -18,8 +18,9 @@ function setLiteMode(on){
 if($('modeFullBtn')) $('modeFullBtn').onclick=()=>setLiteMode(false);
 if($('modeLiteBtn')) $('modeLiteBtn').onclick=()=>setLiteMode(true);
 setLiteMode(isLiteMode());
-const waiting=new Map(), slowActions=new Set();
+const waiting=new Map(), slowActions=new Set(), reqWorkerIds=new Map();
 const ACTION_NOTICE_MS=15000;
+const ASSET_REQ_TIMEOUT_MS=120000;
 const APP_READY_FALLBACK_MS=90000;
 
 function setHidden(el, hide){ if(el) el.hidden=!!hide; }
@@ -289,17 +290,37 @@ window.chooseGameFolder=()=>{
 };
 if($('chooseBtn')) $('chooseBtn').onclick=()=>window.chooseGameFolder();
 
-function call(type,extra={}) {
+function readSavedSetup(){
+  try{
+    const raw=localStorage.getItem('czn.setup');
+    if(!raw) return null;
+    let o=JSON.parse(raw);
+    if(Array.isArray(o)) o={team:o};
+    if(o && o.config && Array.isArray(o.config.team)) o={...o.config};
+    if(!o || !Array.isArray(o.team) || !o.team.length) return null;
+    if(o.team.some(m=>!m || !m.char_id)) return null;
+    return o;
+  }catch(_){ return null; }
+}
+
+function call(type,extra={},reqId=null) {
   return new Promise((resolve,reject)=>{
-    const id=next++, p={resolve,reject}; waiting.set(id,p);
+    const id=next++, p={resolve,reject,reqId}; waiting.set(id,p);
+    if(reqId!=null) reqWorkerIds.set(reqId, id);
     // A warning for battle and preview calculations, not a timeout: the simulation is never interrupted without the user choosing reload.
     if(type==='request' && /(?:^|\/)api\/(?:action|new|undo|redo|preview)(?:\?|$)/.test(extra.url || ''))
       p.timer=setTimeout(()=>{if(waiting.has(id)){slowActions.add(id);setHidden($('slowNotice'),false);}},ACTION_NOTICE_MS);
-    try { worker.postMessage({id,type,...extra}); } catch(e) { waiting.delete(id);clearSlow(p,id);reject(e); }
+    try { worker.postMessage({id,type,...extra}); } catch(e) { waiting.delete(id);if(reqId!=null) reqWorkerIds.delete(reqId);clearSlow(p,id);reject(e); }
   });
 }
 const assetPool=[];
-let assetSeq=1, assetPoolGen=0, assetPoolStartP=null, wasmModPromise=null;
+let assetSeq=1, assetPoolGen=0, assetPoolStartP=null, wasmModPromise=null, slowIoWarmSlot=null, assetRespawns=0;
+function isSlowIoWarmedReq(url, body){
+  if(url.startsWith('/api/art/data-batch')){
+    return typeof body==='string' && /"(?:wnd\/[^"]*\.csb|model_data\/[^"]*\.(?:srmd|srcs))"/i.test(body);
+  }
+  return /[?&]path=(?:wnd(?:%2F|\/)[^&]*\.csb|(?:notice|tp_skill|rarity)(?:%2F|\/)[^&]*\.sct|model_data(?:%2F|\/)[^&]*\.(?:srmd|srcs))(?:&|$)/i.test(url);
+}
 function getWasmModule(){
   if(!wasmModPromise){
     const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
@@ -330,23 +351,37 @@ function canUseAssetPool(method, url){
 }
 function callAssetPool(method, url, body){
   if(!assetPool.length) return Promise.resolve({fallback:true});
-  // Least-loaded worker selection
-  let best=assetPool[0];
-  for(let i=1;i<assetPool.length;i++) if(assetPool[i].inflight<best.inflight) best=assetPool[i];
+  // Route slow-I/O warmed prefixes to the single warmed worker; load-balance everything else.
+  let best=(slowIoWarmSlot && assetPool.includes(slowIoWarmSlot) && isSlowIoWarmedReq(url, body))
+    ? slowIoWarmSlot
+    : assetPool[0];
+  if(best!==slowIoWarmSlot){
+    for(let i=1;i<assetPool.length;i++) if(assetPool[i].inflight<best.inflight) best=assetPool[i];
+  }
   const id=assetSeq++;
   best.inflight++;
   return new Promise(resolve=>{
-    best.wait.set(id, resolve);
+    const done=val=>{
+      if(!best.wait.has(id)) return;
+      clearTimeout(timer);
+      best.wait.delete(id);
+      best.inflight=Math.max(0, best.inflight-1);
+      resolve(val);
+    };
+    const timer=setTimeout(()=>done({fallback:true}), ASSET_REQ_TIMEOUT_MS);
+    best.wait.set(id, done);
     try{ best.w.postMessage({id, type:'request', method, url, body}); }
-    catch(_){ best.wait.delete(id); best.inflight--; resolve({fallback:true}); }
+    catch(_){ done({fallback:true}); }
   });
 }
 function stopAssetPool(){
   assetPoolGen++;
   assetPoolStartP=null;
+  slowIoWarmSlot=null;
+  assetRespawns=0;
   for(const slot of assetPool){
     try{ slot.w.terminate(); }catch(_){}
-    for(const fn of slot.wait.values()) fn({fallback:true});
+    for(const fn of [...slot.wait.values()]) fn({fallback:true});
     slot.wait.clear();
     slot.inflight=0;
   }
@@ -359,9 +394,9 @@ function warmAssetPoolSlowIo(){
   const gen=assetPoolGen;
   const run=()=>{
     if(gen!==assetPoolGen || !assetPool.length) return;
-    for(const slot of assetPool){
-      try{ slot.w.postMessage({id:0, type:'warm_slow_io', lite:bootLite}); }catch(_){}
-    }
+    const target=assetPool[0];
+    slowIoWarmSlot=assetPool.length>1 ? target : null;
+    try{ target.w.postMessage({id:0, type:'warm_slow_io', lite:bootLite}); }catch(_){}
   };
   if(assetPoolStartP) assetPoolStartP.then(run, ()=>{});
   else run();
@@ -370,10 +405,62 @@ function resetWorkerSession(reason='Worker reset'){
   if(worker){ try{ worker.terminate(); }catch(_){} worker=null; }
   for(const [id,p] of waiting){ clearSlow(p,id); p.reject(Error(reason)); }
   waiting.clear();
+  reqWorkerIds.clear();
   warmEngine=null; warmDone=false; started=false; appReveal=null;
   clearRevealTimer();
   stopAssetPool();
   for(let i=0;i<4;i++) setStep(i,'pending','pending');
+}
+async function spawnAssetWorker(gen, qs, manifestBytes, chunkFiles, wasmMod){
+  if(gen!==assetPoolGen) return false;
+  const w=new Worker('asset_worker.js'+qs,{type:'module'});
+  const slot={w, inflight:0, wait:new Map()};
+  w.onmessage=({data})=>{
+    const fn=slot.wait.get(data?.id);
+    if(!fn) return;
+    fn(data.value || {fallback:true});
+  };
+  w.onerror=()=>{
+    const idx=assetPool.indexOf(slot);
+    if(idx>=0) assetPool.splice(idx,1);
+    if(slowIoWarmSlot===slot) slowIoWarmSlot=null;
+    try{ w.terminate(); }catch(_){}
+    for(const fn of [...slot.wait.values()]) fn({fallback:true});
+    slot.wait.clear();
+    slot.inflight=0;
+    if(gen===assetPoolGen && assetRespawns<2 && lastSelectedFiles){
+      assetRespawns++;
+      respawnAssetWorker(gen);
+    }
+  };
+  const initId=assetSeq++;
+  const ok=await new Promise(resolve=>{
+    slot.wait.set(initId, v=>{ slot.wait.delete(initId); resolve(Boolean(v&&v.ok)); });
+    try{ w.postMessage({id:initId, type:'init', manifestBytes, chunkFiles, wasmMod}); }
+    catch(_){ slot.wait.delete(initId); resolve(false); }
+  });
+  if(ok && gen===assetPoolGen){
+    assetPool.push(slot);
+    if(window.__cznAssetPoolStats) window.__cznAssetPoolStats.workers=assetPool.length;
+    return true;
+  }
+  try{ w.terminate(); }catch(_){}
+  return false;
+}
+async function respawnAssetWorker(gen){
+  try{
+    if(gen!==assetPoolGen || !lastSelectedFiles) return;
+    const mf=lastSelectedFiles.find(f=>String(f.name||'').toLowerCase()==='manifest.ssra');
+    if(!mf) return;
+    const qs=metaBuild ? '?v='+encodeURIComponent(metaBuild) : '';
+    const [manifestBuf, wasmMod]=await Promise.all([mf.data.arrayBuffer(), getWasmModule()]);
+    if(gen!==assetPoolGen || !wasmMod) return;
+    const chunkFiles=[];
+    for(const f of lastSelectedFiles){
+      if(f.name.startsWith('chunks/') && /\.ssrc$/i.test(f.name)) chunkFiles.push([f.name.slice(7), f.data]);
+    }
+    await spawnAssetWorker(gen, qs, new Uint8Array(manifestBuf), chunkFiles, wasmMod);
+  }catch(_){}
 }
 function startAssetPool(selected, wasmP=null, lite=false){
   stopAssetPool();
@@ -396,33 +483,7 @@ function startAssetPool(selected, wasmP=null, lite=false){
         }
       }
       const count=lite ? 1 : 2;
-      await Promise.all(Array.from({length:count}, async ()=>{
-        if(gen!==assetPoolGen) return;
-        const w=new Worker('asset_worker.js'+qs,{type:'module'});
-        const slot={w, inflight:0, wait:new Map()};
-        w.onmessage=({data})=>{
-          const fn=slot.wait.get(data?.id);
-          if(!fn) return;
-          slot.wait.delete(data.id);
-          slot.inflight=Math.max(0, slot.inflight-1);
-          fn(data.value || {fallback:true});
-        };
-        w.onerror=()=>{
-          const idx=assetPool.indexOf(slot);
-          if(idx>=0) assetPool.splice(idx,1);
-          try{ w.terminate(); }catch(_){}
-          for(const fn of slot.wait.values()) fn({fallback:true});
-          slot.wait.clear();
-          slot.inflight=0;
-        };
-        const initId=assetSeq++;
-        const ok=await new Promise(resolve=>{
-          slot.wait.set(initId, v=>resolve(Boolean(v&&v.ok)));
-          try{ w.postMessage({id:initId, type:'init', manifestBytes, chunkFiles, wasmMod}); }
-          catch(_){ slot.wait.delete(initId); resolve(false); }
-        });
-        if(ok && gen===assetPoolGen) assetPool.push(slot); else try{ w.terminate(); }catch(_){}
-      }));
+      await Promise.all(Array.from({length:count}, ()=>spawnAssetWorker(gen, qs, manifestBytes, chunkFiles, wasmMod)));
       if(gen!==assetPoolGen) return;
       window.__cznAssetPoolStats={workers:assetPool.length,hits:0,fallbacks:0};
       if(assetPool.length) bootLog(`Started ${assetPool.length} parallel WASM/SSRA asset workers`);
@@ -441,7 +502,7 @@ function connectWorker() {
   worker=new Worker('worker.js'+qs,{type:'module'});
   worker.onmessage=({data})=>{
     if(data && data.progress){ handleWorkerProgress(data.phase, data.detail); return; }
-    const p=waiting.get(data.id);if(!p)return;waiting.delete(data.id);clearSlow(p,data.id);
+    const p=waiting.get(data.id);if(!p)return;waiting.delete(data.id);if(p.reqId!=null) reqWorkerIds.delete(p.reqId);clearSlow(p,data.id);
     data.error?p.reject(Error(data.error)):p.resolve(data.value);
   };
   worker.onerror=e=>{
@@ -514,6 +575,16 @@ window.addEventListener('message',async e=>{
     else location.reload();
     return;
   }
+  if(e.data?.kind==='czn-local-cancel'){
+    const wid=reqWorkerIds.get(e.data.reqId);
+    if(wid!=null){
+      reqWorkerIds.delete(e.data.reqId);
+      const p=waiting.get(wid);
+      if(p) clearSlow(p, wid);
+      try{ worker?.postMessage({type:'cancel', targetId:wid}); }catch(_){}
+    }
+    return;
+  }
   if(e.data?.kind!=='czn-local-request'||!e.ports[0])return;
   const port=e.ports[0];
   let reqUrl=e.data.path;
@@ -539,7 +610,7 @@ window.addEventListener('message',async e=>{
         r={status:503,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'},body:new TextEncoder().encode('{"detail":"asset worker unavailable"}')};
       }
     } else {
-      r=await call('request',{url:reqUrl,method:e.data.method,body:e.data.body});
+      r=await call('request',{url:reqUrl,method:e.data.method,body:e.data.body},e.data.reqId ?? null);
     }
     const rb=r && r.body;
     const xfer=ArrayBuffer.isView(rb) && rb.byteOffset===0 && rb.byteLength===rb.buffer.byteLength ? [rb.buffer] : [];
@@ -589,7 +660,8 @@ $('folder').onchange=async()=>{
     connectWorker();
     const wasmP=getWasmModule().catch(()=>null);
     const assetPoolP=startAssetPool(selected, wasmP, bootLite);
-    const initP=wasmP.then(wasmMod=>call('init', wasmMod ? {files:selected, wasmMod, lite:bootLite} : {files:selected, lite:bootLite}));
+    const initialConfig=readSavedSetup();
+    const initP=wasmP.then(wasmMod=>call('init', wasmMod ? {files:selected, wasmMod, lite:bootLite, initialConfig} : {files:selected, lite:bootLite, initialConfig}));
     let useSw=false;
     if('serviceWorker' in navigator && typeof navigator.serviceWorker.register==='function'){
       try{

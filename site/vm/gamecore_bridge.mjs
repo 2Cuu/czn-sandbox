@@ -13,14 +13,14 @@
  *   - `./replay.mjs`       — `runReplaySummary()` deterministic Compare engine
  */
 
-import { SSRAArchive } from "./ssra.mjs?v=0.5.1";
-import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.5.1";
-import { GamecoreVM, fastClone } from "./vm.mjs?v=0.5.1";
-import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.5.1";
-import { consumeActionBlocks } from "./action_types.mjs?v=0.5.1";
-import { runReplaySummary } from "./replay.mjs?v=0.5.1";
-import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.5.1";
-import { lst, round2, round4 } from "./catalog.mjs?v=0.5.1";
+import { SSRAArchive } from "./ssra.mjs?v=0.5.2";
+import { decryptPlpck, readBlobs } from "./plpck.mjs?v=0.5.2";
+import { GamecoreVM, fastClone } from "./vm.mjs?v=0.5.2";
+import { BrowserGameResDB, WasmDecoder, installServerDataStoreCaches, loadAllDbTables } from "./db.mjs?v=0.5.2";
+import { consumeActionBlocks } from "./action_types.mjs?v=0.5.2";
+import { runReplaySummary } from "./replay.mjs?v=0.5.2";
+import { enrichLiveCardNumbersNative, ensureToolTip, extractHiddenDisplayTalents, extractLimitBreakTooltipCsChanges } from "./tooltip_bridge.mjs?v=0.5.2";
+import { lst, round2, round4 } from "./catalog.mjs?v=0.5.2";
 
 const _COND_STACK_KEYS = [["v", "stack_value0", "stack_value1"], ["c", "stack_count0", "stack_count1"]];
 function _collectCondStacks(se, ei, stackMap, out) {
@@ -106,6 +106,7 @@ const _JBIN_EXTRA_MODS = new Set([
   "game/character_define.js",
   "game/cheat_user.js",
   "game/game_define.js",
+  "game/game_user.js",
   "game/ingame/battle/battle_data.js",
   "game/ingame/game_object_provider.js",
   "game/ingame/game_state_checker.js",
@@ -193,7 +194,7 @@ export class GamecoreBridge {
   async init(files, emitProgress = () => {}, assetBaseUrl = null, preloaded = null) {
     if (this.ready) return this.info();
     const base = assetBaseUrl || new URL("./", import.meta.url).href;
-    const tag = (preloaded && preloaded.buildTag) || "0.5.1";
+    const tag = (preloaded && preloaded.buildTag) || "0.5.2";
     const qv = tag ? `?v=${encodeURIComponent(tag)}` : "";
 
     emitProgress("gamecore_wasm", "Loading WebAssembly runtime…");
@@ -371,13 +372,21 @@ export class GamecoreBridge {
       let bytes = this.jbinBlobs.get(normPath);
       if (!bytes && this._jbinFiltered && this.archive && this._jbinPath && this.archive.canReadSync) {
         // Transparent fallback for future game builds that import a module outside the fast filter
-        try {
-          const fullRaw = this.archive.readSync(this._jbinPath);
-          const fullPlain = decryptPlpck(fullRaw, null, true);
-          const recovered = readBlobs(fullPlain, { filter: (n) => n === normPath, copy: true });
-          bytes = recovered.get(normPath);
-          if (bytes) this.jbinBlobs.set(normPath, bytes);
-        } catch (_) {}
+        const pfx = normPath.includes("/") ? normPath.slice(0, normPath.indexOf("/") + 1) : "";
+        if (!this._jbinRecoveredPfx) this._jbinRecoveredPfx = new Set();
+        if (!pfx || !this._jbinRecoveredPfx.has(pfx)) {
+          try {
+            this._recordWarning("jbin_fallback", normPath);
+            const fullRaw = this.archive.readSync(this._jbinPath);
+            const fullPlain = decryptPlpck(fullRaw, null, true);
+            const recovered = readBlobs(fullPlain, { filter: (n) => n === normPath || (pfx && n.startsWith(pfx)), copy: true });
+            for (const [k, v] of recovered) {
+              if (!this.jbinBlobs.has(k)) this.jbinBlobs.set(k, v);
+            }
+            if (pfx) this._jbinRecoveredPfx.add(pfx);
+            bytes = this.jbinBlobs.get(normPath);
+          } catch (_) {}
+        }
       }
       if (!bytes) throw new Error(`Module not in main.jbin: ${normPath}`);
       let ir;
@@ -3696,10 +3705,11 @@ export class GamecoreBridge {
     return res;
   }
 
-  async previewBatch(items = []) {
+  async previewBatch(items = [], opts = null) {
     if (!this.wt || this.result || this.pendingAction || !Array.isArray(items) || !items.length) {
       return { results: {} };
     }
+    const checkCancel = typeof opts?.checkCancel === "function" ? opts.checkCancel : null;
     const sig = this._previewStateSig();
     if (this._previewCacheKey !== sig) {
       this._previewCacheKey = sig;
@@ -3722,6 +3732,7 @@ export class GamecoreBridge {
     const snap = this._capturePreviewSnap({ includeRedo: false });
     try {
       for (let i = 0; i < misses.length; i++) {
+        if (checkCancel) await checkCancel();
         const { it, key, ck } = misses[i];
         let res = {};
         try {

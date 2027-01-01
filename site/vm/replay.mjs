@@ -6,8 +6,8 @@
  * Invoked via `runReplaySummary.call(bridge, spec, actions, opts)`.
  */
 
-import { round2, round4 } from "./catalog.mjs?v=0.5.1";
-import { fastClone } from "./vm.mjs?v=0.5.1";
+import { round2, round4 } from "./catalog.mjs?v=0.5.2";
+import { fastClone } from "./vm.mjs?v=0.5.2";
 
 const clamp01 = (x) => Math.max(0, Math.min(1, Number(x) || 0));
 const isMutCard = (id) => /_mut\d*(?=_|$)/i.test(String(id || ""));
@@ -442,6 +442,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
   const acts = Array.isArray(actions) ? actions : [];
   const rawHints = opts.baselineHints || null;
   const collectHints = Boolean(opts.collectHints);
+  const checkCancel = typeof opts.checkCancel === "function" ? opts.checkCancel : null;
   const origTotal = acts.filter((a) => a && typeof a === "object" && a.type !== "lab_crit").length;
 
   const countValid = (arr) => (Array.isArray(arr) ? arr.reduce((n, x) => n + (x ? 1 : 0), 0) : 0);
@@ -468,6 +469,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
   let sharedStartCrn = null;
 
   const runSingle = async (mode, recordProbs = false, useStepSnap = false, overrideHints = undefined, overrideInfHp = undefined, forceCollect = false) => {
+    if (checkCancel) await checkCancel();
     const effInfHp = overrideInfHp !== undefined ? Boolean(overrideInfHp) : infiniteHp;
     const collecting = forceCollect || (collectHints && overrideHints === undefined);
     const branch = (collectHints && overrideHints === undefined) ? { hints: null, crn: null } : pickHintBranch(mode, overrideHints);
@@ -828,6 +830,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
       healUnits();
 
       const execOne = async (actCopy, stepKey, { origIdx = -1, bHint = null, stepLabel = "", avoidDeath = false, isFiller = false, chosenView = null, egoInfo = null, handViews = null, avoidBases = null } = {}) => {
+        if (checkCancel) await checkCancel();
         fixTarget(actCopy);
         const turnBefore = Number(this.wt?.battle?.turn || 1);
         const apBefore = Number(this.wt?.battle?.energy ?? 0);
@@ -932,7 +935,7 @@ export async function runReplaySummary(spec, actions, opts = {}) {
           actionsRun++;
           return { ok: true, endedTurn: turnAfter > turnBefore };
         } catch (err) {
-          if (err === RETRY_WITH_SNAP) throw err;
+          if (err === RETRY_WITH_SNAP || err?.name === "AbortError") throw err;
           if (!useStepSnap && !isFiller && needRollback && (stepMutated || !err?._vmUntouched)) throw RETRY_WITH_SNAP;
           if (preSnap) {
             try { this._restorePreviewSnap(preSnap, false); } catch (_) {}

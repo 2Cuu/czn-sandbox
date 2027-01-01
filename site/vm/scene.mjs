@@ -2,7 +2,7 @@
 // Resolves battlefields (.sfgm/.xyz/.battletemplate), member & monster art,
 // card art, WebP cut-in durations, and deck motion preload snapshots.
 
-import { lst, num } from './catalog.mjs?v=0.5.1';
+import { lst, num } from './catalog.mjs?v=0.5.2';
 import {
   battleRow,
   challengeSource,
@@ -17,8 +17,8 @@ import {
   stageFor,
   T_CONTENTS,
   templateId,
-} from './stages.mjs?v=0.5.1';
-import { storyStages } from './roster.mjs?v=0.5.1';
+} from './stages.mjs?v=0.5.2';
+import { storyStages } from './roster.mjs?v=0.5.2';
 
 const EGO_FRAME = {
   PURPLE: 'creed', ORANGE: 'instinct', RED: 'love', BLUE: 'narcissism', GREEN: 'norms',

@@ -946,28 +946,43 @@ export class AudioEngine {
     if (this._index) return this._index;
     if (this._indexPromise) return this._indexPromise;
     this._indexPromise = (async () => {
-      const idx = new Map();
+      const banks = [];
       for (const k of this.ar.entries.keys()) {
         if (!k.startsWith('sound/') || !k.endsWith('.bank') || k.includes('_voc_') || k.endsWith('.strings.bank')) continue;
-        if (!this.installed(k)) continue;
-        let h;
-        try { h = await this._readBankHeader(k); } catch (_) { continue; }
-        if (!h) continue;
-        const raw = h.raw;
-        const bname = k.slice(6, -5);
-        const limit = (h.isFull && h.fsbOff > 0) ? h.fsbOff : raw.length;
-        let pos = 0;
-        while (pos + 24 <= limit) {
-          const hit = findFourCC(raw, 0x45, 0x56, 0x54, 0x42, pos); // "EVTB"
-          if (hit < 0 || hit + 24 > limit) break;
-          const eg = uuidLE(raw, hit + 8);
-          if (!idx.has(eg)) idx.set(eg, bname);
-          pos = hit + 4;
+        if (this.installed(k)) banks.push(k);
+      }
+      const perBank = new Array(banks.length);
+      let nextIdx = 0;
+      const nWorkers = Math.min(8, banks.length);
+      await Promise.all(Array.from({ length: nWorkers }, async () => {
+        while (nextIdx < banks.length) {
+          const bi = nextIdx++;
+          const k = banks[bi];
+          let h;
+          try { h = await this._readBankHeader(k); } catch (_) { continue; }
+          if (!h) continue;
+          const raw = h.raw;
+          const limit = (h.isFull && h.fsbOff > 0) ? h.fsbOff : raw.length;
+          const guids = [];
+          let pos = 0;
+          while (pos + 24 <= limit) {
+            const hit = findFourCC(raw, 0x45, 0x56, 0x54, 0x42, pos); // "EVTB"
+            if (hit < 0 || hit + 24 > limit) break;
+            guids.push(uuidLE(raw, hit + 8));
+            pos = hit + 4;
+          }
+          if (guids.length) perBank[bi] = [k.slice(6, -5), guids];
         }
+      }));
+      const idx = new Map();
+      for (const item of perBank) {
+        if (!item) continue;
+        const [bname, guids] = item;
+        for (const eg of guids) if (!idx.has(eg)) idx.set(eg, bname);
       }
       this._index = idx;
       return idx;
-    })();
+    })().catch(err => { this._indexPromise = null; throw err; });
     return this._indexPromise;
   }
 

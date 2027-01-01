@@ -2,7 +2,7 @@
 // Selected before loading game data so WebGL2 Spine, PostFX, atlases, and audio banks never load.
 "use strict";
 const STAGE_LITE = (() => {
-  const L = {el: null, units: new Map(), boxes: new Map(), bw: 0, bh: 0, aimUid: null, holderUid: null, layoutSig: "", preloaded: new Set()};
+  const L = {el: null, units: new Map(), boxes: new Map(), bw: 0, bh: 0, aimUid: null, holderUid: null, layoutSig: "", _s: null, _vh: null, _pk: -1, preloaded: new Set()};
   const PULSE_CLS = ["sl-lunge-r", "sl-lunge-l", "sl-cast", "sl-hit", "sl-heal", "sl-shield"];
 
   function isEnabled(){
@@ -90,19 +90,28 @@ const STAGE_LITE = (() => {
       rec.el.classList.toggle("is-aim", L.aimUid === m.uid);
     }
     for(const [uid, rec] of [...L.units]) if(!want.has(uid)){ rec.el?.remove(); L.units.delete(uid); L.boxes.delete(uid); }
-    L.layoutSig = ""; layout(true);
+    L._s = null; L.layoutSig = ""; layout(true);
     if(typeof markHudDirty === "function") markHudDirty();
     if(preloads.length) await Promise.all(preloads);
   }
 
   function layout(force = false){
-    const board = document.getElementById("board"); if(!board || typeof S === "undefined" || !S) return;
-    const bw = (typeof HAND !== "undefined" && HAND.state?.bw) || board.clientWidth || 1280;
-    const bh = (typeof HAND !== "undefined" && HAND.state?.bh) || board.clientHeight || 720;
+    if(typeof S === "undefined" || !S) return false;
+    const hst = typeof HAND !== "undefined" ? HAND.state : null;
+    let bw = hst?.bw || 0, bh = hst?.bh || 0;
+    if(!bw || !bh){
+      const board = document.getElementById("board"); if(!board) return false;
+      bw = board.clientWidth || 1280; bh = board.clientHeight || 720;
+    }
+    const vh = typeof VHUD !== "undefined" ? VHUD : null;
+    const pkSet = typeof PENDING_KILL !== "undefined" ? PENDING_KILL : null;
+    const pk = pkSet ? pkSet.size : 0;
+    if(!force && bw === L.bw && bh === L.bh && L._s === S && L._vh === vh && L._pk === pk) return false;
     const members = typeof partyOrder === "function" ? partyOrder(S.members || []) : (S.members || []);
     const monsters = typeof hudMonsters === "function" ? hudMonsters() : (S.monsters || []);
-    const sig = `${bw}x${bh}|${members.map(m => m.uid).join(",")}|${monsters.map(m => m.uid + ":" + (m.alive ? 1 : 0)).join(",")}`;
-    if(!force && sig === L.layoutSig) return;
+    const sig = `${bw}x${bh}|${members.map(m => m.uid).join(",")}|${monsters.map(m => `${m.uid}:${m.alive ? 1 : 0}:${m.half_dead ? 1 : 0}:${pkSet?.has(m.uid) ? 1 : 0}`).join(",")}`;
+    L._s = S; L._vh = vh; L._pk = pk;
+    if(!force && sig === L.layoutSig) return false;
     L.layoutSig = sig; L.bw = bw; L.bh = bh;
 
     const compact = bw < 680, narrow = bw < 920;
@@ -132,10 +141,12 @@ const STAGE_LITE = (() => {
       const yOff = en >= 3 ? (i % 2 === 0 ? -12 : 14) : en === 2 ? (i === 0 ? -8 : 10) : -6;
       place(m.uid, en > 1 ? mobCx - step * (en - 1) / 2 + i * step : mobCx, midY + yOff, w, h, 20 + (i % 2 ? 2 : 0) + (isBoss ? 1 : 0), 52);
     });
+    if(typeof markHudDirty === "function") markHudDirty();
+    return true;
   }
 
   function unitBox(uid){
-    layout(false);
+    if(!L.boxes.has(uid)) layout(false);
     const b = L.boxes.get(uid); if(b) return b;
     const cx = (L.bw || 1280) * 0.72, top = (L.bh || 720) * 0.34;
     return {x: cx - 50, y: top, w: 100, h: 120, cx, top, bottom: top + 120, tx: cx, ty: top + 60, hx: cx, hy: top - 4, R: 62};
@@ -151,6 +162,7 @@ const STAGE_LITE = (() => {
   function die(uid){
     if(typeof PENDING_KILL !== "undefined") PENDING_KILL.delete(uid);
     if(typeof vhudMarkKill === "function") vhudMarkKill(uid);
+    L._s = null;
     const rec = uid !== "party" && L.units.get(uid); if(!rec?.el) return;
     if(typeof INSTANT === "function" && INSTANT()){ rec.el.classList.add("is-dead"); return; }
     rec.el.classList.add("sl-die"); clearTimeout(rec._dt);
@@ -164,10 +176,10 @@ const STAGE_LITE = (() => {
   };
   const setHolder = uid => setFlag("holderUid", "is-hold", uid);
   const setAim = uid => setFlag("aimUid", "is-aim", uid);
-  const tick = () => { layout(false); setAim((typeof sel !== "undefined" && sel?.needs_target && typeof AIM !== "undefined") ? AIM.uid : null); };
+  const tick = () => { const moved = layout(false); setAim((typeof sel !== "undefined" && sel?.needs_target && typeof AIM !== "undefined") ? AIM.uid : null); return moved; };
   function stop(){
     for(const r of L.units.values()){ clearTimeout(r._pt); clearTimeout(r._dt); r.el?.classList.remove(...PULSE_CLS, "sl-die", "is-hold", "is-aim"); }
-    L.holderUid = L.aimUid = null;
+    L.holderUid = L.aimUid = null; L._s = null;
     if(typeof S !== "undefined" && S && typeof ART !== "undefined" && ART.scene) sync(ART.scene, S, false);
   }
   const wait = ms => { const t = typeof TS === "function" ? TS(ms) : ms; return t <= 0 ? Promise.resolve() : new Promise(r => setTimeout(r, t)); };

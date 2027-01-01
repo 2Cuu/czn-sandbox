@@ -36,10 +36,12 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
   function _isArtPath(apiPath) {
     return Boolean(apiPath && (apiPath.startsWith('/api/art/img?') || apiPath.startsWith('/api/art/font?')));
   }
+  let _reqSeq = 1;
   function _directRequest(path, method, body, signal) {
     if (signal && signal.aborted) {
       return Promise.reject(signal.reason || new DOMException('Aborted', 'AbortError'));
     }
+    const reqId = _reqSeq++;
     const chan = new MessageChannel();
     return new Promise((resolve, reject) => {
       const done = () => {
@@ -47,12 +49,15 @@ if (window.parent && window.parent !== window && typeof window.fetch === 'functi
         chan.port1.close();
         if (signal) signal.removeEventListener('abort', onAbort);
       };
-      const onAbort = () => { done(); reject(signal.reason || new DOMException('Aborted', 'AbortError')); };
+      const notifyCancel = () => {
+        try { parent.postMessage({ kind: 'czn-local-cancel', reqId }, location.origin); } catch (_) {}
+      };
+      const onAbort = () => { done(); notifyCancel(); reject(signal.reason || new DOMException('Aborted', 'AbortError')); };
       const timeoutMs = path.startsWith('/api/compare_rotation') ? 600000 : 120000;
-      const timer = setTimeout(() => { done(); reject(Error('Local engine timed out')); }, timeoutMs);
+      const timer = setTimeout(() => { done(); notifyCancel(); reject(Error('Local engine timed out')); }, timeoutMs);
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       chan.port1.onmessage = ({ data }) => { done(); resolve(data); };
-      parent.postMessage({ kind: 'czn-local-request', path, method, body }, location.origin, [chan.port2]);
+      parent.postMessage({ kind: 'czn-local-request', reqId, path, method, body }, location.origin, [chan.port2]);
     });
   }
 

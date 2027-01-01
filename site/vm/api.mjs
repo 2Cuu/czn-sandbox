@@ -2,26 +2,26 @@
 // Handles all non-art, non-VM /api/* routes plus live VM view/card/pile decoration,
 // live stat sheet rendering, status catalog, and battle spec extraction.
 
-import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.5.1';
+import { lst, num, intNum, cmpStr, round2 } from './catalog.mjs?v=0.5.2';
 import {
   ascendFor, corruptionList, fragmentCatalog, fragmentPreset, gearList, levelLimits, partnerInfoList,
   limitAdds as potLimitAdds, maxPotentialLevels as potMaxLevels, potentialTree as potTree,
   fmtG,
-} from './domain_core.mjs?v=0.5.1';
-import { customMeta, stagePreview } from './stages.mjs?v=0.5.1';
-import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.5.1';
-import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.5.1';
+} from './domain_core.mjs?v=0.5.2';
+import { customMeta, stagePreview } from './stages.mjs?v=0.5.2';
+import { challengeMenu, playableCombatants, simulationMenu, storyStages } from './roster.mjs?v=0.5.2';
+import { cardArt, deckMotionsFromView, egoFrameFor, field as fieldScene, memberArt, monsterArt } from './scene.mjs?v=0.5.2';
 import {
   applySparks, cardTalentEntries, describeCard, dishCourseNo, divineMeta, egoCommon, egoLabel, gameDataFor, godLabels,
   itemSeason, limitBreakCsChanges, markup, NO_BUFF_FX_CS, resolveSparkText, seasonsMeta,
   stripMarkup, tiperaDesc, Tips,
-} from './describe.mjs?v=0.5.1';
+} from './describe.mjs?v=0.5.2';
 import {
   analyzeDeckProfile, applyHpMaxPctFix, applyStatUps, B1_NODE, B1_TEAM, buildBattleSpec, builderInfo, buildMember,
   charName, deckCheck, epiphanyOptions, fitFragmentsToStats, makeCardObj, normalizeTeamSpec,
   outOfBattleSheet, ownCardBases, poolCards, presetSummary, recommendFragments, statNoteName, substatRankRolls,
-} from './setup_spec.mjs?v=0.5.1';
-import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.5.1';
+} from './setup_spec.mjs?v=0.5.2';
+import { DeckCodeError, fromCode, fromMetaDecksCode, isMetaDecksCode, toCode, toMetaDecksCode } from './deckcode.mjs?v=0.5.2';
 
 const RAW_ID_RE = /^(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|c_[0-9]+_[a-z0-9_]+|p_[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|nb_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+|pot_[a-z0-9_]+|lbk_[a-z0-9_]+|add_r_spark_[a-z0-9_]+|skill_[a-z0-9_]+)$/i;
 const INLINE_ID_RE = /\b(?:cs[0-9]*_[a-z0-9_]+|eq_[a-z0-9_]+|ds[0-9]+_[a-z0-9_]+|[0-9]{4,5}_c[0-9]+_[a-z0-9_]+|set_[a-z0-9_]+|mem_[a-z0-9_]+|engr_[a-z0-9_]+|syn_[a-z0-9_]+)\b/gi;
@@ -1248,10 +1248,14 @@ export class LabApi {
   }
 
   handleRoute(method, path, params, bodyStr) {
-    const rawBody = bodyStr ? (() => { try { return JSON.parse(bodyStr); } catch (_) { return {}; } })() : {};
-    const body = (rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)) ? rawBody : {};
     const ok = obj => ({ status: 200, obj });
     const err = (status, msg) => ({ status, obj: { error: msg, detail: msg } });
+    let rawBody = {};
+    if (bodyStr) {
+      try { rawBody = JSON.parse(bodyStr); }
+      catch (ex) { return err(400, `invalid JSON: ${ex?.message || ex}`); }
+    }
+    const body = (rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)) ? rawBody : {};
     const safeDecode = s => { try { return decodeURIComponent(s); } catch (_) { return null; } };
 
     if (path.startsWith('/api/audio/')) return err(503, 'game audio unavailable');
@@ -1274,8 +1278,9 @@ export class LabApi {
         const nodes = storyStages(this.cat);
         for (const n of nodes) n.title = n.code || n.id;
         let sims = [];
-        try { sims = simulationMenu(this.cat); } catch (_) {}
-        try { sims = sims.concat(challengeMenu(this.cat)); } catch (_) {}
+        let metaPartial = false;
+        try { sims = simulationMenu(this.cat); } catch (ex) { metaPartial = true; console.warn('[api/meta] simulationMenu failed:', ex); }
+        try { sims = sims.concat(challengeMenu(this.cat)); } catch (ex) { metaPartial = true; console.warn('[api/meta] challengeMenu failed:', ex); }
         const corruptions = corruptionList(this.cat).map(grp => ({
           set: grp.set,
           name: grp.name,
@@ -1293,11 +1298,13 @@ export class LabApi {
         }));
         const limits = levelLimits(this.cat);
         limits.substat_rolls = substatRankRolls(this.cat).length || 8;
-        this._metaCache = {
+        const metaObj = {
           chars, nodes, sims, b1_team: starterTeamFor(this.cat), b1_node: B1_NODE,
           partners: partnerInfoList(this.cat), limits,
           corruptions, gods: godLabels(this.cat),
         };
+        if (!metaPartial) this._metaCache = metaObj;
+        return ok(metaObj);
       }
       return ok(this._metaCache);
     }

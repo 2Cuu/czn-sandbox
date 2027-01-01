@@ -4,7 +4,7 @@
 // Bone timeline values are relative to the setup pose: rotation, translation and shear are added,
 // scale is multiplied. A key is { time, value, curve }; vector values are arrays.
 
-import { LINEAR, ease } from './curve.js?v=0.5.1';
+import { LINEAR, ease } from './curve.js?v=0.5.2';
 
 export function makeKey(time, value, curve = LINEAR) {
   return { time, value, curve };
